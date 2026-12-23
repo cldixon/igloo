@@ -14,7 +14,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use arrow_array::RecordBatch;
+use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -138,6 +138,15 @@ impl Dataset {
             .await
     }
 
+    /// The files that can be read as tables, in the manifest's order.
+    pub fn tables(&self) -> Vec<DatasetFile> {
+        let files = self.files().iter();
+        files
+            .filter_map(|file| self.open(&file.path).ok())
+            .filter(DatasetFile::is_table)
+            .collect()
+    }
+
     /// This version's files as a read-only object store, for engines that take one. Objects are
     /// named by their path in the dataset, and every read is verified.
     pub fn object_store(&self) -> DatasetStore {
@@ -158,6 +167,14 @@ impl DatasetFile {
         self.entry()
             .format
             .or_else(|| Format::from_path(&self.entry().path))
+    }
+
+    /// Whether [`scan`](Self::scan) can read a file of this format.
+    pub fn is_table(&self) -> bool {
+        matches!(
+            self.format(),
+            Some(Format::Parquet | Format::Csv | Format::Tsv | Format::Jsonl | Format::Arrow)
+        )
     }
 
     /// Read the file as record batches.
@@ -242,6 +259,61 @@ impl DatasetFile {
         })
         .await
     }
+}
+
+/// Read files one after the other as one table. They must have the same columns.
+pub async fn scan_files(files: Vec<DatasetFile>, options: ScanOptions) -> Result<Scan> {
+    let limit = options.limit;
+    let scans = files.iter().map(|file| {
+        let (file, options) = (file.clone(), options.clone());
+        async move { file.scan(options).await }.boxed()
+    });
+    let scans: Vec<Scan> = futures::stream::iter(scans.collect::<Vec<_>>())
+        .buffered(8)
+        .try_collect()
+        .await?;
+    let schemas: Vec<_> = scans.iter().map(Scan::schema).collect();
+    let schema = common_schema(&files, &schemas)?;
+    let target = schema.clone();
+    let batches = futures::stream::iter(scans).flatten().map(move |batch| {
+        let batch = batch?;
+        let rows = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+        let columns = batch.columns().to_vec();
+        Ok(RecordBatch::try_new_with_options(
+            target.clone(),
+            columns,
+            &rows,
+        )?)
+    });
+    Ok(Scan::new(schema, batches, limit))
+}
+
+/// The schema of files read as one table, or [`Error::DifferentColumns`]. `schemas` are those of
+/// `files`, in the same order. A column may hold nulls if it may in any of the files; metadata
+/// that says nothing about the data is the first file's.
+pub fn common_schema(files: &[DatasetFile], schemas: &[SchemaRef]) -> Result<SchemaRef> {
+    let [first, rest @ ..] = schemas else {
+        return Err(Error::Unsupported("there is no file to read".into()));
+    };
+    let mut fields: Vec<Field> = first.fields().iter().map(|f| (**f).clone()).collect();
+    for (file, schema) in files.iter().skip(1).zip(rest) {
+        let same = schema.fields().len() == fields.len()
+            && fields
+                .iter()
+                .zip(schema.fields())
+                .all(|(a, b)| a.name() == b.name() && a.data_type() == b.data_type());
+        if !same {
+            return Err(Error::DifferentColumns {
+                first: files[0].entry().path.clone(),
+                path: file.entry().path.clone(),
+            });
+        }
+        for (field, other) in fields.iter_mut().zip(schema.fields()) {
+            field.set_nullable(field.is_nullable() || other.is_nullable());
+        }
+    }
+    let metadata = first.metadata().clone();
+    Ok(Arc::new(Schema::new_with_metadata(fields, metadata)))
 }
 
 /// An independent cursor over a file that other readers share.

@@ -11,8 +11,8 @@ use igloo_core::{
 use serde::Serialize;
 use serde_json::json;
 
-use crate::cli::Publish;
-use crate::context::{Context, check_owner, no_version};
+use crate::cli::{MetaArgs, Publish};
+use crate::context::{Context, no_version};
 use crate::output::{Align, bytes, count, line, note, print, print_json, table};
 use crate::progress::Bar;
 
@@ -33,12 +33,9 @@ pub async fn run(ctx: &Context, args: Publish) -> Result<()> {
     }
 
     let client = ctx.client().await?;
-    let found = match ctx
-        .instance(&client, &args.name.authority, &args.instance)
-        .await
-    {
-        Ok(instance) => {
-            check_owner(&client, &args.name, &instance.whoami().await?).await?;
+    let instance = ctx.instance_of(&client, &args.name, &args.instance);
+    let found = match instance.await {
+        Ok((instance, _)) => {
             let dataset = &args.name.dataset;
             let target = instance
                 .target(Some(&client), dataset, args.private)
@@ -81,21 +78,21 @@ fn source(paths: &[String]) -> Result<Source> {
     }
 }
 
-fn details(args: &Publish) -> Result<Details> {
-    let readme = match &args.readme {
-        Some(path) => {
-            let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
-            Some(text)
-        }
-        None => None,
-    };
-    let meta = Meta {
+/// What `--title` and the like say.
+pub fn meta(args: &MetaArgs) -> Result<Meta> {
+    let read =
+        |path: &PathBuf| fs::read_to_string(path).with_context(|| path.display().to_string());
+    Ok(Meta {
         title: args.title.clone(),
         description: args.description.clone(),
         license: args.license.clone(),
         tags: (!args.tags.is_empty()).then(|| args.tags.clone()),
-        readme,
-    };
+        readme: args.readme.as_ref().map(read).transpose()?,
+    })
+}
+
+fn details(args: &Publish) -> Result<Details> {
+    let meta = meta(&args.meta)?;
     Ok(Details {
         meta: (meta != Meta::default()).then_some(meta),
         note: args.note.clone(),
@@ -189,9 +186,17 @@ impl Work<'_> {
             region: self.args.bucket.region.clone(),
         };
         let bucket = Bucket::open(&url.bucket, &options).await?;
-        let root = match &self.args.root {
-            Some(root) => root.clone(),
-            None => {
+        let known = match &self.found {
+            Some((_, target)) => bucket.root_of(&target.who)?,
+            None => None,
+        };
+        let root = match (&self.args.root, known) {
+            (Some(root), Some(known)) if root.trim_matches('/') != known => {
+                bail!("--root is {root:?}, but this instance's folder is {known:?}; leave it out")
+            }
+            (Some(root), _) => root.clone(),
+            (None, Some(known)) => known,
+            (None, None) => {
                 let previous = self.found.as_ref().and_then(|(_, target)| target.previous);
                 bucket.find_root(&url.prefix, previous).await?
             }

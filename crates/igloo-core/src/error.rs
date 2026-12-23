@@ -159,6 +159,14 @@ pub enum Error {
     #[error("{0}")]
     SignIn(String),
 
+    /// Several files were to be read as one table, and are not alike.
+    #[cfg(feature = "arrow")]
+    #[error(
+        "the files do not have the same columns ({path:?} differs from {first:?}), so they cannot \
+         be read as one table"
+    )]
+    DifferentColumns { first: String, path: String },
+
     #[error("{0}")]
     Unsupported(String),
 
@@ -193,6 +201,26 @@ impl Error {
         }
     }
 
+    /// The error of this crate that is at the bottom of this one. Table readers wrap the errors of
+    /// the files they read, so match on this rather than on the error itself.
+    pub fn root(&self) -> &Self {
+        let mut found = self;
+        let mut next: Option<&(dyn std::error::Error + 'static)> = Some(self);
+        while let Some(error) = next {
+            let ours = error.downcast_ref::<Self>();
+            found = ours.unwrap_or(found);
+            // `source` of these skips the wrapped error itself when it has no source of its own.
+            next = match ours {
+                #[cfg(feature = "arrow")]
+                Some(Self::Parquet(inner)) => Some(inner),
+                #[cfg(feature = "arrow")]
+                Some(Self::Arrow(inner)) => Some(inner),
+                _ => error.source(),
+            };
+        }
+        found
+    }
+
     /// Worth trying the same request again after a pause.
     pub fn is_transient(&self) -> bool {
         match self {
@@ -214,5 +242,23 @@ impl Error {
             } => ProblemKind::Missing,
             _ => ProblemKind::Unavailable,
         }
+    }
+}
+
+#[cfg(all(test, feature = "arrow"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_error_inside_table_errors() {
+        let cause = || Box::new(Error::FileNotFound("a".into()));
+        for wrapped in [
+            Error::Parquet(parquet::errors::ParquetError::External(cause())),
+            Error::Arrow(arrow_schema::ArrowError::ExternalError(cause())),
+        ] {
+            assert!(matches!(wrapped.root(), Error::FileNotFound(_)));
+        }
+        let plain = Error::Arrow(arrow_schema::ArrowError::DivideByZero);
+        assert!(matches!(plain.root(), Error::Arrow(_)));
     }
 }

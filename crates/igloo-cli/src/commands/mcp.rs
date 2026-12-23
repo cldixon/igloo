@@ -1,34 +1,11 @@
-//! `mcp`: hands over to the `igloo-mcp` program.
+//! `mcp`: the server of the `igloo-mcp` crate, in this process.
 //!
-//! The server is a crate and a program of its own, with a SQL engine inside, so it is started
-//! rather than linked. It is looked for next to this program first, then on the `PATH`.
+//! Without the cargo feature `sql` it has no `query` tool, because the SQL engine is several times
+//! the size of everything else here. The `igloo-mcp` program has it.
 
-use std::{path::PathBuf, process::Command};
+use anyhow::Result;
 
-use anyhow::{Context as _, Result};
-
-use crate::cli::Mcp;
-
-pub fn run(args: Mcp) -> Result<()> {
-    let name = format!("igloo-mcp{}", std::env::consts::EXE_SUFFIX);
-    let beside = std::env::current_exe()
-        .ok()
-        .map(|own| own.with_file_name(&name));
-    let program = beside
-        .filter(|path| path.is_file())
-        .unwrap_or(PathBuf::from(&name));
-    let mut command = Command::new(&program);
-    command.args(args.args);
-    let missing = "could not start igloo-mcp; install it next to igloo or on the PATH";
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Takes this process's place, so an MCP client talks to it directly.
-        Err(command.exec()).context(missing)
-    }
-    #[cfg(not(unix))]
-    {
-        let status = command.status().context(missing)?;
-        std::process::exit(status.code().unwrap_or(1));
-    }
+pub async fn run() -> Result<()> {
+    igloo_mcp::serve_stdio(igloo_mcp::Config::from_env().await?).await?;
+    Ok(())
 }

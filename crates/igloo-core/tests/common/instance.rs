@@ -28,6 +28,10 @@ pub struct Instance {
     pub actions: Mutex<Vec<&'static str>>,
     pub read_only: AtomicBool,
     pub uploads_off: AtomicBool,
+    /// From before `versions`, `metadata`, `locations` and `whoami.root`.
+    pub old: AtomicBool,
+    /// Say in `whoami` where the bucket is.
+    pub root: Mutex<Option<Value>>,
     /// Objects from this size on are uploaded in parts of this size.
     pub part_size: AtomicU64,
     /// Someone else publishes first, this many times.
@@ -71,6 +75,8 @@ impl Instance {
             actions: Mutex::new(vec!["publish", "share", "read"]),
             read_only: Default::default(),
             uploads_off: Default::default(),
+            old: Default::default(),
+            root: Default::default(),
             part_size: AtomicU64::new(64 << 20),
             rivals: Default::default(),
             lost_answers: Default::default(),
@@ -138,23 +144,61 @@ impl Instance {
         if request.header("authorization") != format!("Bearer {TOKEN}") {
             return refuse(401, "Unauthorized", "this token is not valid");
         }
-        let action = match parts[0] {
-            "whoami" => None,
-            "members" => Some("share"),
-            "datasets" => Some("read"),
-            _ => Some("publish"),
+        let any_of: &[&str] = match parts[0] {
+            "whoami" => &["publish", "share", "read"],
+            "members" => &["share"],
+            "datasets" => &["read"],
+            "versions" => &["read", "publish"],
+            _ => &["publish"],
         };
-        if action.is_some_and(|action| !self.actions.lock().unwrap().contains(&action)) {
+        let actions = self.actions.lock().unwrap().clone();
+        if !actions.iter().any(|action| any_of.contains(action)) {
             return refuse(403, "Forbidden", "this token may not do that");
         }
+        if self.old.load(SeqCst) && matches!(path, "versions" | "metadata" | "locations") {
+            return answer(404, r#"{"error":"NotFound"}"#);
+        }
         match (request.method.as_str(), path) {
-            ("GET", "whoami") => ok(json!({
-                "owner": OWNER, "handle": HANDLE,
-                "token": { "name": "laptop", "datasets": ["*"],
-                           "actions": *self.actions.lock().unwrap() },
-                "readOnly": self.read_only.load(SeqCst),
-                "locations": [{ "type": "gate", "url": self.url }],
-            })),
+            ("GET", "whoami") => {
+                let mut who = json!({
+                    "owner": OWNER, "handle": HANDLE,
+                    "token": { "name": "laptop", "datasets": ["*"], "actions": actions },
+                    "readOnly": self.read_only.load(SeqCst),
+                    "locations": [{ "type": "gate", "url": self.url }],
+                });
+                if let Some(root) = &*self.root.lock().unwrap() {
+                    who["root"] = root.clone();
+                }
+                ok(who)
+            }
+            ("GET", "versions") => {
+                let datasets = self.datasets.lock().unwrap();
+                match datasets.get(&request.query["dataset"]) {
+                    Some(found) => {
+                        let versions: Vec<_> = found.versions.iter().rev().collect();
+                        ok(json!({ "versions": versions, "private": found.private }))
+                    }
+                    None => refuse(404, "NotFound", "There is no such dataset"),
+                }
+            }
+            ("POST", "metadata") => {
+                let body = request.json();
+                self.edit(&body, |record| {
+                    for (name, value) in body["meta"].as_object().unwrap() {
+                        record[name] = value.clone();
+                    }
+                })
+            }
+            ("POST", "locations") => {
+                let body = request.json();
+                self.edit(&body, |record| {
+                    let locations = record["locations"].as_array_mut().unwrap();
+                    if let Some(remove) = body["remove"].as_array() {
+                        locations.retain(|location| !remove.contains(&location["url"]));
+                    }
+                    locations.extend(body["add"].as_array().cloned().unwrap_or_default());
+                })
+            }
             ("GET", "next-version") => ok(self.next_version(&request.query["dataset"])),
             ("GET", "datasets") => {
                 let datasets = self.datasets.lock().unwrap();
@@ -186,6 +230,21 @@ impl Instance {
     fn object(&self, key: &str) -> Option<Vec<u8>> {
         let objects = self.store.objects.lock().unwrap();
         objects.get(&format!("{ROOT}{key}")).cloned()
+    }
+
+    fn edit(&self, body: &Value, change: impl FnOnce(&mut Value)) -> Answer {
+        let mut datasets = self.datasets.lock().unwrap();
+        let slug = body["dataset"].as_str().unwrap();
+        let Some(found) = datasets.get_mut(slug) else {
+            return refuse(404, "NotFound", "There is no such dataset");
+        };
+        change(&mut found.record);
+        DatasetRecord::parse(found.record.clone(), None).unwrap();
+        if !found.private {
+            self.network
+                .put_record(DATASET_COLLECTION, slug, found.record.clone());
+        }
+        ok(json!({ "dataset": found.record }))
     }
 
     fn next_version(&self, dataset: &str) -> Value {

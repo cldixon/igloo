@@ -13,6 +13,9 @@ path = "src/main.rs"
 
 [features]
 default = ["tui"]
+# The `query` tool of `igloo mcp`, on DataFusion. It makes the program several times larger, so the
+# releases of `igloo` leave it out; the `igloo-mcp` program has it.
+sql = ["igloo-mcp/sql"]
 # `igloo tui`, a browser for datasets in the terminal.
 tui = ["dep:ratatui"]
 
@@ -26,6 +29,7 @@ chrono.workspace = true
 clap.workspace = true
 futures.workspace = true
 igloo-core = { workspace = true, features = ["arrow", "publish", "s3", "sign-in"] }
+igloo-mcp = { workspace = true, features = ["publish"] }
 indicatif.workspace = true
 open.workspace = true
 ratatui = { workspace = true, optional = true }

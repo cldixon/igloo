@@ -180,6 +180,8 @@ async fn over_a_child_process() {
         .env("IGLOO_DOH_URL", "http://127.0.0.1:1/")
         .env("IGLOO_CACHE_DIR", world.dir.path().join("cache"))
         .env("IGLOO_ALLOW_LOOPBACK", "1")
+        .env("IGLOO_CONFIG_DIR", world.dir.path().join("config"))
+        .env("IGLOO_KEYCHAIN", "0")
         .env("IGLOO_MAIN_SITE", SITE)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -517,7 +519,8 @@ async fn everything_but_search_works_without_the_main_site() {
 #[cfg(feature = "publish")]
 #[tokio::test]
 async fn publishing_through_a_publisher() {
-    use igloo_mcp::{PublishRequest, Published, Publisher};
+    use igloo_core::publish::MemberLimits;
+    use igloo_mcp::{Members, PublishRequest, Published, Publisher};
 
     struct Fake;
     #[async_trait::async_trait]
@@ -528,6 +531,8 @@ async fn publishing_through_a_publisher() {
                 pinned: format!("{OWNER}/usbr@sha256:{}", "0".repeat(64)),
                 name: request.name,
                 version: 4,
+                private: request.private,
+                notes: vec!["left out x".into()],
             })
         }
         async fn change_members(
@@ -535,9 +540,15 @@ async fn publishing_through_a_publisher() {
             _: &str,
             add: &[String],
             remove: &[String],
-        ) -> igloo_core::Result<Vec<String>> {
+        ) -> igloo_core::Result<Members> {
             assert!(add.is_empty() != remove.is_empty());
-            Ok(add.to_vec())
+            Ok(Members {
+                people: add.to_vec(),
+                limits: MemberLimits {
+                    link_seconds: 300,
+                    record_seconds: 600,
+                },
+            })
         }
     }
 
@@ -555,5 +566,93 @@ async fn publishing_through_a_publisher() {
     let text = peer.ok("share", sam.clone()).await;
     assert!(split(&text).1.contains("sam.test"));
     let text = peer.ok("unshare", sam).await;
-    assert!(text.starts_with("0 people"));
+    assert!(text.starts_with("Only the owner") && text.contains("300 more seconds"));
+}
+
+#[cfg(feature = "publish")]
+#[tokio::test]
+async fn publish_share_and_read_as_the_signed_in_user() {
+    use common::instance::{Instance, TOKEN};
+    use igloo_core::{
+        IdentityConfig,
+        auth::{Auth, CredentialStore},
+    };
+    use igloo_mcp::InstancePublisher;
+
+    let world = World::new().await;
+    // SAFETY: every test in this program wants the same.
+    unsafe { std::env::set_var("IGLOO_ALLOW_LOOPBACK", "1") };
+    let instance = Instance::start(world.network.clone()).await;
+    let identity = IdentityConfig {
+        plc_url: world.network_url.clone(),
+        doh_url: "http://127.0.0.1:1/".into(),
+        handle_resolver: Some(world.network_url.clone()),
+    };
+    let store = CredentialStore::new(world.dir.path().join("config"), false);
+    let auth = Auth::new(store, &identity).unwrap();
+    let publisher = InstancePublisher::new(auth.clone(), world.client());
+    let config = Config::new(world.client())
+        .main_site(SITE)
+        .auth(auth.clone())
+        .publisher(Arc::new(publisher));
+    let mut peer = Peer::local(config).await;
+
+    let dir = world.dir.path().join("data");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("flows.csv"), "site,flow\nHoover,1\n").unwrap();
+    let name = "maya.test/drafts";
+    let publish = json!({ "dir": dir, "as": name, "private": true, "note": "First" });
+    let text = peer.fails("publish", publish.clone()).await;
+    assert!(text.contains("igloo login --instance"), "{text}");
+    auth.login_instance(&instance.url, TOKEN).await.unwrap();
+    // `private` has no default.
+    let mut unsaid = publish.clone();
+    unsaid.as_object_mut().unwrap().remove("private");
+    let params = json!({ "name": "publish", "arguments": unsaid });
+    peer.next += 1;
+    let request = json!({ "jsonrpc": "2.0", "id": peer.next, "method": "tools/call",
+                          "params": params });
+    peer.send(request).await;
+    let refused = peer.lines.next_line().await.unwrap().unwrap();
+    assert!(refused.contains("private"), "{refused}");
+    assert_eq!(instance.versions("drafts"), 0);
+
+    let text = peer.ok("publish", publish.clone()).await;
+    assert!(
+        text.contains("as a private dataset") && text.contains("version: 1"),
+        "{text}"
+    );
+    let text = peer.fails("publish", publish.clone()).await;
+    assert!(text.contains("nothing changed"), "{text}");
+    // It stays private, whatever is asked, and the answer says so.
+    std::fs::write(dir.join("more.csv"), "a\n1\n").unwrap();
+    let mut public = publish;
+    public["private"] = false.into();
+    let text = peer.ok("publish", public).await;
+    assert!(
+        text.contains("as a private dataset") && text.contains("version: 2"),
+        "{text}"
+    );
+
+    let open = json!({ "name": name });
+    let hidden = "maya.test/drafts: not found, or you do not have access";
+    assert!(peer.fails("preview", open.clone()).await.contains(hidden));
+    // Signing in counts at once, without starting the server again.
+    let reader = READER_HANDLE.parse().unwrap();
+    auth.login_password(&reader, PASSWORD).await.unwrap();
+    assert!(peer.fails("preview", open.clone()).await.contains(hidden));
+    let people = json!({ "name": name, "handles": [READER_HANDLE] });
+    let text = peer.ok("share", people.clone()).await;
+    assert!(
+        text.starts_with("1 person") && split(&text).1.contains(READER_HANDLE),
+        "{text}"
+    );
+    let text = peer.ok("preview", open.clone()).await;
+    assert!(
+        text.contains("access: private") && text.contains("Hoover | 1"),
+        "{text}"
+    );
+    let text = peer.ok("unshare", people).await;
+    assert!(text.contains("Only the owner"), "{text}");
+    assert!(peer.fails("preview", open).await.contains(hidden));
 }

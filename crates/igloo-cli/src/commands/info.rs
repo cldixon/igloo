@@ -1,11 +1,14 @@
 //! `info`, `ls` and `log`.
 
 use anyhow::Result;
-use igloo_core::{Dataset, Name, record::Location};
+use igloo_core::{
+    Client, Dataset, Error, Name,
+    record::{Location, VersionRecord},
+};
 use serde_json::json;
 
 use super::{plain_name, warn_about_locations};
-use crate::cli::Log;
+use crate::cli::{InstanceArgs, Log};
 use crate::context::{Context, no_version};
 use crate::output::{
     Align::{Left, Right},
@@ -149,8 +152,22 @@ pub async fn ls(ctx: &Context, name: Name) -> Result<()> {
 pub async fn log(ctx: &Context, args: Log) -> Result<()> {
     no_version(&args.name)?;
     let client = ctx.client().await?;
-    let dataset = client.resolve_name(&args.name).await?;
-    let versions = client.versions(&dataset, args.limit).await?;
+    let (versions, newest) = match client.resolve_name(&args.name).await {
+        Ok(dataset) => {
+            let versions = client.versions(&dataset, args.limit).await?;
+            (versions, dataset.version().version)
+        }
+        // The owner's token is enough to see the history of their private datasets.
+        Err(error @ Error::NotFound(_)) => {
+            let Some(mut versions) = own_versions(ctx, &client, &args.name).await else {
+                return Err(error.into());
+            };
+            let newest = versions.first().map_or(0, |newest| newest.version);
+            versions.truncate(args.limit);
+            (versions, newest)
+        }
+        Err(error) => return Err(error.into()),
+    };
     if ctx.json {
         return print_json(&versions);
     }
@@ -168,10 +185,7 @@ pub async fn log(ctx: &Context, args: Log) -> Result<()> {
         })
         .collect();
     print(table(&[Right, Left, Right, Right, Left, Left], &rows))?;
-    let hidden = dataset
-        .version()
-        .version
-        .saturating_sub(versions.len() as u64);
+    let hidden = newest.saturating_sub(versions.len() as u64);
     if hidden > 0 && versions.len() == args.limit {
         crate::output::note(format!(
             "{} not shown; use -n",
@@ -179,4 +193,14 @@ pub async fn log(ctx: &Context, args: Log) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Ask the user's own instance, if the name is theirs.
+async fn own_versions(ctx: &Context, client: &Client, name: &Name) -> Option<Vec<VersionRecord>> {
+    let (instance, _) = ctx
+        .instance_of(client, name, &InstanceArgs::from_env())
+        .await
+        .ok()?;
+    let found = instance.versions(&name.dataset).await.ok()??;
+    Some(found.versions)
 }

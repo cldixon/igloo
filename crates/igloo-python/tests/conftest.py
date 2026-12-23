@@ -217,6 +217,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("IGLOO_DOH_URL", "http://127.0.0.1:1/")
     monkeypatch.setenv("IGLOO_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("IGLOO_ALLOW_LOOPBACK", "1")
+    # Nobody is signed in, whoever runs the tests.
+    monkeypatch.setenv("IGLOO_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("IGLOO_KEYCHAIN", "0")
+    monkeypatch.delenv("IGLOO_ACCOUNT", raising=False)
     # Nothing listens there: loading must never need the main site.
     monkeypatch.setenv("IGLOO_MAIN_SITE", "http://127.0.0.1:1")
     yield world

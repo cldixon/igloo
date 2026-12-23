@@ -19,7 +19,7 @@ doctest = false
 arrow-array = { workspace = true, features = ["ffi"] }
 arrow-schema.workspace = true
 futures.workspace = true
-igloo-core = { workspace = true, features = ["arrow"] }
+igloo-core = { workspace = true, features = ["arrow", "sign-in"] }
 pyo3.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

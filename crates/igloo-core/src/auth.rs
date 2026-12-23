@@ -20,6 +20,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::http::{Http, Refusal, RetryPolicy, fetchable, loopback_from_env, redact};
 use crate::identity::{AtProto, HttpAtProto, IdentityConfig, Session, resolve_handle};
@@ -126,6 +127,89 @@ impl Auth {
         }))
     }
 
+    /// `client`, reading as `who`, or else as `IGLOO_ACCOUNT` says, or else as the account that
+    /// signed in last, or as nobody.
+    ///
+    /// Published data needs no account. So a sign-in that cannot be used is only an error when the
+    /// account was named; otherwise it is the second value, for a warning.
+    pub async fn sign_in(
+        &self,
+        client: &Client,
+        who: Option<&Authority>,
+    ) -> Result<(Client, Option<Error>)> {
+        let named = match who {
+            Some(who) => Some(who.clone()),
+            None => std::env::var("IGLOO_ACCOUNT")
+                .ok()
+                .filter(|account| !account.is_empty())
+                .map(|account| account.parse())
+                .transpose()?,
+        };
+        match (self.session(named.as_ref()).await, named) {
+            (Ok(None), Some(who)) => Err(Error::SignIn(format!(
+                "{who} is not signed in; run `igloo login {who}`"
+            ))),
+            (Ok(session), _) => Ok((client.with_session(session), None)),
+            (Err(error), Some(_)) => Err(error),
+            (Err(error), None) => Ok((client.clone(), Some(error))),
+        }
+    }
+
+    /// The instance that publishes for `owner`, with the token to use there: the instance `named`
+    /// by the user, or the one they logged in to. `token` is used instead of the saved one.
+    ///
+    /// The owner's public record is only good for telling the user where to log in. A token never
+    /// goes to an address that was found there: whoever controls a record could collect tokens.
+    pub async fn find_instance(
+        &self,
+        client: &Client,
+        owner: &Authority,
+        named: Option<&str>,
+        token: Option<&str>,
+    ) -> Result<InstanceClient> {
+        let token = token.filter(|token| !token.is_empty());
+        if let Some(url) = named.filter(|url| !url.is_empty()) {
+            if let Some(token) = token {
+                return InstanceClient::new(url, token);
+            }
+            let saved = self.instance(&FindInstance::Url(url.into())).await?;
+            return saved.ok_or_else(|| Error::SignIn(how_to_log_in(url)));
+        }
+        let saved = self.store.instances().await?;
+        let mut find = FindInstance::Owner(owner.clone());
+        let mut found = saved.iter().find(|saved| find.matches(saved));
+        if found.is_none() {
+            // Handles change; the token was saved for the account.
+            find = FindInstance::Owner(Authority::Did(client.identify(owner).await?));
+            found = saved.iter().find(|saved| find.matches(saved));
+        }
+        if let Some(found) = found {
+            return match token {
+                Some(token) => InstanceClient::new(&found.url, token),
+                None => {
+                    let token = self.store.instance_token(&found.url).await?;
+                    InstanceClient::new(&found.url, &token)
+                }
+            };
+        }
+        let instances = client.instances(owner).await?;
+        Err(Error::SignIn(match (instances.first(), token) {
+            (None, _) => format!(
+                "{owner} has no instance on record; give its address with --instance or \
+                 IGLOO_INSTANCE"
+            ),
+            (Some(first), None) => format!(
+                "you are not logged in to {owner}'s instance. {}",
+                how_to_log_in(&first.url)
+            ),
+            (Some(first), Some(_)) => format!(
+                "say which instance the token is for, with --instance or IGLOO_INSTANCE. {owner}'s \
+                 public record names {}, but a token is not sent to an address found there",
+                first.url
+            ),
+        }))
+    }
+
     /// The saved token for an owner's instance, or for the instance at `url`.
     pub async fn instance(&self, find: &FindInstance) -> Result<Option<InstanceClient>> {
         let saved = self.store.instances().await?;
@@ -166,6 +250,13 @@ impl FindInstance {
             Self::Owner(Authority::Handle(handle)) => saved.handle.as_ref() == Some(handle),
         }
     }
+}
+
+fn how_to_log_in(url: &str) -> String {
+    format!(
+        "There is no saved token for {url}: make one in the instance's console, then run `igloo \
+         login --instance {url} --token-stdin`"
+    )
 }
 
 fn to_json(value: &impl Serialize) -> Result<String> {
