@@ -18,3 +18,6 @@ instance/web/build/
 # Each owner's instance settings, written by `bun run setup`
 instance/*.config.json
 !instance/igloo.config.example.json
+
+# Rust workspace
+target/

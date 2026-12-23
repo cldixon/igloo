@@ -1,0 +1,244 @@
+//! Request and response shapes of the instance API for tools (spec section 5).
+//!
+//! Only the shapes for now; the client that hashes, uploads and publishes comes next.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::hash::{Blake3, Sha256};
+use crate::name::{Did, Handle, Name, Slug};
+use crate::record::{Location, ManifestRef, Timestamp, check_meta};
+
+/// What a publishing token may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Publish,
+    Share,
+    Read,
+}
+
+/// `GET /whoami`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmI {
+    pub owner: Did,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<Handle>,
+    pub token: TokenInfo,
+    pub read_only: bool,
+    pub locations: Vec<Location>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenInfo {
+    pub name: String,
+    /// Dataset names, or `["*"]`.
+    pub datasets: Vec<String>,
+    pub actions: Vec<Action>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
+}
+
+/// `POST /uploads`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadsRequest {
+    pub dataset: Slug,
+    pub objects: Vec<UploadObject>,
+}
+
+/// An object to upload. Its hash decides its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum UploadObject {
+    Blob { sha256: Sha256, size: u64 },
+    Outboard { blake3: Blake3, size: u64 },
+    Manifest { sha256: Sha256, size: u64 },
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadsResponse {
+    /// In the order of the request.
+    pub objects: Vec<UploadTarget>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadTarget {
+    pub key: String,
+    /// Already in the bucket; nothing to upload.
+    pub exists: bool,
+    /// Signed PUT link for the whole object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Instead of `url`, for objects over 64 MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<MultipartUpload>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultipartUpload {
+    pub id: String,
+    pub part_size: u64,
+    pub parts: Vec<PartTarget>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartTarget {
+    pub n: u32,
+    pub url: String,
+}
+
+/// `POST /uploads/complete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompleteUpload {
+    pub key: String,
+    pub id: String,
+    pub parts: Vec<CompletedPart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletedPart {
+    pub n: u32,
+    pub etag: String,
+}
+
+/// The descriptive fields of a dataset record.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Meta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readme: Option<String>,
+}
+
+impl Meta {
+    /// Check the dataset record's limits, to fail before uploading anything.
+    pub fn validate(&self) -> Result<()> {
+        check_meta(
+            self.title.as_deref(),
+            self.description.as_deref(),
+            self.license.as_deref(),
+            self.tags.as_deref().unwrap_or_default(),
+            self.readme.as_deref(),
+        )
+        .map_err(|reason| Error::InvalidRecord {
+            collection: crate::record::DATASET_COLLECTION,
+            reason,
+        })
+    }
+}
+
+/// `POST /publish`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishRequest {
+    pub dataset: Slug,
+    pub private: bool,
+    pub manifest: ManifestRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Meta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishResponse {
+    pub name: String,
+    pub pinned: String,
+    pub version: u64,
+    pub uri: String,
+}
+
+impl PublishResponse {
+    pub fn pinned_name(&self) -> Result<Name> {
+        self.pinned.parse()
+    }
+}
+
+/// `GET /next-version`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextVersion {
+    pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PreviousVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousVersion {
+    pub manifest: ManifestRef,
+}
+
+/// `GET /members`, and the answer of `POST /members`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Members {
+    pub members: Vec<Member>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub did: Did,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<Handle>,
+}
+
+/// `POST /members`. Entries are handles or DIDs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembersRequest {
+    pub dataset: Slug,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+}
+
+/// Body of every error answer of this API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    /// A code such as `VersionConflict` or `ReadOnly`.
+    pub error: String,
+    #[serde(default)]
+    pub message: String,
+    /// The version number to use instead, with `VersionConflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shapes_match_the_spec() {
+        let hash = "aa".repeat(32);
+        let uploads = json!({ "dataset": "a", "objects": [
+            { "kind": "blob", "sha256": hash, "size": 1 },
+            { "kind": "outboard", "blake3": hash, "size": 2 },
+            { "kind": "manifest", "sha256": hash, "size": 3 },
+        ]});
+        let parsed: UploadsRequest = serde_json::from_value(uploads.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), uploads);
+
+        let targets = json!({ "objects": [
+            { "key": "k", "exists": true },
+            { "key": "k", "exists": false, "url": "https://a.com" },
+            { "key": "k", "exists": false, "upload":
+                { "id": "i", "partSize": 5, "parts": [{ "n": 1, "url": "https://a.com" }] } },
+        ]});
+        let parsed: UploadsResponse = serde_json::from_value(targets.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), targets);
+
+        let bad = Meta {
+            tags: Some(vec!["Not a tag".into()]),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err() && Meta::default().validate().is_ok());
+    }
+}

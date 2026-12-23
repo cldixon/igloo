@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+# object_store 0.14 needs 1.95.
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/cldixon/igloo"
+
+[workspace.dependencies]
+igloo-core = { path = "crates/igloo-core", default-features = false }
+
+async-trait = "0.1"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "rt", "sync", "time"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+url = "2"
+
+# HTTP. Built in one place so every crate gets the same lean feature set: rustls, no native-tls,
+# no response decompression (bytes must arrive exactly as stored).
+reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream", "system-proxy"] }
+
+# Hashing. The three BLAKE3 crates must agree on versions.
+bao-tree = { version = "0.17", default-features = false }
+blake3 = "1.8"
+positioned-io = { version = "0.3.5", default-features = false }
+sha2 = "0.11"
+
+# Arrow. Keep these on one major version, and object_store on the one parquet uses.
+arrow-array = { version = "60", default-features = false }
+arrow-csv = { version = "60", default-features = false }
+arrow-ipc = { version = "60", default-features = false }
+arrow-json = { version = "60", default-features = false }
+arrow-schema = { version = "60", default-features = false }
+object_store = { version = "0.14", default-features = false }
+parquet = { version = "60", default-features = false, features = ["arrow", "async", "brotli", "flate2-zlib-rs", "lz4", "simdutf8", "snap", "zstd"] }
+
+[profile.dev.package]
+# Hashing in tests is painfully slow without optimisation.
+blake3 = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+bao-tree = { opt-level = 3 }
+
+[profile.release]
+lto = "thin"

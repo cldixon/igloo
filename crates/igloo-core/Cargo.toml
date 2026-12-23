@@ -1,0 +1,52 @@
+[package]
+name = "igloo-core"
+description = "Names, records, manifests, and verified reads for Igloo datasets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["arrow"]
+# Arrow record batches from dataset files, and an `object_store::ObjectStore` over a dataset.
+arrow = [
+  "dep:arrow-array",
+  "dep:arrow-csv",
+  "dep:arrow-ipc",
+  "dep:arrow-json",
+  "dep:arrow-schema",
+  "dep:object_store",
+  "dep:parquet",
+]
+
+[dependencies]
+async-trait.workspace = true
+bao-tree.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+dirs = "6"
+futures.workspace = true
+positioned-io.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+arrow-array = { workspace = true, optional = true }
+arrow-csv = { workspace = true, optional = true }
+arrow-ipc = { workspace = true, optional = true }
+arrow-json = { workspace = true, optional = true }
+arrow-schema = { workspace = true, optional = true }
+object_store = { workspace = true, optional = true }
+parquet = { workspace = true, optional = true }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
