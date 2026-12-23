@@ -1,10 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { formatAtUri, instanceRkey, isDid, isSlug, parseAtUri } from "./uri.ts";
+import {
+  formatAtUri,
+  instanceRkey,
+  isDid,
+  isSlug,
+  parseAtUri,
+  parseVersionRkey,
+  spaceUri,
+  versionRkey,
+} from "./uri.ts";
 
 describe("AT URIs", () => {
   const uri = {
     did: "did:plc:abcdefghijklmnopqrstuvwx",
-    collection: "dev.cldixon.igloo.dataDir",
+    collection: "dev.cldixon.igloo.dataset",
     rkey: "wikipedia-pageviews",
   };
 
@@ -19,10 +28,10 @@ describe("AT URIs", () => {
   });
 
   test.each([
-    "at://did:plc:abcdefghijklmnopqrstuvwx/dev.cldixon.igloo.dataDir/..",
-    "at://did:plc:short/dev.cldixon.igloo.dataDir/x",
+    "at://did:plc:abcdefghijklmnopqrstuvwx/dev.cldixon.igloo.dataset/..",
+    "at://did:plc:short/dev.cldixon.igloo.dataset/x",
     "at://did:plc:abcdefghijklmnopqrstuvwx/not-an-nsid/x",
-    "at://did:plc:abcdefghijklmnopqrstuvwx/dev.cldixon.igloo.dataDir/x/extra",
+    "at://did:plc:abcdefghijklmnopqrstuvwx/dev.cldixon.igloo.dataset/x/extra",
   ])("rejects %p", (bad) => {
     expect(parseAtUri(bad)).toBeNull();
   });
@@ -46,4 +55,18 @@ test("isSlug accepts the existing data-repo folders", () => {
 test("instanceRkey is the host, port included", () => {
   expect(instanceRkey("https://data.cldixon.dev")).toBe("data.cldixon.dev");
   expect(instanceRkey("http://localhost:8787")).toBe("localhost:8787");
+});
+
+test("version record keys", () => {
+  expect(versionRkey("water.2026_v-1", 3)).toBe("water.2026_v-1:3");
+  expect(parseVersionRkey("water.2026_v-1:3")).toEqual({ dataset: "water.2026_v-1", version: 3 });
+  for (const bad of ["usbr", "usbr:", "usbr:0", "usbr:03", "usbr:-1", "Usbr:1", "usbr:1:2", ":1"]) {
+    expect(parseVersionRkey(bad)).toBeNull();
+  }
+});
+
+test("spaceUri has the shape the PDS returns", () => {
+  expect(spaceUri("did:plc:abcdefghijklmnopqrstuvwx", "usbr")).toBe(
+    "at:space/did:plc:abcdefghijklmnopqrstuvwx/dev.cldixon.igloo.dataset/usbr",
+  );
 });

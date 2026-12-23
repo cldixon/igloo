@@ -16,9 +16,21 @@
             "format": "uri",
             "description": "The instance's https origin. Its host equals the record key."
           },
-          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "description": { "type": "string", "maxLength": 1000 },
-          "createdAt": { "type": "string", "format": "datetime" }
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxGraphemes": 100,
+            "maxLength": 400
+          },
+          "description": {
+            "type": "string",
+            "maxGraphemes": 1000,
+            "maxLength": 4000
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
         }
       }
     }

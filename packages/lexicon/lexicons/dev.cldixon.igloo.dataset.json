@@ -1,0 +1,132 @@
+{
+  "lexicon": 1,
+  "id": "dev.cldixon.igloo.dataset",
+  "description": "Describes a dataset and says where its files are. Points to data; never contains it.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Record key: the dataset's name.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["name", "locations", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The dataset's name: lowercase letters, digits, '.', '_' and '-', starting and ending with a letter or digit. Equals the record key."
+          },
+          "title": {
+            "type": "string",
+            "maxGraphemes": 200,
+            "maxLength": 800
+          },
+          "description": {
+            "type": "string",
+            "maxGraphemes": 3000,
+            "maxLength": 12000
+          },
+          "license": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 400,
+            "description": "SPDX identifier where one exists, e.g. CC-BY-4.0."
+          },
+          "tags": {
+            "type": "array",
+            "maxLength": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Lowercase words joined by dashes, e.g. time-series."
+            }
+          },
+          "readme": {
+            "type": "string",
+            "maxLength": 50000,
+            "description": "Markdown."
+          },
+          "locations": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 16,
+            "description": "Where the files can be fetched, in order of preference.",
+            "items": {
+              "type": "ref",
+              "ref": "#location"
+            }
+          },
+          "latest": {
+            "type": "ref",
+            "ref": "#latest",
+            "description": "The newest version. Absent until the first one exists."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the dataset was first published."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "description": "A hint about where the bytes are. Files are identified by their hashes, so any location will do.",
+      "required": ["type", "url"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "maxLength": 32,
+          "knownValues": ["https", "gate"],
+          "description": "https: a public root, read with plain GET. gate: an igloo instance, which hands out signed links."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "An https URL. For a gate, an origin with no path."
+        }
+      }
+    },
+    "latest": {
+      "type": "object",
+      "required": ["version", "manifest", "createdAt"],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "manifest": {
+          "type": "ref",
+          "ref": "#manifest"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "description": "Names a manifest by its hash.",
+      "required": ["sha256", "size"],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "Lowercase hex sha256 of the manifest's exact bytes."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864,
+          "description": "Bytes."
+        }
+      }
+    }
+  }
+}

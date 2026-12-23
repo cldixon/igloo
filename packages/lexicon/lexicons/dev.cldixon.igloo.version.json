@@ -1,0 +1,110 @@
+{
+  "lexicon": 1,
+  "id": "dev.cldixon.igloo.version",
+  "description": "One published version of a dataset: its manifest's hash and a summary of what it holds. Never edited once written.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Record key: the dataset's name and the version number, joined by a colon, e.g. usbr:3.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["dataset", "version", "manifest", "files", "bytes", "createdAt"],
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The dataset's name."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "manifest": {
+            "type": "ref",
+            "ref": "#manifest"
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "description": "How many files."
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sum of the file sizes."
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sum over the files that report rows."
+          },
+          "formats": {
+            "type": "array",
+            "maxLength": 16,
+            "description": "The distinct file formats.",
+            "items": {
+              "type": "string",
+              "maxLength": 32,
+              "knownValues": ["parquet", "csv", "tsv", "json", "jsonl", "arrow"]
+            }
+          },
+          "columns": {
+            "type": "array",
+            "maxLength": 200,
+            "description": "The files' measured columns, in first-seen order, cut at 200.",
+            "items": {
+              "type": "ref",
+              "ref": "#column"
+            }
+          },
+          "note": {
+            "type": "string",
+            "maxGraphemes": 1000,
+            "maxLength": 4000,
+            "description": "What changed."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "description": "Names a manifest by its hash.",
+      "required": ["sha256", "size"],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "Lowercase hex sha256 of the manifest's exact bytes."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864,
+          "description": "Bytes."
+        }
+      }
+    },
+    "column": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column's type as DuckDB names it, e.g. BIGINT, VARCHAR, DECIMAL(10,2)."
+        }
+      }
+    }
+  }
+}

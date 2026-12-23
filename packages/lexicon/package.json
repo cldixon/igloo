@@ -1,11 +1,12 @@
 {
   "name": "@igloo/lexicon",
   "version": "0.1.0",
-  "description": "igloo lexicon: NSIDs, record types and validation shared by the instance and AppView",
+  "description": "igloo records, names, manifest and API shapes, shared by the instance and the main site",
   "type": "module",
   "private": true,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./api": "./src/api.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
