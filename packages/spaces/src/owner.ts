@@ -69,6 +69,26 @@ export async function deleteDatasetSpace(call: PdsCall, space: string): Promise<
   }
 }
 
+/**
+ * The Spaces of all the owner's private datasets, for rebuilding an instance
+ * that lost its database. Deleted ones aren't listed.
+ */
+export async function listDatasetSpaces(
+  call: PdsCall,
+  ownerDid: string,
+): Promise<{ space: string; slug: string }[]> {
+  const prefix = spaceUri(ownerDid, "x").slice(0, -1);
+  const spaces = await everyPage(async (cursor) => {
+    const page = (await call("com.atproto.space.listSpaces", {
+      query: { spaceDid: ownerDid, spaceType: SPACE_TYPE, limit: "100", ...cursor },
+    })) as { spaces: { space: string }[]; cursor?: string };
+    return { items: page.spaces, cursor: page.cursor };
+  });
+  return spaces.flatMap(({ space }) =>
+    space.startsWith(prefix) ? [{ space, slug: space.slice(prefix.length) }] : [],
+  );
+}
+
 export type SpaceRecord = {
   collection: string;
   rkey: string;

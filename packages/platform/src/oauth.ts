@@ -286,8 +286,33 @@ export type CreateOAuthClientOptions = {
   dohEndpoint?: string;
   /** Service for the resolveHandle fallback. */
   handleService?: string;
+  /** Resolve handles by asking only this service, for networks that aren't in DNS. */
+  handleResolverUrl?: string;
   plcDirectoryUrl?: string;
 };
+
+export type HandleResolverOptions = Pick<
+  CreateOAuthClientOptions,
+  "fetch" | "dohEndpoint" | "handleService" | "handleResolverUrl"
+>;
+
+/** Finds the DID for a handle: the same way for signing in as for naming other people. */
+export function createHandleResolver(options: HandleResolverOptions = {}): HandleResolver {
+  const doFetch = (options.fetch ??
+    ((input, init) => fetch(input, init))) as FetchLike as typeof fetch;
+  if (options.handleResolverUrl) {
+    return new XrpcHandleResolver(options.handleResolverUrl, { fetch: doFetch });
+  }
+  return new FallbackHandleResolver([
+    new AtprotoDohHandleResolver({
+      dohEndpoint: options.dohEndpoint ?? "https://cloudflare-dns.com/dns-query",
+      fetch: doFetch,
+    }),
+    new XrpcHandleResolver(options.handleService ?? "https://public.api.bsky.app", {
+      fetch: doFetch,
+    }),
+  ]);
+}
 
 export function createOAuthClient(options: CreateOAuthClientOptions): OAuthClient {
   // Bound through a closure: Workers' fetch throws "Illegal invocation" when
@@ -302,15 +327,7 @@ export function createOAuthClient(options: CreateOAuthClientOptions): OAuthClien
     stateStore: sqlStateStore(options.db, options.sealer),
     sessionStore: sqlSessionStore(options.db, options.sealer),
     runtimeImplementation: oauthRuntime(options.db),
-    handleResolver: new FallbackHandleResolver([
-      new AtprotoDohHandleResolver({
-        dohEndpoint: options.dohEndpoint ?? "https://cloudflare-dns.com/dns-query",
-        fetch: doFetch,
-      }),
-      new XrpcHandleResolver(options.handleService ?? "https://public.api.bsky.app", {
-        fetch: doFetch,
-      }),
-    ]),
+    handleResolver: createHandleResolver(options),
     plcDirectoryUrl: options.plcDirectoryUrl,
     fetch: doFetch,
   });
@@ -340,7 +357,14 @@ const clients = new WeakMap<SqlDatabase, Map<string, Promise<OAuthClient>>>();
 export function oauthClientFor(
   db: SqlDatabase,
   origin: string,
-  options: { scope: string; clientName: string; signingKeySecret?: string; sealer?: Sealer },
+  options: {
+    scope: string;
+    clientName: string;
+    signingKeySecret?: string;
+    sealer?: Sealer;
+    handleResolverUrl?: string;
+    plcDirectoryUrl?: string;
+  },
 ): Promise<OAuthClient> {
   const cacheKey = `${origin} ${options.scope}`;
   const cached = clients.get(db) ?? new Map<string, Promise<OAuthClient>>();
@@ -354,7 +378,15 @@ export function oauthClientFor(
         : await signingKeyFromJwk(
             options.signingKeySecret ?? (await storedSigningJwk(db, options.sealer)),
           );
-      return createOAuthClient({ db, metadata, signingKey, sealer: options.sealer });
+      const { sealer, handleResolverUrl, plcDirectoryUrl } = options;
+      return createOAuthClient({
+        db,
+        metadata,
+        signingKey,
+        sealer,
+        handleResolverUrl,
+        plcDirectoryUrl,
+      });
     })();
     client.catch(() => cached.delete(cacheKey));
     cached.set(cacheKey, client);

@@ -1,0 +1,100 @@
+/** Everything the routes work with, made once at start. */
+import { sealer, type OAuthClient } from "@igloo/platform";
+import type { SqliteDatabase } from "@igloo/platform/sqlite";
+import { checkDelegation } from "@igloo/spaces";
+import type { Storage } from "@igloo/storage";
+import type { Hono } from "hono";
+import pkg from "../package.json";
+import { getAccount, getOwner } from "./auth/accounts.ts";
+import { oauthClient } from "./auth/oauth.ts";
+import { SetupCode } from "./auth/setup-code.ts";
+import { Background, Queue } from "./background.ts";
+import { findPublished } from "./db/datasets.ts";
+import { migrated } from "./db/migrations.ts";
+import { GateLog } from "./gate-log.ts";
+import { createGate } from "./gate/index.ts";
+import { createIdentity, type Identity } from "./identity.ts";
+import type { Settings } from "./settings.ts";
+import type { RebuildResult } from "./shared/types.ts";
+import { instanceStorage } from "./storage.ts";
+import { Mutex } from "./util.ts";
+
+export const SOFTWARE: string = pkg.version;
+
+export type Instance = {
+  settings: Settings;
+  db: SqliteDatabase;
+  storage: Storage;
+  identity: Identity;
+  oauth(): Promise<OAuthClient>;
+  setupCode: SetupCode;
+  gate: Hono;
+  gateLog: GateLog;
+  /** One change to a dataset's records at a time. */
+  locks: Mutex;
+  background: Background;
+  /** Hashing and measuring files. */
+  jobs: Queue;
+  rebuilds: Map<string, { result: RebuildResult; done: Promise<RebuildResult> }>;
+};
+
+export type Overrides = {
+  /** For tests that watch what is stored. */
+  wrapStorage?(storage: Storage): Storage;
+};
+
+export async function createInstance(
+  settings: Settings,
+  database: SqliteDatabase,
+  { wrapStorage = (s) => s }: Overrides = {},
+): Promise<Instance> {
+  const db = await migrated(database);
+  sealer(settings.secret); // Refuses a secret that is too short.
+  const storage = wrapStorage(
+    instanceStorage(settings, async (did) =>
+      settings.mode === "single"
+        ? did === (await getOwner(db))
+        : (await getAccount(db, did)) !== null,
+    ),
+  );
+  const identity = createIdentity(settings);
+  const gateLog = new GateLog(db);
+  const gate = createGate({
+    published: (owner, dataset) => findPublished(db, owner, dataset),
+    readers: storage.readers,
+    resolvePds: async (did) => (await identity.resolve(did)).pds,
+    checkDelegation: async (request) => {
+      const result = await checkDelegation(request);
+      // Perhaps the owner moved to another PDS. Look again next time.
+      if (!result.ok && result.reason === "Unavailable") identity.forget(request.ownerDid);
+      return result;
+    },
+    info: async () => {
+      const owner = settings.mode === "single" ? await getOwner(db) : null;
+      return {
+        igloo: 1,
+        software: SOFTWARE,
+        mode: settings.mode,
+        ...(owner && { owner }),
+        uploads: settings.uploads && !settings.bucket.readOnly,
+      };
+    },
+    log: (decision) => gateLog.add(decision),
+    linkSeconds: settings.linkSeconds,
+    stream: settings.stream,
+  });
+  return {
+    settings,
+    db,
+    storage,
+    identity,
+    oauth: () => oauthClient(db, settings),
+    setupCode: new SetupCode(settings.setupCode),
+    gate,
+    gateLog,
+    locks: new Mutex(),
+    background: new Background(),
+    jobs: new Queue(2),
+    rebuilds: new Map(),
+  };
+}

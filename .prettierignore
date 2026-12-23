@@ -12,8 +12,5 @@ instance/web/build/
 
 # Go, handled by gofmt
 cli/
-
-# Packed releases
-instance/dist/
 spec/fixtures/manifest.valid.json
 spec/fixtures/data/

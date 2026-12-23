@@ -1,64 +1,57 @@
+/** The console's sign-in cookie, and the guard on every console route. */
+import { getWebSession, isLoopback, WEB_SESSION_COOKIE, WEB_SESSION_TTL_MS } from "@igloo/platform";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { WEB_SESSION_COOKIE, WEB_SESSION_TTL_MS, getWebSession, isLoopback } from "@igloo/platform";
-import { getOwner } from "../auth/owner.js";
-import { bearerToken, verifyApiToken } from "../auth/tokens.js";
-import { getDb } from "../db/migrations.js";
-import type { Bindings } from "./bindings.js";
+import { getAccount, getOwner } from "../auth/accounts.ts";
+import { ApiError } from "../errors.ts";
+import type { Instance } from "../instance.ts";
 
-export type AdminEnv = {
-  Bindings: Bindings;
-  Variables: { db: D1Database; ownerDid: string; viaToken: boolean };
-};
+export type ConsoleEnv = { Variables: { owner: string } };
 
-export function originOf(c: Context): string {
-  return new URL(c.req.url).origin;
-}
+export const sessionToken = (c: Context) => getCookie(c, WEB_SESSION_COOKIE);
 
-export function setSessionCookie(c: Context, token: string): void {
+export function setSession(c: Context, inst: Instance, token: string): void {
   setCookie(c, WEB_SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: !isLoopback(originOf(c)),
+    secure: !isLoopback(inst.settings.publicUrl),
     sameSite: "Lax",
     path: "/",
     maxAge: Math.floor(WEB_SESSION_TTL_MS / 1000),
   });
 }
 
-export function clearSessionCookie(c: Context): void {
-  deleteCookie(c, WEB_SESSION_COOKIE, { path: "/" });
-}
+export const clearSession = (c: Context) => void deleteCookie(c, WEB_SESSION_COOKIE, { path: "/" });
 
-export function sessionToken(c: Context): string | undefined {
-  return getCookie(c, WEB_SESSION_COOKIE);
+/** The signed-in account, if it still has one here. */
+export async function signedIn(c: Context, inst: Instance): Promise<string | null> {
+  const did = await getWebSession(inst.db, sessionToken(c));
+  if (!did) return null;
+  const known =
+    inst.settings.mode === "single"
+      ? did === (await getOwner(inst.db))
+      : (await getAccount(inst.db, did))?.hidden === 0;
+  return known ? did : null;
 }
 
 /**
- * Admin API guard: the owner's browser session, or an API token.
- *
- * Browser requests that change anything must come from this origin, which
- * with SameSite cookies keeps other sites from making them on the owner's
- * behalf. Token requests carry no cookies, so they need no such check.
+ * Requests that change something must come from the console's own pages. With
+ * SameSite cookies this keeps other sites from acting as the owner.
  */
-export const requireOwner: MiddlewareHandler<AdminEnv> = async (c, next) => {
-  const db = await getDb(c.env.DB);
-  const owner = await getOwner(db);
-  const token = bearerToken(c.req.header("authorization"));
-  if (token) {
-    if (!owner || !(await verifyApiToken(db, token))) {
-      return c.json({ error: "Invalid or expired API token" }, 401);
+export function sameOrigin(inst: Instance): MiddlewareHandler {
+  return async (c, next) => {
+    const reads = c.req.method === "GET" || c.req.method === "HEAD";
+    if (!reads && c.req.header("origin") !== inst.settings.publicUrl) {
+      throw new ApiError(403, "CrossOrigin", "This request came from another site");
     }
-    c.set("viaToken", true);
-  } else {
-    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-      const origin = c.req.header("origin");
-      if (origin !== originOf(c)) return c.json({ error: "Cross-origin request refused" }, 403);
-    }
-    const did = await getWebSession(db, sessionToken(c));
-    if (!did || did !== owner) return c.json({ error: "Sign in as the instance owner" }, 401);
-    c.set("viaToken", false);
-  }
-  c.set("db", db);
-  c.set("ownerDid", owner!);
-  await next();
-};
+    await next();
+  };
+}
+
+export function requireSession(inst: Instance): MiddlewareHandler<ConsoleEnv> {
+  return async (c, next) => {
+    const owner = await signedIn(c, inst);
+    if (!owner) throw new ApiError(401, "SignedOut", "Sign in first");
+    c.set("owner", owner);
+    await next();
+  };
+}
