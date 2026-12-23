@@ -1,5 +1,5 @@
-// Throwaway: proves Railway can build this repo and reach Postgres, a bucket
-// and Jetstream. Never merge; delete with the Railway deploy-test service.
+// Throwaway: proves Railway can build this repo and reach Postgres and a
+// bucket. Never merge; delete with the Railway deploy-test service.
 const checks: Record<string, () => Promise<unknown>> = {
   "/health": async () => ({ commit: Bun.env.RAILWAY_GIT_COMMIT_SHA ?? null }),
   "/db": async () => (await Bun.sql`select version()`)[0],
@@ -12,25 +12,6 @@ const checks: Record<string, () => Promise<unknown>> = {
     const url = `https://${Bun.env.RAILWAY_PUBLIC_DOMAIN}/health`;
     return { status: (await fetch(url)).status };
   },
-  "/jetstream": () =>
-    new Promise((resolve, reject) => {
-      const ws = new WebSocket(
-        "wss://jetstream2.us-east.bsky.network/subscribe?wantedCollections=app.bsky.feed.post",
-      );
-      const timer = setTimeout(() => {
-        ws.close();
-        reject(new Error("no event in 10s"));
-      }, 10_000);
-      ws.onmessage = () => {
-        clearTimeout(timer);
-        ws.close();
-        resolve({ received: true });
-      };
-      ws.onerror = () => {
-        clearTimeout(timer);
-        reject(new Error("websocket error"));
-      };
-    }),
 };
 
 Bun.serve({
