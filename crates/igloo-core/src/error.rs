@@ -1,0 +1,180 @@
+//! The one error type of this crate.
+
+use crate::name::{Did, Handle};
+
+/// Shorthand for results of this crate.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Why a location did not provide something. Kept per dataset, so tools can report locations that
+/// are down or serve corrupt bytes even when a read succeeded from another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocationProblem {
+    /// The location's URL, as written in the record.
+    pub location: String,
+    /// What was being fetched: a file path, or `manifest`.
+    pub what: String,
+    pub kind: ProblemKind,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProblemKind {
+    /// The location served bytes that do not match their hash.
+    Corrupt,
+    /// The location does not have the object, or refused it.
+    Missing,
+    /// The location could not be reached or answered with an error.
+    Unavailable,
+}
+
+impl std::fmt::Display for LocationProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}): {}", self.location, self.what, self.message)
+    }
+}
+
+/// Everything that can go wrong. Messages are written for people; match on the variant in code.
+///
+/// Messages never contain a signed link's signature or a token: URLs lose their query string.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error("invalid name {input:?}: {reason}")]
+    InvalidName { input: String, reason: String },
+
+    #[error("invalid hash {0:?}: expected 64 lowercase hex characters")]
+    InvalidHash(String),
+
+    #[error("invalid time {0:?}: expected RFC 3339 with an offset")]
+    InvalidTime(String),
+
+    #[error("invalid {collection} record: {reason}")]
+    InvalidRecord {
+        collection: &'static str,
+        reason: String,
+    },
+
+    #[error("invalid manifest: {0}")]
+    InvalidManifest(String),
+
+    #[error("invalid URL {url:?}: {reason}")]
+    InvalidUrl { url: String, reason: String },
+
+    #[error("invalid range {start}..{end} for a file of {size} bytes")]
+    InvalidRange { start: u64, end: u64, size: u64 },
+
+    #[error("could not resolve the handle {0}")]
+    HandleNotFound(Handle),
+
+    /// The DID document does not list the handle, so the handle's claim is one-sided.
+    #[error("{handle} points to {did}, but that account does not claim the handle")]
+    HandleMismatch { handle: Handle, did: Did },
+
+    #[error("no DID document found for {0}")]
+    DidNotFound(Did),
+
+    #[error("the DID document of {0} has no usable PDS endpoint")]
+    NoPds(Did),
+
+    /// Deliberately the same for a dataset that is missing and one the reader may not see.
+    #[error("{0}: not found, or you do not have access")]
+    NotFound(String),
+
+    #[error("{0} has no published version yet")]
+    NoVersions(String),
+
+    #[error("{name} has no version {version}")]
+    VersionNotFound { name: String, version: u64 },
+
+    #[error("the dataset has no file {0:?}")]
+    FileNotFound(String),
+
+    #[error("{url} answered {status}{}", .message.as_ref().map(|m| format!(": {m}")).unwrap_or_default())]
+    Http {
+        url: String,
+        status: u16,
+        message: Option<String>,
+    },
+
+    #[error("could not reach {url}: {message}")]
+    Network { url: String, message: String },
+
+    #[error("unexpected answer from {url}: {reason}")]
+    InvalidResponse { url: String, reason: String },
+
+    #[error("{url} does not support range requests")]
+    RangeUnsupported { url: String },
+
+    /// Bytes did not match the hash they were supposed to have.
+    #[error("{what} failed verification: {reason}")]
+    Verification { what: String, reason: String },
+
+    /// Part of a large file was asked for and there is no way to verify just that part.
+    #[error(
+        "{path} is {size} bytes and has no partial-read data, so part of it cannot be verified \
+         without fetching all of it (limit {limit} bytes); raise the limit, download the file, or \
+         read it unverified"
+    )]
+    PartialReadUnavailable { path: String, size: u64, limit: u64 },
+
+    #[error("no location could provide {what}: {}", list_problems(.problems))]
+    AllLocationsFailed {
+        what: String,
+        problems: Vec<LocationProblem>,
+    },
+
+    #[error("{0}")]
+    Unsupported(String),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+
+    #[cfg(feature = "arrow")]
+    #[error(transparent)]
+    Arrow(#[from] arrow_schema::ArrowError),
+
+    #[cfg(feature = "arrow")]
+    #[error(transparent)]
+    Parquet(#[from] parquet::errors::ParquetError),
+}
+
+fn list_problems(problems: &[LocationProblem]) -> String {
+    if problems.is_empty() {
+        return "the dataset lists no usable location".into();
+    }
+    problems
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+impl Error {
+    pub(crate) fn verification(what: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self::Verification {
+            what: what.into(),
+            reason: reason.into(),
+        }
+    }
+
+    /// Worth trying the same request again after a pause.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Network { .. } => true,
+            Self::Http { status, .. } => matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn problem_kind(&self) -> ProblemKind {
+        match self {
+            Self::Verification { .. } | Self::InvalidManifest(_) => ProblemKind::Corrupt,
+            Self::NotFound(_)
+            | Self::Http {
+                status: 403 | 404 | 410,
+                ..
+            } => ProblemKind::Missing,
+            _ => ProblemKind::Unavailable,
+        }
+    }
+}

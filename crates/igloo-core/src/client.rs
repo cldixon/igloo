@@ -1,0 +1,563 @@
+//! The entry point: turn a name into a [`Dataset`].
+
+use std::{path::PathBuf, sync::Arc};
+
+use bytes::Bytes;
+use futures::future::join;
+use url::Url;
+
+use crate::cache::{Cache, CacheKey, Visibility};
+use crate::error::{Error, Result};
+use crate::hash::{Sha256, blocking};
+use crate::http::{Http, RetryPolicy, Transfer};
+use crate::identity::{AtProto, DidDocument, HttpAtProto, IdentityConfig, Session, resolve_handle};
+use crate::location::{FileSelection, GateClient, LinksRequest, Source};
+use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
+use crate::name::{Authority, Did, Handle, Name, Ref};
+use crate::read::{Attempts, Dataset, Inner, Problems, ReadContext, store};
+use crate::record::{
+    DATASET_COLLECTION, DatasetRecord, INSTANCE_COLLECTION, InstanceRecord, Location, ManifestRef,
+    Record, VERSION_COLLECTION, VersionRecord, version_rkey,
+};
+
+/// Configures a [`Client`]. Everything has a default.
+pub struct ClientBuilder {
+    identity: IdentityConfig,
+    atproto: Option<Arc<dyn AtProto>>,
+    session: Option<Arc<dyn Session>>,
+    cache_dir: Option<PathBuf>,
+    cache: bool,
+    cache_downloads: bool,
+    retry: RetryPolicy,
+    concurrency: usize,
+    whole_file_limit: u64,
+}
+
+impl Default for ClientBuilder {
+    fn default() -> Self {
+        Self {
+            identity: IdentityConfig::from_env(),
+            atproto: None,
+            session: None,
+            cache_dir: None,
+            cache: true,
+            cache_downloads: true,
+            retry: RetryPolicy::default(),
+            concurrency: 8,
+            whole_file_limit: 256 * 1024 * 1024,
+        }
+    }
+}
+
+impl ClientBuilder {
+    /// Where to look identities up. Default: the public network, or the `IGLOO_*` variables.
+    pub fn identity(mut self, config: IdentityConfig) -> Self {
+        self.identity = config;
+        self
+    }
+
+    /// Replace the AT Protocol implementation altogether.
+    pub fn atproto(mut self, atproto: Arc<dyn AtProto>) -> Self {
+        self.atproto = Some(atproto);
+        self
+    }
+
+    /// Act for a signed-in account, which can open private datasets shared with it.
+    pub fn session(mut self, session: Arc<dyn Session>) -> Self {
+        self.session = Some(session);
+        self
+    }
+
+    /// Default: `IGLOO_CACHE_DIR`, or `igloo` in the platform's cache directory.
+    pub fn cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.cache_dir = Some(dir.into());
+        self
+    }
+
+    /// Keep nothing on disk between runs.
+    pub fn without_cache(mut self) -> Self {
+        self.cache = false;
+        self
+    }
+
+    /// Whether [`DatasetFile::download_to`](crate::DatasetFile::download_to) and
+    /// [`Dataset::fetch_all`] also leave a copy in the cache. Default: yes. Turn it off for large
+    /// downloads that are only needed once.
+    pub fn cache_downloads(mut self, keep: bool) -> Self {
+        self.cache_downloads = keep;
+        self
+    }
+
+    pub fn retry(mut self, retry: RetryPolicy) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// Requests for file data in flight at once, over all reads of this client. Default 8.
+    pub fn concurrency(mut self, requests: usize) -> Self {
+        self.concurrency = requests.max(1);
+        self
+    }
+
+    /// The largest file fetched whole to read a part of it, when the part cannot be verified on
+    /// its own. Default 256 MiB.
+    pub fn whole_file_limit(mut self, bytes: u64) -> Self {
+        self.whole_file_limit = bytes;
+        self
+    }
+
+    pub fn build(self) -> Result<Client> {
+        let http = Http::new(self.retry, self.concurrency)?;
+        let atproto = match self.atproto {
+            Some(atproto) => atproto,
+            None => Arc::new(HttpAtProto::with_http(&self.identity, http.clone())?),
+        };
+        let cache = self
+            .cache
+            .then(|| Cache::new(self.cache_dir.unwrap_or_else(Cache::default_dir)));
+        Ok(Client {
+            atproto,
+            session: self.session,
+            ctx: ReadContext {
+                http,
+                cache,
+                cache_downloads: self.cache_downloads,
+                concurrency: self.concurrency,
+                whole_file_limit: self.whole_file_limit,
+            },
+        })
+    }
+}
+
+/// Resolves names and reads datasets. Cheap to clone; clones share connections and limits.
+///
+/// ```no_run
+/// # async fn example() -> igloo_core::Result<()> {
+/// let client = igloo_core::Client::builder().build()?;
+/// let dataset = client.resolve("cldixon.com/usbr").await?;
+/// println!("{}", dataset.pinned());
+/// for file in dataset.files() {
+///     println!("{} ({} bytes)", file.path, file.size);
+/// }
+/// let start = dataset.open("flows.csv")?.read_range(0..10).await?;
+/// # Ok(()) }
+/// ```
+#[derive(Clone)]
+pub struct Client {
+    atproto: Arc<dyn AtProto>,
+    session: Option<Arc<dyn Session>>,
+    ctx: ReadContext,
+}
+
+/// What resolving found out about the owner.
+struct Owner {
+    did: Did,
+    handle: Option<Handle>,
+    document: DidDocument,
+}
+
+/// A dataset whose record is known, on the way to its manifest.
+struct Found<'a> {
+    did: &'a Did,
+    record: &'a DatasetRecord,
+    sources: &'a [Source],
+    problems: &'a Problems,
+}
+
+impl Client {
+    pub fn builder() -> ClientBuilder {
+        ClientBuilder::default()
+    }
+
+    /// The AT Protocol implementation in use.
+    pub fn atproto(&self) -> &dyn AtProto {
+        &*self.atproto
+    }
+
+    /// The cache, unless it is off.
+    pub fn cache(&self) -> Option<&Cache> {
+        self.ctx.cache.as_ref()
+    }
+
+    /// Requests made and bytes received so far, for progress displays.
+    pub fn transfer(&self) -> Transfer {
+        self.ctx.http.transfer()
+    }
+
+    /// Find a dataset by name, such as `cldixon.com/usbr` or `cldixon.com/usbr@3`, and fetch its
+    /// manifest.
+    pub async fn resolve(&self, name: &str) -> Result<Dataset> {
+        self.resolve_name(&name.parse()?).await
+    }
+
+    /// [`resolve`](Self::resolve) for a name that is already parsed.
+    pub async fn resolve_name(&self, name: &Name) -> Result<Dataset> {
+        let owner = match &name.authority {
+            Authority::Handle(handle) => {
+                let (did, document) = resolve_handle(&*self.atproto, handle).await?;
+                Owner {
+                    did,
+                    handle: Some(handle.clone()),
+                    document,
+                }
+            }
+            Authority::Did(did) => {
+                let document = self.atproto.did_document(did).await?;
+                Owner {
+                    did: did.clone(),
+                    handle: None,
+                    document,
+                }
+            }
+        };
+        let pds = owner
+            .document
+            .pds()
+            .ok_or_else(|| Error::NoPds(owner.did.clone()))?;
+        let slug = name.dataset.as_str();
+        let entry = self
+            .atproto
+            .get_record(&pds, &owner.did, DATASET_COLLECTION, slug)
+            .await?;
+        match entry {
+            Some(entry) => {
+                let record = DatasetRecord::parse(entry.value, Some(slug))?;
+                self.resolve_public(name, owner, &pds, record).await
+            }
+            None => self.resolve_private(name, owner, &pds).await,
+        }
+    }
+
+    async fn resolve_public(
+        &self,
+        name: &Name,
+        owner: Owner,
+        pds: &Url,
+        record: DatasetRecord,
+    ) -> Result<Dataset> {
+        let sources = self.sources(&record.locations, &owner.did, &record, None);
+        let problems = Problems::default();
+        let found = Found {
+            did: &owner.did,
+            record: &record,
+            sources: &sources,
+            problems: &problems,
+        };
+
+        let (reference, manifest, version) = match name.reference {
+            Ref::Version(number) => {
+                let version = self
+                    .version_record(pds, &found, number)
+                    .await?
+                    .ok_or_else(|| Error::VersionNotFound {
+                        name: format!("{}/{}", name.authority, name.dataset),
+                        version: number,
+                    })?;
+                let (reference, manifest) = self
+                    .manifest(
+                        &found,
+                        version.manifest.sha256,
+                        Some(version.manifest.size),
+                        false,
+                    )
+                    .await?;
+                (reference, manifest, Ok(Some(version)))
+            }
+            Ref::Latest => {
+                let latest = record
+                    .latest
+                    .as_ref()
+                    .ok_or_else(|| Error::NoVersions(name.to_string()))?;
+                // The version record only adds details here, so do not wait for it first.
+                let (manifest, version) = join(
+                    self.manifest(
+                        &found,
+                        latest.manifest.sha256,
+                        Some(latest.manifest.size),
+                        false,
+                    ),
+                    self.version_record(pds, &found, latest.version),
+                )
+                .await;
+                let (reference, manifest) = manifest?;
+                if manifest.version != latest.version {
+                    return Err(Error::InvalidManifest(format!(
+                        "it is version {}, but the dataset record says {}",
+                        manifest.version, latest.version
+                    )));
+                }
+                (reference, manifest, version)
+            }
+            Ref::Manifest(sha256) => {
+                let (reference, manifest) = self.manifest(&found, sha256, None, false).await?;
+                let version = self.version_record(pds, &found, manifest.version).await;
+                (reference, manifest, version)
+            }
+        };
+
+        // The manifest is what the hash vouches for. A version record that is missing or about
+        // another manifest cannot change what is read, so describe the version from the manifest.
+        let version = match version {
+            Ok(Some(version)) if version.manifest == reference => version,
+            Ok(Some(_)) if matches!(name.reference, Ref::Version(_)) => {
+                return Err(Error::InvalidManifest(
+                    "it is not the size its record says".into(),
+                ));
+            }
+            other => {
+                if let Err(error) = other {
+                    tracing::warn!(%error, "could not read the version record");
+                }
+                VersionRecord::for_manifest(&manifest, reference, None)
+            }
+        };
+        if let Ref::Version(number) = name.reference
+            && manifest.version != number
+        {
+            return Err(Error::InvalidManifest(format!(
+                "it is version {}, but its record says {number}",
+                manifest.version
+            )));
+        }
+        Ok(self.dataset(
+            owner, false, record, version, manifest, reference, sources, problems,
+        ))
+    }
+
+    /// Ask the owner's instances. A missing dataset and a refusal look the same, on purpose.
+    async fn resolve_private(&self, name: &Name, owner: Owner, pds: &Url) -> Result<Dataset> {
+        let not_found = || Error::NotFound(format!("{}/{}", name.authority, name.dataset));
+        let session = self.session.as_ref().ok_or_else(not_found)?;
+        let request = LinksRequest {
+            owner: owner.did.clone(),
+            dataset: name.dataset.clone(),
+            manifest: match name.reference {
+                Ref::Manifest(sha256) => Some(sha256),
+                _ => None,
+            },
+            files: FileSelection::Paths(Vec::new()),
+            outboards: false,
+            delegation_token: None,
+        };
+
+        let instances = self
+            .atproto
+            .list_records(pds, &owner.did, INSTANCE_COLLECTION)
+            .await?;
+        let mut failure = None;
+        for entry in instances {
+            let rkey = entry.rkey().to_owned();
+            let instance = match InstanceRecord::parse(entry.value, Some(&rkey)) {
+                Ok(instance) => instance,
+                Err(error) => {
+                    tracing::debug!(%error, "skipping an instance record");
+                    continue;
+                }
+            };
+            let gate = GateClient::with_http(&instance.url, self.ctx.http.clone())?;
+            match gate.links(&request, Some(&**session)).await {
+                Ok(answer) => {
+                    return self.open_private(name, owner, &instance.url, answer).await;
+                }
+                Err(Error::NotFound(_)) => {}
+                // Another instance may still have it. If none does, this is what to report.
+                Err(error) => failure = Some(error),
+            }
+        }
+        Err(failure.unwrap_or_else(not_found))
+    }
+
+    async fn open_private(
+        &self,
+        name: &Name,
+        owner: Owner,
+        gate_url: &str,
+        answer: crate::location::LinksResponse,
+    ) -> Result<Dataset> {
+        let (record, version) = (answer.dataset, answer.version);
+        let invalid = |reason: &str| Error::InvalidResponse {
+            url: gate_url.into(),
+            reason: reason.into(),
+        };
+        record.validate()?;
+        version.validate()?;
+        let reference = version.manifest;
+        if record.name != name.dataset || version.dataset != name.dataset {
+            return Err(invalid("the gate answered for another dataset"));
+        }
+        let asked = match name.reference {
+            Ref::Manifest(sha256) => sha256 == reference.sha256,
+            Ref::Latest => true,
+            Ref::Version(number) if number == version.version => true,
+            Ref::Version(_) => {
+                return Err(Error::Unsupported(
+                    "an older version of a private dataset can only be opened by its manifest \
+                     hash (…@sha256:…), not by its number"
+                        .into(),
+                ));
+            }
+        };
+        if !asked || answer.manifest.sha256 != reference.sha256 {
+            return Err(invalid("the gate answered for another version"));
+        }
+
+        // Start with the gate that just answered, even if the record forgot to list it.
+        let answered = Location::Gate {
+            url: gate_url.into(),
+        };
+        let same = |location: &&Location| match location {
+            Location::Gate { url } => url.trim_end_matches('/') == gate_url.trim_end_matches('/'),
+            Location::Https { .. } => false,
+        };
+        let others = record
+            .locations
+            .iter()
+            .filter(|location| !same(location))
+            .cloned();
+        let locations: Vec<_> = std::iter::once(answered).chain(others).collect();
+        let sources = self.sources(&locations, &owner.did, &record, self.session.clone());
+        let problems = Problems::default();
+        let found = Found {
+            did: &owner.did,
+            record: &record,
+            sources: &sources,
+            problems: &problems,
+        };
+        let (reference, manifest) = self
+            .manifest(&found, reference.sha256, Some(reference.size), true)
+            .await?;
+        if manifest.version != version.version {
+            return Err(invalid("the manifest is of another version"));
+        }
+        Ok(self.dataset(
+            owner, true, record, version, manifest, reference, sources, problems,
+        ))
+    }
+
+    fn sources(
+        &self,
+        locations: &[Location],
+        did: &Did,
+        record: &DatasetRecord,
+        session: Option<Arc<dyn Session>>,
+    ) -> Vec<Source> {
+        locations
+            .iter()
+            .filter_map(|location| {
+                Source::new(location, &self.ctx.http, did, &record.name, session.clone())
+                    .inspect_err(|error| tracing::warn!(%error, "skipping a location"))
+                    .ok()
+            })
+            .collect()
+    }
+
+    async fn version_record(
+        &self,
+        pds: &Url,
+        found: &Found<'_>,
+        version: u64,
+    ) -> Result<Option<VersionRecord>> {
+        let rkey = version_rkey(&found.record.name, version);
+        let entry = self
+            .atproto
+            .get_record(pds, found.did, VERSION_COLLECTION, &rkey)
+            .await?;
+        entry
+            .map(|entry| VersionRecord::parse(entry.value, Some(&rkey)))
+            .transpose()
+    }
+
+    /// Get a manifest from the cache or the first location that has it, and check that it belongs
+    /// to this dataset.
+    async fn manifest(
+        &self,
+        found: &Found<'_>,
+        sha256: Sha256,
+        size: Option<u64>,
+        private: bool,
+    ) -> Result<(ManifestRef, Manifest)> {
+        let visibility = if private {
+            Visibility::Private
+        } else {
+            Visibility::Public
+        };
+        let key = CacheKey::Manifest(sha256);
+        let cached = match self.ctx.cache.clone() {
+            Some(cache) => blocking(move || Ok(cache.read(visibility, &key))).await?,
+            None => None,
+        };
+        let cached = cached.and_then(|bytes| {
+            let manifest = Manifest::parse_verified(&bytes, sha256, size).ok()?;
+            Some((bytes.len(), manifest))
+        });
+        let (length, manifest) = match cached {
+            Some(cached) => cached,
+            None => {
+                let (bytes, manifest) = self.fetch_manifest(found, sha256, size).await?;
+                let length = bytes.len();
+                store(&self.ctx.cache, visibility, key, bytes).await;
+                (length, manifest)
+            }
+        };
+        if manifest.owner != *found.did || manifest.dataset != found.record.name {
+            return Err(Error::InvalidManifest(format!(
+                "it belongs to {}/{}",
+                manifest.owner, manifest.dataset
+            )));
+        }
+        Ok((
+            ManifestRef {
+                sha256,
+                size: length as u64,
+            },
+            manifest,
+        ))
+    }
+
+    async fn fetch_manifest(
+        &self,
+        found: &Found<'_>,
+        sha256: Sha256,
+        size: Option<u64>,
+    ) -> Result<(Bytes, Manifest)> {
+        let limit = size.unwrap_or(MAX_MANIFEST_BYTES).min(MAX_MANIFEST_BYTES);
+        let mut attempts = Attempts::new(found.sources, found.problems, "manifest");
+        while let Some(source) = attempts.next() {
+            let checked = match source.manifest(&self.ctx.http, &sha256, limit).await {
+                Ok(bytes) => Manifest::parse_verified(&bytes, sha256, size).map(|m| (bytes, m)),
+                Err(error) => Err(error),
+            };
+            match checked {
+                Ok(good) => return Ok(good),
+                Err(error) => attempts.failed(source, error)?,
+            }
+        }
+        Err(attempts.exhausted())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dataset(
+        &self,
+        owner: Owner,
+        private: bool,
+        record: DatasetRecord,
+        version: VersionRecord,
+        manifest: Manifest,
+        manifest_ref: ManifestRef,
+        sources: Vec<Source>,
+        problems: Problems,
+    ) -> Dataset {
+        Dataset(Arc::new(Inner {
+            ctx: self.ctx.clone(),
+            did: owner.did,
+            handle: owner.handle,
+            private,
+            record,
+            version,
+            manifest,
+            manifest_ref,
+            sources,
+            problems,
+        }))
+    }
+}

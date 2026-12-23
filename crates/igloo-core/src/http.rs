@@ -1,0 +1,352 @@
+//! The one HTTP client: retries, size limits, URL redaction and transfer counts.
+
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use bytes::{Bytes, BytesMut};
+use reqwest::{StatusCode, header};
+use serde::de::DeserializeOwned;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use url::Url;
+
+use crate::error::{Error, Result};
+use crate::record::is_allowed_scheme;
+
+/// The largest JSON answer accepted from an identity or records service.
+pub(crate) const MAX_JSON: u64 = 8 * 1024 * 1024;
+
+/// When to try a failed request again. Only connection problems, 408, 425, 429 and 5xx are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPolicy {
+    /// Tries per request, including the first. At least 1.
+    pub attempts: u32,
+    /// Pause before the second try; doubles after each, with some jitter.
+    pub base_delay: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            attempts: 3,
+            base_delay: Duration::from_millis(200),
+        }
+    }
+}
+
+/// How much has been fetched, for progress displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Transfer {
+    pub requests: u64,
+    /// Body bytes received, from every service.
+    pub bytes: u64,
+}
+
+#[derive(Clone)]
+pub(crate) struct Http {
+    client: reqwest::Client,
+    retry: RetryPolicy,
+    /// Bounds the requests for file data in flight.
+    data: Arc<Semaphore>,
+    counts: Arc<(AtomicU64, AtomicU64)>,
+}
+
+impl Http {
+    pub fn new(retry: RetryPolicy, concurrency: usize) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("igloo/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            // Between reads, so a slow but moving download is fine.
+            .read_timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() > 5 {
+                    attempt.error("too many redirects")
+                } else if !is_allowed_scheme(attempt.url()) {
+                    attempt.error("redirected to a URL that is not https")
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .map_err(|e| Error::Unsupported(format!("could not set up HTTP: {e}")))?;
+        Ok(Self {
+            client,
+            retry,
+            data: Arc::new(Semaphore::new(concurrency.max(1))),
+            counts: Arc::default(),
+        })
+    }
+
+    pub fn transfer(&self) -> Transfer {
+        Transfer {
+            requests: self.counts.0.load(Ordering::Relaxed),
+            bytes: self.counts.1.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Run `attempt` until it succeeds, fails for good, or runs out of tries.
+    pub async fn retrying<T, F: Future<Output = Result<T>>>(
+        &self,
+        mut attempt: impl FnMut() -> F,
+    ) -> Result<T> {
+        let mut delay = self.retry.base_delay;
+        for _ in 1..self.retry.attempts {
+            match attempt().await {
+                Err(error) if error.is_transient() => {
+                    tracing::debug!(%error, "retrying");
+                    tokio::time::sleep(jitter(delay)).await;
+                    delay = (delay * 2).min(Duration::from_secs(10));
+                }
+                result => return result,
+            }
+        }
+        attempt().await
+    }
+
+    /// Send one request. Any status that is not a success is an error.
+    async fn send(&self, request: reqwest::RequestBuilder, url: &Url) -> Result<reqwest::Response> {
+        self.counts.0.fetch_add(1, Ordering::Relaxed);
+        let response = request
+            .header(header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .map_err(|e| network(url, e))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        // Services explain themselves as `{ "error", "message" }`. Anything else is not worth showing.
+        let body = self
+            .read_body(response, url, 16 * 1024)
+            .await
+            .unwrap_or_default();
+        let message = serde_json::from_slice::<ErrorBody>(&body)
+            .ok()
+            .map(ErrorBody::text);
+        Err(Error::Http {
+            url: redact(url),
+            status: status.as_u16(),
+            message,
+        })
+    }
+
+    async fn read_body(
+        &self,
+        mut response: reqwest::Response,
+        url: &Url,
+        limit: u64,
+    ) -> Result<Bytes> {
+        let too_big = || Error::InvalidResponse {
+            url: redact(url),
+            reason: format!("over {limit} bytes"),
+        };
+        let expected = response.content_length().unwrap_or(0);
+        if expected > limit {
+            return Err(too_big());
+        }
+        let mut body = BytesMut::with_capacity(expected as usize);
+        while let Some(chunk) = self.chunk(&mut response, url).await? {
+            if (body.len() + chunk.len()) as u64 > limit {
+                return Err(too_big());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body.freeze())
+    }
+
+    async fn chunk(&self, response: &mut reqwest::Response, url: &Url) -> Result<Option<Bytes>> {
+        let chunk = response.chunk().await.map_err(|e| network(url, e))?;
+        self.counts.1.fetch_add(
+            chunk.as_ref().map_or(0, Bytes::len) as u64,
+            Ordering::Relaxed,
+        );
+        Ok(chunk)
+    }
+
+    /// GET a small document whole.
+    pub async fn get(&self, url: &Url, limit: u64) -> Result<Bytes> {
+        self.get_as(url, "*/*", limit).await
+    }
+
+    async fn get_as(&self, url: &Url, accept: &str, limit: u64) -> Result<Bytes> {
+        self.retrying(async || {
+            let request = self.client.get(url.clone()).header(header::ACCEPT, accept);
+            let response = self.send(request, url).await?;
+            self.read_body(response, url, limit).await
+        })
+        .await
+    }
+
+    pub async fn get_json<T: DeserializeOwned>(&self, url: &Url) -> Result<T> {
+        self.get_json_as(url, "application/json").await
+    }
+
+    /// For services that choose their format by the `accept` header.
+    pub async fn get_json_as<T: DeserializeOwned>(&self, url: &Url, accept: &str) -> Result<T> {
+        let body = self.get_as(url, accept, MAX_JSON).await?;
+        parse_json(url, &body)
+    }
+
+    /// POST JSON once, without retrying.
+    pub async fn post_json<T: DeserializeOwned>(
+        &self,
+        url: &Url,
+        body: &impl serde::Serialize,
+    ) -> Result<T> {
+        let response = self
+            .send(self.client.post(url.clone()).json(body), url)
+            .await?;
+        let body = self.read_body(response, url, 256 * 1024 * 1024).await?;
+        parse_json(url, &body)
+    }
+
+    /// GET exactly `range`, which must not be empty.
+    pub async fn get_range(&self, url: &Url, range: Range<u64>) -> Result<Bytes> {
+        let _permit = self.data.acquire().await;
+        self.retrying(async || {
+            let length = range.end - range.start;
+            let request = self.client.get(url.clone()).header(
+                header::RANGE,
+                format!("bytes={}-{}", range.start, range.end - 1),
+            );
+            let response = self.send(request, url).await?;
+            if response.status() != StatusCode::PARTIAL_CONTENT {
+                return Err(Error::RangeUnsupported { url: redact(url) });
+            }
+            let wrong = |reason: String| Error::InvalidResponse {
+                url: redact(url),
+                reason,
+            };
+            let sent = response
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok());
+            let start =
+                sent.and_then(|v| v.strip_prefix("bytes ")?.split('-').next()?.parse().ok());
+            if start != Some(range.start) {
+                return Err(wrong(format!(
+                    "asked for bytes at {}, got {sent:?}",
+                    range.start
+                )));
+            }
+            let body = self.read_body(response, url, length).await?;
+            if body.len() as u64 != length {
+                return Err(wrong(format!("got {} of {length} bytes", body.len())));
+            }
+            Ok(body)
+        })
+        .await
+    }
+
+    /// GET a whole object piece by piece. One try: the caller has to start over before another.
+    pub async fn download(&self, url: &Url) -> Result<Download<'_>> {
+        let permit = self.data.acquire().await.ok();
+        let response = self.send(self.client.get(url.clone()), url).await?;
+        Ok(Download {
+            http: self,
+            response,
+            url: url.clone(),
+            _permit: permit,
+        })
+    }
+}
+
+/// A response body being read.
+pub(crate) struct Download<'a> {
+    http: &'a Http,
+    response: reqwest::Response,
+    url: Url,
+    _permit: Option<SemaphorePermit<'a>>,
+}
+
+impl Download<'_> {
+    pub async fn next(&mut self) -> Result<Option<Bytes>> {
+        self.http.chunk(&mut self.response, &self.url).await
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ErrorBody {
+    error: String,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+impl ErrorBody {
+    fn text(self) -> String {
+        match self.message {
+            Some(message) => format!("{}: {message}", self.error),
+            None => self.error,
+        }
+    }
+}
+
+fn parse_json<T: DeserializeOwned>(url: &Url, body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).map_err(|e| Error::InvalidResponse {
+        url: redact(url),
+        reason: e.to_string(),
+    })
+}
+
+/// A URL without its query, which is where signed links keep their signature.
+fn redact(url: &Url) -> String {
+    let mut url = url.clone();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.into()
+}
+
+fn network(url: &Url, error: reqwest::Error) -> Error {
+    let error = error.without_url();
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(&error);
+    while let Some(cause) = source {
+        message = format!("{message}: {cause}");
+        source = cause.source();
+    }
+    if error.is_redirect() {
+        // Not transient: the same redirect would come back.
+        return Error::InvalidResponse {
+            url: redact(url),
+            reason: message,
+        };
+    }
+    Error::Network {
+        url: redact(url),
+        message,
+    }
+}
+
+/// 50% to 100% of `delay`, so that parallel requests do not all return at once.
+fn jitter(delay: Duration) -> Duration {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    delay.mul_f64(0.5 + f64::from(nanos % 1000) / 2000.0)
+}
+
+/// Parse a URL this client may fetch: https, or http on this machine.
+pub(crate) fn fetchable(url: &str) -> Result<Url> {
+    let invalid = |reason: &str| Error::InvalidUrl {
+        url: url.into(),
+        reason: reason.into(),
+    };
+    let url = Url::parse(url).map_err(|e| invalid(&e.to_string()))?;
+    if is_allowed_scheme(&url) {
+        Ok(url)
+    } else {
+        Err(invalid("it must be https"))
+    }
+}
+
+/// `path` on the same host as `base`, below its path.
+pub(crate) fn join(base: &Url, path: &str) -> Url {
+    let mut url = base.clone();
+    url.set_path(&format!("{}/{path}", base.path().trim_end_matches('/')));
+    url
+}
