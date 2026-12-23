@@ -13,7 +13,7 @@ use positioned_io::{ReadAt, WriteAt};
 use tokio::sync::{OnceCell, RwLock};
 
 use crate::cache::{Cache, CacheKey, Visibility};
-use crate::error::{Error, LocationProblem, Result};
+use crate::error::{Error, LocationProblem, ProblemKind, Result};
 use crate::hash::{Blake3, Sha256, Sha256Hasher, VerifiedOutboard, blocking};
 use crate::http::Http;
 use crate::location::{Part, Source};
@@ -86,6 +86,18 @@ impl Problems {
         problem
     }
 
+    /// Remember a location that cannot be used at all.
+    pub fn skipped(&self, location: &str, error: &Error) {
+        tracing::warn!(%error, "skipping a location");
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(LocationProblem {
+            location: location.into(),
+            what: "every file".into(),
+            kind: ProblemKind::Unavailable,
+            message: error.to_string(),
+        });
+    }
+
     fn list(&self) -> Vec<LocationProblem> {
         self.0
             .lock()
@@ -134,9 +146,15 @@ impl<'a> Attempts<'a> {
 
     /// The error to report once there are no sources left.
     pub fn exhausted(self) -> Error {
+        let problems = if self.failed.is_empty() {
+            // Nothing to try: say why each location was skipped.
+            self.problems.list()
+        } else {
+            self.failed
+        };
         Error::AllLocationsFailed {
             what: self.what,
-            problems: self.failed,
+            problems,
         }
     }
 }

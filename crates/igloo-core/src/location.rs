@@ -17,21 +17,23 @@ use url::Url;
 
 use crate::error::{Error, ProblemKind, Result};
 use crate::hash::Sha256;
-use crate::http::{Http, RetryPolicy, fetchable, join};
+use crate::http::{Http, RetryPolicy, fetchable, join, loopback_from_env};
 use crate::identity::Session;
-use crate::manifest::{FileEntry, manifest_key, object_url};
+use crate::manifest::{FileEntry, MAX_MANIFEST_BYTES, Manifest, manifest_key, object_url};
 use crate::name::{Did, Slug};
-use crate::record::{DatasetRecord, Location, SpaceId, Timestamp, VersionRecord};
+use crate::record::{
+    DatasetRecord, Location, ManifestRef, SpaceId, Timestamp, VersionRecord, is_loopback, present,
+};
 
 /// The most files one links request may name.
 pub const MAX_LINKS: usize = 10_000;
-/// Gates refuse bodies over 256 KiB; stop well before, leaving room for the token.
-const MAX_LINKS_BYTES: usize = 200 * 1024;
+/// Gates refuse bodies over 2 MiB; stop well before, leaving room for the token.
+const MAX_LINKS_BYTES: usize = 1900 * 1024;
 
 /// Which files a links request asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileSelection {
-    /// Every file. A gate refuses this for a manifest of more than [`MAX_LINKS`] files.
+    /// Every file. A gate answers with the first [`MAX_LINKS`] and says so if there are more.
     All,
     /// These paths. An empty list asks for the records and manifest only.
     Paths(Vec<String>),
@@ -69,13 +71,28 @@ pub struct LinksRequest {
     pub owner: Did,
     pub dataset: Slug,
     /// Default: the latest version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub manifest: Option<Sha256>,
+    /// A version by its number. `manifest` wins if both are set.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub version: Option<u64>,
     pub files: FileSelection,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outboards: bool,
     /// One-time proof of who is asking. Required for private datasets.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub delegation_token: Option<String>,
 }
 
@@ -88,6 +105,9 @@ pub struct LinksResponse {
     pub version: VersionRecord,
     pub manifest: SignedManifest,
     pub files: Vec<SignedFile>,
+    /// All files were asked for and there are more: ask for the rest by path.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +124,11 @@ pub struct SignedFile {
     pub sha256: Sha256,
     pub size: u64,
     pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub outboard_url: Option<String>,
 }
 
@@ -115,10 +139,22 @@ pub struct GateInfo {
     pub software: String,
     pub mode: String,
     /// Absent when the instance serves many accounts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub owner: Option<Did>,
     #[serde(default)]
     pub uploads: bool,
+}
+
+/// Answer of `GET /igloo/v1/datasets/<owner>/<dataset>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateDataset {
+    pub dataset: DatasetRecord,
+    /// Newest first.
+    pub versions: Vec<VersionRecord>,
 }
 
 /// Talks to one instance's gate.
@@ -129,15 +165,43 @@ pub struct GateClient {
 }
 
 impl GateClient {
+    /// For an instance the user chose. It may be on this machine, and then so may its links.
     pub fn new(origin: &str) -> Result<Self> {
-        Self::with_http(origin, Http::new(RetryPolicy::default(), 8)?)
+        let origin = fetchable(origin)?;
+        let local = loopback_from_env() || is_loopback(&origin);
+        Ok(Self {
+            http: Http::new(RetryPolicy::default(), 8, local)?,
+            origin,
+        })
     }
 
+    /// For an instance named by a record.
     pub(crate) fn with_http(origin: &str, http: Http) -> Result<Self> {
-        Ok(Self {
-            http,
-            origin: fetchable(origin)?,
-        })
+        let origin = http.follow(origin)?;
+        Ok(Self { http, origin })
+    }
+
+    /// `GET /datasets/<owner>/<dataset>`: the records of a public dataset, newest version first.
+    pub async fn dataset(&self, owner: &Did, dataset: &Slug) -> Result<GateDataset> {
+        let path = format!("igloo/v1/datasets/{owner}/{dataset}");
+        self.http.get_json(&join(&self.origin, &path)).await
+    }
+
+    /// `GET /manifests/<owner>/<dataset>/sha256:<hash>`: a public dataset's manifest, verified.
+    pub async fn manifest(
+        &self,
+        owner: &Did,
+        dataset: &Slug,
+        reference: ManifestRef,
+    ) -> Result<(bytes::Bytes, Manifest)> {
+        let path = format!(
+            "igloo/v1/manifests/{owner}/{dataset}/sha256:{}",
+            reference.sha256
+        );
+        let limit = reference.size.min(MAX_MANIFEST_BYTES);
+        let bytes = self.http.get(&join(&self.origin, &path), limit).await?;
+        let manifest = Manifest::parse_verified(&bytes, reference.sha256, Some(reference.size))?;
+        Ok((bytes, manifest))
     }
 
     pub async fn info(&self) -> Result<GateInfo> {
@@ -224,7 +288,10 @@ impl Source {
         session: Option<Arc<dyn Session>>,
     ) -> Result<Self> {
         let kind = match location {
-            Location::Https { .. } => Kind::Https,
+            Location::Https { url } => {
+                http.follow(url)?;
+                Kind::Https
+            }
             Location::Gate { url } => Kind::Gate(Box::new(GateSource {
                 client: GateClient::with_http(url, http.clone())?,
                 owner: owner.clone(),
@@ -264,7 +331,7 @@ impl Source {
             Kind::Https => object_url(self.location.url(), &manifest_key(sha256))?,
             Kind::Gate(gate) => {
                 let request = gate.request(*sha256, FileSelection::Paths(Vec::new()));
-                fetchable(&gate.links(&request).await?.manifest.url)?
+                http.follow(&gate.links(&request).await?.manifest.url)?
             }
         };
         http.get(&url, limit).await
@@ -305,10 +372,11 @@ impl Source {
             return Ok(());
         };
         let mut links = gate.links.lock().await;
-        if files.len() <= MAX_LINKS {
-            return gate.refresh(&mut links, manifest, FileSelection::All).await;
-        }
-        for paths in batches(files) {
+        gate.refresh(&mut links, manifest, FileSelection::All)
+            .await?;
+        // More files than one answer holds: ask for the rest by path.
+        let rest = files.iter().filter(|file| !links.contains_key(&file.path));
+        for paths in batches(rest) {
             gate.refresh(&mut links, manifest, FileSelection::Paths(paths))
                 .await?;
         }
@@ -317,17 +385,13 @@ impl Source {
 }
 
 /// Split into requests a gate accepts.
-fn batches(files: &[FileEntry]) -> Vec<Vec<String>> {
-    let mut batches = vec![Vec::new()];
+fn batches<'a>(files: impl IntoIterator<Item = &'a FileEntry>) -> Vec<Vec<String>> {
+    let mut batches: Vec<Vec<String>> = Vec::new();
     let mut bytes = 0;
     for file in files {
         // As JSON: quotes, a comma, and at worst six bytes for each one (`\u0000`).
         let cost = serde_json::to_string(&file.path).map_or(file.path.len() * 6, |s| s.len()) + 1;
-        if batches
-            .last()
-            .is_some_and(|b: &Vec<_>| b.len() == MAX_LINKS)
-            || bytes + cost > MAX_LINKS_BYTES
-        {
+        if batches.last().is_none_or(|b| b.len() == MAX_LINKS) || bytes + cost > MAX_LINKS_BYTES {
             batches.push(Vec::new());
             bytes = 0;
         }
@@ -345,6 +409,7 @@ impl GateSource {
             owner: self.owner.clone(),
             dataset: self.dataset.clone(),
             manifest: Some(manifest),
+            version: None,
             files,
             outboards: true,
             delegation_token: None,
@@ -412,10 +477,7 @@ impl GateSource {
             Part::Outboard => link.outboard.as_ref(),
         });
         match link {
-            Some(url) => fetchable(url).map_err(|_| Error::InvalidResponse {
-                url: self.client.origin.to_string(),
-                reason: "a signed link is not an https URL".into(),
-            }),
+            Some(url) => self.client.http.follow(url),
             None => Err(Error::NotFound(file.path.clone())),
         }
     }
@@ -431,6 +493,7 @@ mod tests {
             owner: "did:web:a.com".parse().unwrap(),
             dataset: "usbr".parse().unwrap(),
             manifest: None,
+            version: None,
             files: FileSelection::All,
             outboards: false,
             delegation_token: None,
@@ -465,9 +528,10 @@ mod tests {
         let short: Vec<_> = (0..25_000).map(|n| file(n.to_string())).collect();
         let sizes: Vec<_> = batches(&short).iter().map(Vec::len).collect();
         assert_eq!(sizes, [10_000, 10_000, 5_000]);
-        let long: Vec<_> = (0..1000).map(|n| file(format!("{n:01000}"))).collect();
+        let long: Vec<_> = (0..3000).map(|n| file(format!("{n:01000}"))).collect();
         let split = batches(&long);
-        assert_eq!(split.iter().map(Vec::len).sum::<usize>(), 1000);
+        assert_eq!(split.iter().map(Vec::len).sum::<usize>(), 3000);
+        assert!(split.len() > 1 && batches(&[]).is_empty());
         for batch in split {
             assert!(serde_json::to_vec(&batch).unwrap().len() <= MAX_LINKS_BYTES + 2);
         }

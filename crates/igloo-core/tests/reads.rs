@@ -474,6 +474,7 @@ async fn handles_resolve_through_dns() {
     };
     let atproto = HttpAtProto::new(&config, Default::default()).unwrap();
     let handle = "maya.example.com".parse().unwrap();
+    // The PLC directory and resolver were chosen by the user, so they may be local.
     let (did, _) = resolve_handle(&atproto, &handle).await.unwrap();
     assert_eq!(did.as_str(), OWNER);
 }
@@ -520,6 +521,15 @@ async fn public_dataset_through_a_gate() {
         before + 1,
         "one request for all links"
     );
+
+    // When there are more files than one answer holds, the rest are asked for by path.
+    gate.most_files.store(1, SeqCst);
+    let before = gate.asked.load(SeqCst);
+    let dataset = world.client().resolve("maya.test/usbr").await.unwrap();
+    let out = world.dir.path().join("out2");
+    dataset.fetch_all(&out).await.unwrap();
+    assert_eq!(std::fs::read(out.join("b.bin")).unwrap(), version.data[1]);
+    assert_eq!(gate.asked.load(SeqCst), before + 2);
 
     // A gate that refuses is reported as a location without the file.
     let mut record = version.dataset_record(json!([{ "type": "gate", "url": gate.url }]));
@@ -577,10 +587,14 @@ async fn private_dataset() {
     assert!(client.resolve("maya.test/usbr@2").await.is_ok());
     let pinned = dataset.pinned().to_string();
     assert!(client.resolve(&pinned).await.is_ok());
-    assert!(matches!(
-        client.resolve("maya.test/usbr@1").await,
-        Err(Error::Unsupported(_))
-    ));
+    assert_eq!(
+        client
+            .resolve("maya.test/usbr@1")
+            .await
+            .unwrap_err()
+            .to_string(),
+        refused
+    );
 
     // Kept apart, and cleared by one call.
     let cache = Cache::new(world.dir.path().join("cache"));
@@ -605,6 +619,79 @@ async fn private_dataset() {
     );
     gate.members.lock().unwrap().clear();
     assert_eq!(client.resolve(name).await.unwrap_err().to_string(), refused);
+}
+
+#[tokio::test]
+async fn records_cannot_point_at_this_computer() {
+    let world = World::new().await;
+    let version = Version::new(1, vec![file("a.bin", 10)]);
+    world.publish(&version);
+    let client = world.builder().allow_loopback(false).build().unwrap();
+    // The PDS address in the DID document is a stranger's too.
+    let error = client.resolve("maya.test/usbr").await.unwrap_err();
+    assert!(error.to_string().contains("IGLOO_ALLOW_LOOPBACK=1"));
+    assert_eq!(world.requests(), 0);
+
+    // With a PDS elsewhere, the locations themselves are skipped.
+    struct Remote(HttpAtProto);
+    #[async_trait::async_trait]
+    impl igloo_core::AtProto for Remote {
+        async fn handle_to_did(
+            &self,
+            handle: &igloo_core::Handle,
+        ) -> igloo_core::Result<igloo_core::Did> {
+            self.0.handle_to_did(handle).await
+        }
+        async fn did_document(
+            &self,
+            did: &igloo_core::Did,
+        ) -> igloo_core::Result<igloo_core::identity::DidDocument> {
+            self.0.did_document(did).await
+        }
+        async fn get_record(
+            &self,
+            _: &url::Url,
+            _: &igloo_core::Did,
+            collection: &str,
+            _: &str,
+        ) -> igloo_core::Result<Option<igloo_core::identity::RecordEntry>> {
+            let version = Version::new(1, vec![file("a.bin", 10)]);
+            let locations = json!([{ "type": "https", "url": "http://127.0.0.1:1/x" },
+                                   { "type": "gate", "url": "http://localhost:1" }]);
+            Ok((collection == DATASET_COLLECTION).then(|| {
+                serde_json::from_value(
+                    json!({ "uri": "at://x/y/usbr", "value": version.dataset_record(locations) }),
+                )
+                .unwrap()
+            }))
+        }
+        async fn list_records(
+            &self,
+            _: &url::Url,
+            _: &igloo_core::Did,
+            _: &str,
+        ) -> igloo_core::Result<Vec<igloo_core::identity::RecordEntry>> {
+            Ok(vec![])
+        }
+    }
+    let config = igloo_core::IdentityConfig {
+        plc_url: world.network_url.clone(),
+        doh_url: "http://127.0.0.1:1/".into(),
+        handle_resolver: Some(world.network_url.clone()),
+    };
+    let atproto = Remote(HttpAtProto::new(&config, Default::default()).unwrap());
+    let client = world
+        .builder()
+        .allow_loopback(false)
+        .atproto(Arc::new(atproto))
+        .build()
+        .unwrap();
+    let Err(Error::AllLocationsFailed { problems, .. }) = client.resolve("maya.test/usbr").await
+    else {
+        panic!("expected every location to be skipped")
+    };
+    assert_eq!(problems.len(), 2);
+    assert!(problems[0].message.contains("IGLOO_ALLOW_LOOPBACK=1"));
 }
 
 /// Tools spawn this work on multi-threaded runtimes.

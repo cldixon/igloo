@@ -362,6 +362,7 @@ impl World {
                 doh_url: "http://127.0.0.1:1/".into(),
                 handle_resolver: Some(self.network_url.clone()),
             })
+            .allow_loopback(true)
             .cache_dir(self.dir.path().join("cache"))
             .retry(RetryPolicy {
                 attempts: 3,
@@ -387,6 +388,8 @@ pub struct Gate {
     pub private: bool,
     pub link_seconds: AtomicU64,
     pub asked: AtomicUsize,
+    /// The most files answered for "*".
+    pub most_files: AtomicUsize,
 }
 
 impl Gate {
@@ -409,6 +412,7 @@ impl Gate {
             private,
             link_seconds: AtomicU64::new(300),
             asked: Default::default(),
+            most_files: AtomicUsize::new(10_000),
         });
         *gate.lock().unwrap() = Some(built.clone());
         built
@@ -441,6 +445,9 @@ impl Gate {
         if body["owner"] != OWNER
             || body["dataset"] != "usbr"
             || asked.is_some_and(|m| m != version.reference.sha256.to_string())
+            || body["version"]
+                .as_u64()
+                .is_some_and(|n| n != version.record.version)
         {
             return refused();
         }
@@ -453,13 +460,18 @@ impl Gate {
             .unwrap()
             .insert(signature.clone());
         let link = |key: &str| format!("{store_url}/{key}?sig={signature}");
+        let all = body["files"] == "*";
+        let most = if all {
+            self.most_files.load(SeqCst)
+        } else {
+            usize::MAX
+        };
         let files: Vec<_> = version
             .manifest
             .files
             .iter()
-            .filter(|f| {
-                body["files"] == "*" || body["files"].as_array().unwrap().contains(&json!(f.path))
-            })
+            .filter(|f| all || body["files"].as_array().unwrap().contains(&json!(f.path)))
+            .take(most)
             .map(|f| {
                 let mut file = json!({ "path": f.path, "sha256": f.sha256, "size": f.size,
                                        "url": link(&f.key) });
@@ -472,7 +484,7 @@ impl Gate {
         let seconds = self.link_seconds.load(SeqCst) as i64;
         let expires = chrono::Utc::now() + chrono::Duration::seconds(seconds);
         let locations = json!([{ "type": "gate", "url": self.url }]);
-        let body = json!({
+        let mut body = json!({
             "expiresAt": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             "dataset": version.dataset_record(locations),
             "version": version.record,
@@ -480,6 +492,9 @@ impl Gate {
                           "url": link(&manifest_key(&version.reference.sha256)) },
             "files": files,
         });
+        if all && version.manifest.files.len() > most {
+            body["truncated"] = true.into();
+        }
         answer(200, body.to_string())
     }
 

@@ -31,6 +31,7 @@ pub mod name;
 pub mod publish;
 pub mod read;
 pub mod record;
+pub mod site;
 #[cfg(test)]
 mod testing;
 

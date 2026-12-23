@@ -13,7 +13,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::error::{Error, Result};
-use crate::http::{Http, RetryPolicy, fetchable, join};
+use crate::http::{Http, RetryPolicy, fetchable, join, loopback_from_env};
 use crate::name::{Did, Handle};
 use crate::record::SpaceId;
 
@@ -108,8 +108,7 @@ pub trait AtProto: Send + Sync {
 
 /// A signed-in account: what private datasets need from it.
 ///
-/// OAuth sign-in is not built yet. When it is, its session implements this, and nothing else in
-/// this crate changes.
+/// `auth::StoredSession` implements it for accounts that signed in (cargo feature `sign-in`).
 #[async_trait]
 pub trait Session: Send + Sync {
     /// The signed-in account.
@@ -180,7 +179,7 @@ pub struct HttpAtProto {
 
 impl HttpAtProto {
     pub fn new(config: &IdentityConfig, retry: RetryPolicy) -> Result<Self> {
-        Self::with_http(config, Http::new(retry, 8)?)
+        Self::with_http(config, Http::new(retry, 8, loopback_from_env())?)
     }
 
     pub(crate) fn with_http(config: &IdentityConfig, http: Http) -> Result<Self> {
@@ -311,7 +310,8 @@ impl AtProto for HttpAtProto {
                 let host = host.replace("%3A", ":");
                 let local = host.split(':').next() == Some("localhost");
                 let scheme = if local { "http" } else { "https" };
-                fetchable(&format!("{scheme}://{host}/.well-known/did.json"))?
+                self.http
+                    .follow(&format!("{scheme}://{host}/.well-known/did.json"))?
             }
             None => join(&self.plc, did.as_str()),
         };
@@ -337,6 +337,7 @@ impl AtProto for HttpAtProto {
         collection: &str,
         rkey: &str,
     ) -> Result<Option<RecordEntry>> {
+        self.http.check(pds)?;
         let mut url = join(pds, "xrpc/com.atproto.repo.getRecord");
         url.query_pairs_mut()
             .append_pair("repo", repo.as_str())
@@ -361,6 +362,7 @@ impl AtProto for HttpAtProto {
             #[serde(default)]
             cursor: Option<String>,
         }
+        self.http.check(pds)?;
         let mut records = Vec::new();
         let mut cursor: Option<String> = None;
         // At most 10,000 records, so a server that never stops cannot keep us here.

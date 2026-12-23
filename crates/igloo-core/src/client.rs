@@ -9,7 +9,7 @@ use url::Url;
 use crate::cache::{Cache, CacheKey, Visibility};
 use crate::error::{Error, Result};
 use crate::hash::{Sha256, blocking};
-use crate::http::{Http, RetryPolicy, Transfer};
+use crate::http::{Http, RetryPolicy, Transfer, loopback_from_env};
 use crate::identity::{AtProto, DidDocument, HttpAtProto, IdentityConfig, Session, resolve_handle};
 use crate::location::{FileSelection, GateClient, LinksRequest, Source};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
@@ -29,6 +29,7 @@ pub struct ClientBuilder {
     cache: bool,
     cache_downloads: bool,
     retry: RetryPolicy,
+    allow_loopback: bool,
     concurrency: usize,
     whole_file_limit: u64,
 }
@@ -43,6 +44,7 @@ impl Default for ClientBuilder {
             cache: true,
             cache_downloads: true,
             retry: RetryPolicy::default(),
+            allow_loopback: loopback_from_env(),
             concurrency: 8,
             whole_file_limit: 256 * 1024 * 1024,
         }
@@ -106,8 +108,16 @@ impl ClientBuilder {
         self
     }
 
+    /// Follow locations and PDS addresses on this computer (`http://localhost`), for local
+    /// development. Default: only with `IGLOO_ALLOW_LOOPBACK=1`, because a stranger's record could
+    /// otherwise make this client call services that only this computer can reach.
+    pub fn allow_loopback(mut self, allow: bool) -> Self {
+        self.allow_loopback = allow;
+        self
+    }
+
     pub fn build(self) -> Result<Client> {
-        let http = Http::new(self.retry, self.concurrency)?;
+        let http = Http::new(self.retry, self.concurrency, self.allow_loopback)?;
         let atproto = match self.atproto {
             Some(atproto) => atproto,
             None => Arc::new(HttpAtProto::with_http(&self.identity, http.clone())?),
@@ -235,8 +245,8 @@ impl Client {
         pds: &Url,
         record: DatasetRecord,
     ) -> Result<Dataset> {
-        let sources = self.sources(&record.locations, &owner.did, &record, None);
         let problems = Problems::default();
+        let sources = self.sources(&record.locations, &owner.did, &record, None, &problems);
         let found = Found {
             did: &owner.did,
             record: &record,
@@ -335,6 +345,10 @@ impl Client {
                 Ref::Manifest(sha256) => Some(sha256),
                 _ => None,
             },
+            version: match name.reference {
+                Ref::Version(number) => Some(number),
+                _ => None,
+            },
             files: FileSelection::Paths(Vec::new()),
             outboards: false,
             delegation_token: None,
@@ -354,7 +368,13 @@ impl Client {
                     continue;
                 }
             };
-            let gate = GateClient::with_http(&instance.url, self.ctx.http.clone())?;
+            let gate = match GateClient::with_http(&instance.url, self.ctx.http.clone()) {
+                Ok(gate) => gate,
+                Err(error) => {
+                    failure = Some(error);
+                    continue;
+                }
+            };
             match gate.links(&request, Some(&**session)).await {
                 Ok(answer) => {
                     return self.open_private(name, owner, &instance.url, answer).await;
@@ -388,14 +408,7 @@ impl Client {
         let asked = match name.reference {
             Ref::Manifest(sha256) => sha256 == reference.sha256,
             Ref::Latest => true,
-            Ref::Version(number) if number == version.version => true,
-            Ref::Version(_) => {
-                return Err(Error::Unsupported(
-                    "an older version of a private dataset can only be opened by its manifest \
-                     hash (…@sha256:…), not by its number"
-                        .into(),
-                ));
-            }
+            Ref::Version(number) => number == version.version,
         };
         if !asked || answer.manifest.sha256 != reference.sha256 {
             return Err(invalid("the gate answered for another version"));
@@ -415,8 +428,9 @@ impl Client {
             .filter(|location| !same(location))
             .cloned();
         let locations: Vec<_> = std::iter::once(answered).chain(others).collect();
-        let sources = self.sources(&locations, &owner.did, &record, self.session.clone());
         let problems = Problems::default();
+        let session = self.session.clone();
+        let sources = self.sources(&locations, &owner.did, &record, session, &problems);
         let found = Found {
             did: &owner.did,
             record: &record,
@@ -440,12 +454,13 @@ impl Client {
         did: &Did,
         record: &DatasetRecord,
         session: Option<Arc<dyn Session>>,
+        problems: &Problems,
     ) -> Vec<Source> {
         locations
             .iter()
             .filter_map(|location| {
                 Source::new(location, &self.ctx.http, did, &record.name, session.clone())
-                    .inspect_err(|error| tracing::warn!(%error, "skipping a location"))
+                    .inspect_err(|error| problems.skipped(location.url(), error))
                     .ok()
             })
             .collect()
