@@ -1,0 +1,8 @@
+{
+  "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+  "dataset": "usbr",
+  "manifest": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+  "files": ["flows.csv"],
+  "outboards": true,
+  "delegationToken": "eyJhbGciOiJFUzI1NksifQ.eyJpc3MiOiJkaWQifQ.c2ln"
+}

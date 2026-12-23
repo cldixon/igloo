@@ -584,5 +584,237 @@
         }
       ]
     }
+  },
+  {
+    "why": "dot segment",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12:00Z",
+      "files": [
+        {
+          "path": "./b.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "why": "control character in path",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12:00Z",
+      "files": [
+        {
+          "path": "a\nb.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "why": "path over 1024 bytes, under 1024 characters",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12:00Z",
+      "files": [
+        {
+          "path": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "why": "sorted by UTF-16 units, not by UTF-8 bytes",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12:00Z",
+      "files": [
+        {
+          "path": "\ud83e\uddca.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        },
+        {
+          "path": "\uff5e.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "why": "negative rows",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12:00Z",
+      "files": [
+        {
+          "path": "flows.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": -1,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "why": "outboard without a key",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12:00Z",
+      "files": [
+        {
+          "path": "flows.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "blake3": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "outboard": {
+            "size": 64
+          }
+        }
+      ]
+    }
+  },
+  {
+    "why": "time without seconds",
+    "manifest": {
+      "igloo": 1,
+      "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "version": 1,
+      "createdAt": "2026-12-23T18:12Z",
+      "files": [
+        {
+          "path": "flows.csv",
+          "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "size": 43,
+          "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+          "format": "csv",
+          "rows": 2,
+          "schema": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

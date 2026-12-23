@@ -1,0 +1,21 @@
+{
+  "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+  "handle": "cldixon.com",
+  "token": {
+    "name": "laptop",
+    "datasets": ["*"],
+    "actions": ["publish", "share", "read"],
+    "expiresAt": "2027-12-23T00:00:00Z"
+  },
+  "readOnly": false,
+  "locations": [
+    {
+      "type": "https",
+      "url": "https://pub.example.com/water"
+    },
+    {
+      "type": "gate",
+      "url": "https://data.example.com"
+    }
+  ]
+}

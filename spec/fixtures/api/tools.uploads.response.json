@@ -1,0 +1,36 @@
+{
+  "objects": [
+    {
+      "key": "igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+      "exists": true
+    },
+    {
+      "key": "igloo/v1/blobs/9f/9f2c000000000000000000000000000000000000000000000000000000000000",
+      "exists": false,
+      "upload": {
+        "id": "upload-1",
+        "partSize": 67108864,
+        "parts": [
+          {
+            "n": 1,
+            "url": "https://bucket.example.com/igloo/v1/blobs/9f/9f2c000000000000000000000000000000000000000000000000000000000000?partNumber=1&uploadId=upload-1"
+          },
+          {
+            "n": 2,
+            "url": "https://bucket.example.com/igloo/v1/blobs/9f/9f2c000000000000000000000000000000000000000000000000000000000000?partNumber=2&uploadId=upload-1"
+          }
+        ]
+      }
+    },
+    {
+      "key": "igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao",
+      "exists": false,
+      "url": "https://bucket.example.com/igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao?X-Amz-Expires=300&X-Amz-Signature=abc123"
+    },
+    {
+      "key": "igloo/v1/manifests/d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659.json",
+      "exists": false,
+      "url": "https://bucket.example.com/igloo/v1/manifests/d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659.json?X-Amz-Expires=300&X-Amz-Signature=abc123"
+    }
+  ]
+}

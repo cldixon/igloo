@@ -1,0 +1,5 @@
+{
+  "dataset": "usbr",
+  "add": ["maya.example.org", "did:web:lab.example.edu"],
+  "remove": ["old.example.org"]
+}

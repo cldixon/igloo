@@ -1,0 +1,45 @@
+{
+  "datasets": [
+    {
+      "name": "cldixon.com/usbr",
+      "did": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "handle": "cldixon.com",
+      "slug": "usbr",
+      "pinned": "did:plc:ewvi7nxzyoun6zhxrhs64oiz/usbr@sha256:d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+      "title": "Reservoir flows",
+      "description": "Daily flows.",
+      "license": "CC-BY-4.0",
+      "tags": ["water", "time-series"],
+      "latest": {
+        "version": 1,
+        "files": 1,
+        "bytes": 43,
+        "rows": 2,
+        "formats": ["csv"],
+        "columns": [
+          {
+            "name": "site",
+            "type": "VARCHAR"
+          },
+          {
+            "name": "flow",
+            "type": "BIGINT"
+          }
+        ],
+        "createdAt": "2026-12-23T18:12:00Z"
+      },
+      "locations": [
+        {
+          "type": "https",
+          "url": "https://pub.example.com/water"
+        },
+        {
+          "type": "gate",
+          "url": "https://data.example.com"
+        }
+      ],
+      "updatedAt": "2026-12-23T18:12:00Z"
+    }
+  ],
+  "cursor": "b2Zmc2V0OjUw"
+}

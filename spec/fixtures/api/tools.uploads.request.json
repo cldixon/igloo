@@ -1,0 +1,25 @@
+{
+  "dataset": "usbr",
+  "objects": [
+    {
+      "kind": "blob",
+      "sha256": "e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89",
+      "size": 43
+    },
+    {
+      "kind": "blob",
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "size": 100000000
+    },
+    {
+      "kind": "outboard",
+      "blake3": "abababababababababababababababababababababababababababababababab",
+      "size": 97664
+    },
+    {
+      "kind": "manifest",
+      "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+      "size": 426
+    }
+  ]
+}

@@ -41,6 +41,15 @@
       "ref": {
         "kind": "latest"
       }
+    },
+    {
+      "input": "did:plc:ewvi7nxzyoun6zhxrhs64oiz/usbr@12",
+      "authority": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "ref": {
+        "kind": "version",
+        "version": 12
+      }
     }
   ],
   "invalid": [
@@ -59,6 +68,11 @@
     "cldixon/usbr",
     "did:plc:short/usbr",
     "cldixon.com/usbr@",
-    "cldixon.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "cldixon.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "",
+    "cldixon.com/usbr@sha256:",
+    "cldixon.com/usbr@1.5",
+    "cldixon.com/usbr@3@latest",
+    " cldixon.com/usbr"
   ]
 }

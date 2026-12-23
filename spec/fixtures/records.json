@@ -83,6 +83,70 @@
         "futureField": {
           "x": 1
         }
+      },
+      {
+        "$type": "dev.cldixon.igloo.dataset",
+        "name": "usbr",
+        "title": "\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48",
+        "description": "Daily flows.",
+        "license": "CC-BY-4.0",
+        "tags": [
+          "water",
+          "time-series"
+        ],
+        "readme": "# Flows\n",
+        "locations": [
+          {
+            "type": "https",
+            "url": "https://pub.example.com/water"
+          },
+          {
+            "type": "gate",
+            "url": "https://data.example.com"
+          }
+        ],
+        "latest": {
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "createdAt": "2026-12-23T18:12:00Z"
+        },
+        "createdAt": "2026-10-02T18:12:00Z",
+        "updatedAt": "2026-12-23T18:12:00Z"
+      },
+      {
+        "$type": "dev.cldixon.igloo.dataset",
+        "name": "usbr",
+        "title": "Reservoir flows",
+        "description": "Daily flows.",
+        "license": "CC-BY-4.0",
+        "tags": [
+          "water",
+          "time-series"
+        ],
+        "readme": "# Flows\n",
+        "locations": [
+          {
+            "type": "gate",
+            "url": "http://127.0.0.1:8080"
+          },
+          {
+            "type": "https",
+            "url": "http://localhost:9000/bucket"
+          }
+        ],
+        "latest": {
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "createdAt": "2026-12-23T18:12:00Z"
+        },
+        "createdAt": "2026-10-02T18:12:00Z",
+        "updatedAt": "2026-12-23T18:12:00Z"
       }
     ],
     "invalid": [
@@ -585,6 +649,41 @@
             "createdAt": "2026-12-23T18:12:00Z"
           },
           "createdAt": "2026-10-02T18:12:00Z",
+          "updatedAt": "2026-12-23T18:12:00Z"
+        }
+      },
+      {
+        "why": "time without seconds",
+        "record": {
+          "$type": "dev.cldixon.igloo.dataset",
+          "name": "usbr",
+          "title": "Reservoir flows",
+          "description": "Daily flows.",
+          "license": "CC-BY-4.0",
+          "tags": [
+            "water",
+            "time-series"
+          ],
+          "readme": "# Flows\n",
+          "locations": [
+            {
+              "type": "https",
+              "url": "https://pub.example.com/water"
+            },
+            {
+              "type": "gate",
+              "url": "https://data.example.com"
+            }
+          ],
+          "latest": {
+            "version": 1,
+            "manifest": {
+              "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+              "size": 426
+            },
+            "createdAt": "2026-12-23T18:12:00Z"
+          },
+          "createdAt": "2026-10-02T18:12Z",
           "updatedAt": "2026-12-23T18:12:00Z"
         }
       }
@@ -1664,8 +1763,142 @@
           ],
           "note": "First"
         }
+      },
+      {
+        "why": "17 formats",
+        "record": {
+          "$type": "dev.cldixon.igloo.version",
+          "dataset": "usbr",
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "files": 1,
+          "bytes": 43,
+          "rows": 2,
+          "formats": [
+            "f0",
+            "f1",
+            "f2",
+            "f3",
+            "f4",
+            "f5",
+            "f6",
+            "f7",
+            "f8",
+            "f9",
+            "f10",
+            "f11",
+            "f12",
+            "f13",
+            "f14",
+            "f15",
+            "f16"
+          ],
+          "columns": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "note": "First",
+          "createdAt": "2026-12-23T18:12:00Z"
+        }
+      },
+      {
+        "why": "missing files count",
+        "record": {
+          "$type": "dev.cldixon.igloo.version",
+          "dataset": "usbr",
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "bytes": 43,
+          "rows": 2,
+          "formats": [
+            "csv"
+          ],
+          "columns": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "note": "First",
+          "createdAt": "2026-12-23T18:12:00Z"
+        }
       }
     ]
   },
-  "notes": "http is allowed in a location only for localhost and 127.0.0.1. An https location may have a path; a gate location may not."
+  "notes": "http is allowed in a location only for localhost and 127.0.0.1. An https location may have a path; a gate location may not.",
+  "instance": {
+    "rkey": "data.example.com",
+    "valid": [
+      {
+        "$type": "dev.cldixon.igloo.instance",
+        "url": "https://data.example.com",
+        "name": "Maya's data",
+        "description": "Water, mostly.",
+        "createdAt": "2026-10-01T12:00:00Z"
+      },
+      {
+        "$type": "dev.cldixon.igloo.instance",
+        "url": "https://data.example.com",
+        "name": "Maya's data",
+        "createdAt": "2026-10-01T12:00:00Z"
+      }
+    ],
+    "invalid": [
+      {
+        "why": "wrong $type",
+        "record": {
+          "$type": "app.bsky.feed.post",
+          "url": "https://data.example.com",
+          "name": "Maya's data",
+          "description": "Water, mostly.",
+          "createdAt": "2026-10-01T12:00:00Z"
+        }
+      },
+      {
+        "why": "http url",
+        "record": {
+          "$type": "dev.cldixon.igloo.instance",
+          "url": "http://data.example.com",
+          "name": "Maya's data",
+          "description": "Water, mostly.",
+          "createdAt": "2026-10-01T12:00:00Z"
+        }
+      },
+      {
+        "why": "url with a path",
+        "record": {
+          "$type": "dev.cldixon.igloo.instance",
+          "url": "https://data.example.com/x",
+          "name": "Maya's data",
+          "description": "Water, mostly.",
+          "createdAt": "2026-10-01T12:00:00Z"
+        }
+      },
+      {
+        "why": "missing name",
+        "record": {
+          "$type": "dev.cldixon.igloo.instance",
+          "url": "https://data.example.com",
+          "description": "Water, mostly.",
+          "createdAt": "2026-10-01T12:00:00Z"
+        }
+      }
+    ]
+  }
 }

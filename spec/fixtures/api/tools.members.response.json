@@ -1,0 +1,11 @@
+{
+  "members": [
+    {
+      "did": "did:plc:44ybard66vv44zksje25o7dz",
+      "handle": "maya.example.org"
+    },
+    {
+      "did": "did:web:lab.example.edu"
+    }
+  ]
+}
