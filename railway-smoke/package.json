@@ -1,7 +1,0 @@
-{
-  "name": "railway-smoke",
-  "private": true,
-  "scripts": {
-    "start": "bun server.ts"
-  }
-}
