@@ -1,72 +1,181 @@
 name: CI
 
+# Checks only; nothing here deploys. On a pull request, only the parts it
+# touches are checked. A new push cancels the run it replaces.
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
-# Quality gate only. deploy-appview.yml deploys the AppView from main;
-# release.yml publishes the instance packages on a tag.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUN_VERSION: "1.4.5"
+  VERSITYGW_VERSION: v1.12.0
+
 jobs:
-  workers:
-    name: Workers
+  changes:
+    name: What changed
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      typescript: ${{ steps.filter.outputs.typescript }}
+      rust: ${{ steps.filter.outputs.rust }}
+      python: ${{ steps.filter.outputs.python }}
+      images: ${{ steps.filter.outputs.images }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          bun-version: latest
+          # A pull request's merge commit and its first parent, which is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+          else
+            files=everything
+          fi
+          check() { # name, pattern
+            if [ "$files" = everything ] || grep -qE "^\.github/workflows/ci\.yml$|$2" <<<"$files"; then
+              echo "$1=true"
+            else
+              echo "$1=false"
+            fi | tee -a "$GITHUB_OUTPUT"
+          }
+          # Prettier reads every Markdown, JSON and YAML file, so those count too.
+          check typescript '^(instance|appview|packages|spec|deploy|docs)/|\.(json|md|ya?ml|m?[jt]s|svelte)$|^(bun\.lock|bunfig\.toml|\.prettier.*)$'
+          check rust '^(crates|spec/fixtures)/|^Cargo\.(toml|lock)$'
+          check python '^crates/igloo-(python|core)/|^Cargo\.(toml|lock)$'
+          check images '^deploy/|(^|/)package\.json$|^(bun\.lock|bunfig\.toml|\.dockerignore)$'
 
+  typescript:
+    name: TypeScript
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Before `bun install`, which fetches a SQLite build for the Node it finds.
+      # The local AT Protocol servers in the tests run in Node, 22.22.3 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ">=22.22.3 <23"
+          check-latest: true
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
 
-      - name: Format check
-        run: bun run format:check
+      # A local S3 server for the storage and gate tests.
+      - id: s3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin/versitygw
+          key: versitygw-${{ runner.os }}-${{ env.VERSITYGW_VERSION }}
+      - if: steps.s3.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - if: steps.s3.outputs.cache-hit != 'true'
+        run: go install "github.com/versity/versitygw/cmd/versitygw@$VERSITYGW_VERSION"
 
-      # Each package's typecheck runs `cf workers types` first, generating the
-      # Env and runtime types from its cloudflare.config.ts.
-      - name: Type check
-        run: bun run typecheck
+      - run: bun run format:check
+      - run: bun run typecheck
+      # The tests use the built pages.
+      - run: bun run build
+      - run: bun run test
 
-      - name: Svelte check
-        run: bun run --cwd instance check
-
-      - name: Test
-        run: bun test
-
-      # Builds the UI and the published packages, so a release can't be the
-      # first time packing runs.
-      - name: Pack instance and create-igloo
-        run: bun run --cwd instance pack
-
-      # Runs last: the instance config points at web/build, so the assets have
-      # to exist before cf will resolve it (pack built them).
-      # The instance's own config is each owner's and not in the repo; the
-      # example stands in for it.
-      - name: Validate Workers config
-        run: bun run --filter '*' deploy:dry
-        env:
-          IGLOO_CONFIG: igloo.config.example.json
-
-  cli:
-    name: CLI
+  rust:
+    name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Pull requests read main's cache rather than filling the quota.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Without igloo-mcp's SQL engine, which takes longer to build than the rest
+      # together. release.yml builds it.
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --exclude igloo-mcp --all-targets --locked -- -D warnings
+      - run: cargo clippy -p igloo-mcp --no-default-features --features publish --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --exclude igloo-mcp --locked
+      - run: cargo test -p igloo-mcp --no-default-features --features publish --locked
+
+  python:
+    name: Python
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
-        working-directory: cli
+        working-directory: crates/igloo-python
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: "1.23"
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The oldest version supported.
+      - run: uv venv --python 3.10 && uv pip install --group test pyarrow
+      - run: uv run --no-sync maturin develop --locked
+      - run: uv run --no-sync pytest
 
-      - name: Format check
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test ./... -v
+  images:
+    name: Container images
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/instance/Dockerfile -t instance .
+      - run: docker build -f deploy/main-site/Dockerfile -t main-site .
+      - name: Both start and answer
+        run: |
+          docker run -d --name instance -e IGLOO_PUBLIC_URL=https://data.example.com \
+            -e IGLOO_SECRET="$(openssl rand -hex 32)" -e IGLOO_S3_BUCKET=example \
+            -e IGLOO_S3_REGION=auto instance
+          docker run -d --name main-site -e IGLOO_PUBLIC_URL=https://igloo.example.com \
+            -e IGLOO_SECRET="$(openssl rand -hex 32)" -e IGLOO_RELAY_URL= main-site
+          for name in instance main-site; do
+            for _ in $(seq 30); do
+              state=$(docker inspect --format '{{.State.Health.Status}}' "$name")
+              [ "$state" = healthy ] && break
+              sleep 1
+            done
+            docker logs "$name"
+            [ "$state" = healthy ]
+          done

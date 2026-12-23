@@ -14,9 +14,13 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "bun run --filter '*' typecheck",
+    "typecheck": "bun run --filter '*' typecheck && bun run --cwd instance check",
+    "build": "bun run --cwd instance build && bun run --cwd appview build:pages",
     "test": "bun test",
-    "check": "bun run format:check && bun run typecheck && bun run --cwd instance check && bun run test && bun run --cwd instance build"
+    "check:ts": "bun run format:check && bun run typecheck && bun run build && bun run test",
+    "check:rust": "cargo fmt --all --check && cargo clippy --workspace --exclude igloo-mcp --all-targets -- -D warnings && cargo clippy -p igloo-mcp --no-default-features --features publish --all-targets -- -D warnings && cargo test --workspace --exclude igloo-mcp && cargo test -p igloo-mcp --no-default-features --features publish",
+    "check:python": "cd crates/igloo-python && uv venv --allow-existing && uv pip install --group test pyarrow && uv run --no-sync maturin develop && uv run --no-sync pytest",
+    "check": "bun run check:ts && bun run check:rust && bun run check:python"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

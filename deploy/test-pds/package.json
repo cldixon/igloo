@@ -1,0 +1,17 @@
+{
+  "name": "igloo-test-pds",
+  "version": "0.1.0",
+  "description": "A real AT Protocol PDS with Spaces, for testing a deployed Igloo with throwaway accounts",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.22.3"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@atproto/pds": "0.7.3"
+  }
+}
