@@ -149,8 +149,8 @@ pub struct Cat {
 #[derive(Debug, Args)]
 #[command(after_help = "\
 Private datasets come from a list kept on this computer and, with a token that may read, from your
-own instance. What you search for among them is never sent to the main site as such; use --public to
-leave them out.")]
+own instance. They are only ever listed to you. Your search words do go to the main site, unless
+you use --private.")]
 pub struct Search {
     /// Words to look for in names, titles, descriptions, tags and columns
     pub query: Vec<String>,
@@ -163,6 +163,7 @@ pub struct Search {
     /// Has files of this format, such as parquet
     #[arg(long)]
     pub format: Option<String>,
+    /// Has this tag
     #[arg(long)]
     pub tag: Option<String>,
     /// By this handle or DID
@@ -234,8 +235,10 @@ pub struct Publish {
     /// What changed in this version
     #[arg(short = 'm', long)]
     pub note: Option<String>,
+    /// A short title. Fields you leave out stay as they are
     #[arg(long)]
     pub title: Option<String>,
+    /// What the data is
     #[arg(long)]
     pub description: Option<String>,
     /// An SPDX id such as CC-BY-4.0, or free text
