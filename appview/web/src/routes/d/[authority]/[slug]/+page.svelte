@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { page } from "$app/state";
   import {
     Breadcrumbs,
@@ -22,6 +23,8 @@
   import { cliSnippet, pythonSnippet } from "$server/snippets.ts";
 
   let { data } = $props();
+  let inBrowser = $state(false);
+  onMount(() => (inBrowser = true));
 
   let d = $derived(data.dataset);
   let latest = $derived(data.record.latest);
@@ -51,6 +54,10 @@
   );
   const KINDS = { https: "public storage", gate: "the owner's igloo" };
 </script>
+
+{#snippet plainReadme()}
+  <pre class="whitespace-pre-wrap break-words">{data.record.readme}</pre>
+{/snippet}
 
 <svelte:head>
   <title>{title} · {d.name} · igloo</title>
@@ -129,7 +136,16 @@
 
   {#if current === "readme"}
     {#if data.record.readme}
-      <Markdown text={data.record.readme} />
+      <!-- Some Markdown takes minutes to parse, or can't be. On the server that would stop
+        the whole site, so there it stays text, and only a reader's own browser formats it. -->
+      {#if inBrowser}
+        <svelte:boundary>
+          <Markdown text={data.record.readme} />
+          {#snippet failed()}{@render plainReadme()}{/snippet}
+        </svelte:boundary>
+      {:else}
+        {@render plainReadme()}
+      {/if}
     {:else}
       <EmptyState title="No README">The owner hasn't written one.</EmptyState>
     {/if}

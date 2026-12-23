@@ -93,7 +93,23 @@ describe.skipIf(!built)("pages", () => {
     expect(html).toContain("igloo get alice.test/usbr");
     expect(html).toContain(`${ALICE}/usbr@sha256:`);
     expect(html).toContain("/report?did=");
-    expect(html).toContain('href="https://tracker.test/p.png"');
+  });
+
+  test("a README made to be slow to parse can't hold up the site", async () => {
+    const { net, site } = t;
+    for (const [slug, readme] of Object.entries({
+      slow: "[a](".repeat(12_000),
+      deep: `${"> ".repeat(24_000)}a`,
+    })) {
+      net.publish(ALICE, slug, { readme });
+      await site.jobs.add("repo", ALICE, ALICE);
+      await site.jobs.idle();
+      const start = performance.now();
+      const { status, html } = await page(`/d/alice.test/${slug}`);
+      expect(status).toBe(200);
+      expect(html).toContain(slug === "slow" ? "[a](" : "> > ");
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
   });
 
   test("the policy allows images only from here and the avatar CDN", async () => {

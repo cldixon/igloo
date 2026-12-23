@@ -25,9 +25,13 @@ The ones in [the spec](../docs/spec/format.md), section 7, plus:
 | `IGLOO_JETSTREAM_MAX_KBPS`                                     | Ceiling on what Jetstream may send, averaged over a minute. Default 16. Above it, the consumer disconnects until the server restarts. |
 | `IGLOO_RELAY_URL`                                              | Asked once a day which repos hold igloo records. Default `https://relay1.us-east.bsky.network`. Empty: only known owners are checked. |
 | `IGLOO_CLIENT_IP_HEADER`                                       | Header in which a trusted proxy puts the caller's address, for rate limits. Default: `x-real-ip` on Railway, otherwise none.          |
-| `IGLOO_MAX_DATASETS_PER_OWNER`, `IGLOO_MAX_VERSIONS_PER_OWNER` | How much of one account is indexed. Default 200 and 2000.                                                                             |
+| `IGLOO_MAX_DATASETS_PER_OWNER`, `IGLOO_MAX_VERSIONS_PER_OWNER` | How much of one approved account is indexed. Default 200 and 2000.                                                                    |
 | `IGLOO_PLC_URL`, `IGLOO_HANDLE_RESOLVER`                       | Other identity servers, for development.                                                                                              |
 | `IGLOO_ALLOW_LOOPBACK`                                         | `1` allows PDSes on this machine. Development only.                                                                                   |
+
+## What strangers can store
+
+Accounts are free to make, so until an admin approves one, only 10 of its datasets and 20 of its versions are indexed, and at most 2,000 accounts wait for approval at a time. After that new ones are left out, with a line in the log, until the queue is shorter; the daily check picks them up. Approving an account fetches the rest of its records. No record over 256 KB is kept.
 
 ## Jetstream
 
@@ -44,5 +48,6 @@ The index can be rebuilt from the network. The moderation tables (`publishers`, 
 - The public sees only what `src/queries.ts` returns, and it reads only the `visible_*` views. Pages, API and MCP all go through it.
 - Only `src/moderation.ts` writes decisions. Indexing never does, so no rebuild can undo one.
 - What is indexed always comes from the owner's PDS. Hints, from `notifyRecord` or Jetstream, only say where to look.
+- READMEs are formatted only in the reader's browser. Some Markdown takes minutes to parse, which on the server would stop the site.
 - Text from records is untrusted: rendered as text, and in MCP answers kept in a marked block.
 - Images in READMEs become links. Avatars are the exception: they load from Bluesky's CDN, at an address built here from the owner's DID and the blob's hash.

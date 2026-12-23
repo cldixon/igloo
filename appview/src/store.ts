@@ -15,7 +15,8 @@ export type Owner = {
 export class IndexStore {
   constructor(
     private readonly db: SqlDatabase,
-    private readonly limits: Limits,
+    /** How much of an account is kept. Depends on what admins decided about it. */
+    private readonly limitsFor: (did: string) => Promise<Limits>,
   ) {}
 
   async owner(did: string): Promise<(Owner & { refreshedAt: number }) | null> {
@@ -92,7 +93,7 @@ export class IndexStore {
         .prepare("SELECT count(*) AS n FROM datasets WHERE did = ?")
         .bind(did)
         .first<number>("n");
-      if ((count ?? 0) >= this.limits.datasetsPerOwner) return false;
+      if ((count ?? 0) >= (await this.limitsFor(did)).datasetsPerOwner) return false;
     }
     // A record can claim any date; one in the future must not lead the feed for good.
     const claimed = Date.parse(record.updatedAt ?? record.createdAt);
@@ -146,7 +147,8 @@ export class IndexStore {
         )
         .bind(did)
         .all<{ slug: string; n: number; oldest: number }>();
-      if (results.reduce((sum, r) => sum + r.n, 0) >= this.limits.versionsPerOwner) {
+      const { versionsPerOwner } = await this.limitsFor(did);
+      if (results.reduce((sum, r) => sum + r.n, 0) >= versionsPerOwner) {
         const own = results.find((r) => r.slug === slug);
         const largest = results[0]!;
         if ((own && version < own.oldest) || (!own && largest.n < 2)) return false;

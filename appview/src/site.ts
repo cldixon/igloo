@@ -64,8 +64,8 @@ export class Site {
         trusted: [settings.plcUrl, settings.handleService, settings.relayUrl ?? ""],
       });
     this.jobs = new JobQueue(db, options.jobs);
-    this.store = new IndexStore(db, settings.limits);
-    this.moderation = new Moderation(db, this.jobs, settings.adminDids);
+    this.moderation = new Moderation(db, this.jobs, settings.adminDids, settings.limits);
+    this.store = new IndexStore(db, (did) => this.moderation.limitsFor(did));
     this.queries = new Queries(db);
     this.indexer = new Indexer({
       store: this.store,

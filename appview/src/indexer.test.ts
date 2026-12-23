@@ -202,6 +202,49 @@ describe("per-account limits", () => {
   });
 });
 
+describe("accounts nobody has approved", () => {
+  test("take little room, and the rest is fetched once they are", async () => {
+    await t.dispose();
+    t = await testSite();
+    t.net.addAccount(ALICE, "alice.test");
+    await t.site.start();
+    for (let i = 0; i < 15; i++) t.net.publish(ALICE, `d${i}`, {}, 3);
+    await t.rebuild();
+    await hint(t.net.publish(ALICE, "more"));
+    const { index } = await t.site.stats();
+    expect(index.datasets).toBe(10);
+    expect(index.versions).toBeLessThanOrEqual(20);
+    await t.site.moderation.approve(ADMIN, ALICE);
+    await t.site.jobs.idle();
+    expect((await t.site.stats()).index).toMatchObject({ datasets: 16, versions: 46 });
+  });
+
+  test("stop being added when too many are waiting; approved ones aren't affected", async () => {
+    await t.dispose();
+    t = await testSite();
+    t.net.addAccount(ALICE, "alice.test");
+    t.net.addAccount(BOB, "bob.test");
+    await t.site.moderation.approve(ADMIN, BOB);
+    await t.db.batch(
+      Array.from({ length: 2000 }, (_, i) =>
+        t.db
+          .prepare("INSERT INTO owners (did, first_seen_at, refreshed_at) VALUES (?, 0, 0)")
+          .bind(`did:plc:flood${i}`),
+      ),
+    );
+    await t.site.start();
+    await hint(t.net.publish(ALICE, "wiki"));
+    await hint(t.net.publish(BOB, "wiki"));
+    expect(await t.site.store.owner(ALICE)).toBeNull();
+    expect(await t.site.store.owner(BOB)).not.toBeNull();
+  });
+
+  test("a record far larger than any real one is not kept", async () => {
+    await hint(t.net.publish(ALICE, "huge", { padding: "x".repeat(300_000) } as object));
+    expect((await t.site.store.indexed(ALICE)).datasets.has("huge")).toBe(false);
+  });
+});
+
 test("an avatar can only be the owner's own blob on Bluesky's CDN", () => {
   const cid = "bafkreiabcdefghijklmnopqrstuvwxyz234567";
   expect(readProfile(ALICE, { displayName: " Al ", avatar: { ref: { $link: cid } } })).toEqual({

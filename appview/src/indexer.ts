@@ -32,7 +32,7 @@ import {
 } from "@igloo/platform";
 import type { JobQueue } from "./jobs.ts";
 import type { Moderation } from "./moderation.ts";
-import type { Limits, Settings } from "./settings.ts";
+import type { Settings } from "./settings.ts";
 import type { IndexStore } from "./store.ts";
 
 const HOUR = 3_600_000;
@@ -41,7 +41,8 @@ const RECONCILE_EVERY_MS = 24 * HOUR;
 const PROFILE_FRESH_MS = 6 * HOUR;
 /** New repos taken from the relay per reconcile. */
 const MAX_DISCOVERED = 10_000;
-const RECORD_BYTES = 1024 * 1024;
+/** Room for the longest README and 2,000 columns. */
+const RECORD_BYTES = 256 * 1024;
 
 export type Outcome = "indexed" | "deleted" | "invalid" | "ignored" | "over limit";
 
@@ -71,7 +72,7 @@ export class Indexer {
       moderation: Moderation;
       /** For addresses strangers choose (see net.ts). */
       fetch: FetchLike;
-      settings: Pick<Settings, "plcUrl" | "handleService" | "relayUrl"> & { limits: Limits };
+      settings: Pick<Settings, "plcUrl" | "handleService" | "relayUrl">;
     },
   ) {
     this.handles = createHandleResolver({
@@ -110,6 +111,7 @@ export class Indexer {
       return "invalid";
     }
     const owner = await store.owner(did);
+    if (!owner && !(await moderation.hasRoomFor(did))) return "over limit";
     if (!owner || Date.now() - owner.refreshedAt > PROFILE_FRESH_MS) {
       await this.refreshOwner(identity);
     }
@@ -127,8 +129,9 @@ export class Indexer {
     if ((await moderation.state(did)) === "blocked") return;
     const identity = await this.resolve(did);
     if (!identity) return store.deleteOwner(did);
+    if (!(await store.owner(did)) && !(await moderation.hasRoomFor(did))) return;
 
-    const { datasetsPerOwner, versionsPerOwner } = this.deps.settings.limits;
+    const { datasetsPerOwner, versionsPerOwner } = await moderation.limitsFor(did);
     let listed;
     try {
       listed = {

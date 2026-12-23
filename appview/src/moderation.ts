@@ -7,11 +7,17 @@
 import type { SqlDatabase, SqlStatement } from "@igloo/platform";
 import type { JobQueue } from "./jobs.ts";
 import { REPORT_REASONS } from "./reasons.ts";
+import type { Limits } from "./settings.ts";
 
 export type PublisherState = "pending" | "approved" | "blocked";
 
 /** Reports waiting before new ones are refused, so nobody can fill the disk. */
 const MAX_OPEN_REPORTS = 5000;
+
+/** What is indexed of an account no admin has approved. */
+const UNREVIEWED: Limits = { datasetsPerOwner: 10, versionsPerOwner: 20 };
+/** Accounts not yet approved before new ones are left out until the queue is shorter. */
+const MAX_UNREVIEWED = 2000;
 
 export class ModerationError extends Error {
   override readonly name = "ModerationError";
@@ -50,6 +56,7 @@ export class Moderation {
     private readonly db: SqlDatabase,
     private readonly jobs: JobQueue,
     private readonly adminDids: ReadonlySet<string>,
+    private readonly limits: Limits,
   ) {}
 
   isAdmin(did: string | null | undefined): did is string {
@@ -63,6 +70,33 @@ export class Moderation {
         .bind(did)
         .first<PublisherState>("state")) ?? "pending"
     );
+  }
+
+  /**
+   * How much of an account is indexed. Before anyone has looked at it, only
+   * enough to decide by: accounts are free, so what a stranger can store here
+   * has to be small. Approving walks the account again and fetches the rest.
+   */
+  async limitsFor(did: string): Promise<Limits> {
+    if ((await this.state(did)) === "approved") return this.limits;
+    return {
+      datasetsPerOwner: Math.min(this.limits.datasetsPerOwner, UNREVIEWED.datasetsPerOwner),
+      versionsPerOwner: Math.min(this.limits.versionsPerOwner, UNREVIEWED.versionsPerOwner),
+    };
+  }
+
+  /** Whether a new account can join the queue. Approved ones always can. */
+  async hasRoomFor(did: string): Promise<boolean> {
+    if ((await this.state(did)) === "approved") return true;
+    const waiting = await this.db
+      .prepare(
+        `SELECT count(*) AS n FROM owners o LEFT JOIN publishers p ON p.did = o.did
+         WHERE ifnull(p.state, 'pending') = 'pending'`,
+      )
+      .first<number>("n");
+    if ((waiting ?? 0) < MAX_UNREVIEWED) return true;
+    console.warn(`index: ${did} not indexed: ${waiting} accounts are waiting for approval already`);
+    return false;
   }
 
   approve(actor: string, did: string, reason = ""): Promise<void> {
