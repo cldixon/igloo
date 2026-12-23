@@ -6,7 +6,6 @@
 import { relativePath } from "@igloo/lexicon";
 import type { DraftFile, UploadInstruction } from "@igloo/shared";
 import { sha256Hex, type PickedFile } from "@igloo/ui";
-import { SvelteMap } from "svelte/reactivity";
 import { completeUpload, explain, removeFile, requestUploads } from "./api.ts";
 
 /** Hashing first lets the server skip what the bucket has. Only for what fits in memory. */
@@ -190,7 +189,7 @@ class UploadQueue {
   }
 }
 
-const queues = new SvelteMap<string, UploadQueue>();
+const queues = new Map<string, UploadQueue>();
 
 /** The dataset's queue, the same one each time. */
 export function uploadsOf(slug: string): UploadQueue {

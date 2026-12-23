@@ -70,11 +70,13 @@
           spellcheck="false"
           placeholder="river-levels"
         />
-        <span class="text-meta break-all text-muted"
-          >People will load it as <span class="data"
-            >{nameOf(account)}/{slug || "river-levels"}</span
-          >. It can't be renamed.</span
-        >
+        {#snippet hint()}
+          <span class="break-all"
+            >People will load it as <span class="data"
+              >{nameOf(account)}/{slug || "river-levels"}</span
+            >.</span
+          > It can't be renamed.
+        {/snippet}
       </Field>
       <Field label="Title (optional)" hint="A few words for people. You can change it at any time.">
         <input class="input" name="title" bind:value={title} maxlength="200" />

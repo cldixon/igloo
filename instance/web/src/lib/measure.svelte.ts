@@ -1,6 +1,6 @@
 /**
  * Measuring CSV and JSON files, which the server doesn't: DuckDB in this
- * browser reads each one through a short link and counts its rows and columns.
+ * browser reads each one, through a short link, and counts its rows and columns.
  */
 import type { DraftFile } from "@igloo/shared";
 import { DUCKDB_CDN, loadDuckDB, measureFile, type DuckDB } from "@igloo/query";
@@ -8,7 +8,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { editFile, fileLink } from "./api.ts";
 
 const FORMATS = ["csv", "tsv", "json", "jsonl"];
-/** DuckDB reads these whole to count them, so ask before measuring a big one. */
+/** Counting means downloading the whole file into memory, so ask before a big one. */
 const MAX_AUTOMATIC_BYTES = 256 * 1024 * 1024;
 const TIMEOUT_MS = 90_000;
 
@@ -20,8 +20,8 @@ export const measurable = (f: DraftFile) =>
   !f.schema &&
   f.size > 0 &&
   FORMATS.includes(f.format ?? "") &&
-  // DuckDB goes by the name to decompress, and a link to a file has no such name.
-  !/\.(gz|zst|bz2|xz)$/i.test(f.path);
+  // Compressed in ways DuckDB can't read.
+  !/\.(bz2|xz)$/i.test(f.path);
 
 let database: Promise<DuckDB> | null = null;
 function duckdb(): Promise<DuckDB> {
@@ -59,6 +59,20 @@ class Measurer {
     void this.#run();
   }
 
+  async #measure(db: DuckDB, file: DraftFile) {
+    const { url } = await fileLink(this.slug, file.id);
+    const res = await fetch(url).catch(() => null);
+    if (!res?.ok) throw new Error("the bucket didn't give this page the file (see the self-test)");
+    // DuckDB sees from the name whether it is compressed.
+    const name = `${file.id}-${file.path.split("/").pop()}`;
+    await db.addFile!(name, new Uint8Array(await res.arrayBuffer()));
+    try {
+      return await withTimeout(measureFile(db, name, file.format!));
+    } finally {
+      await db.dropFile!(name).catch(() => {});
+    }
+  }
+
   async #run() {
     if (this.#running) return;
     this.#running = true;
@@ -67,17 +81,16 @@ class Measurer {
         this.files.set(file.id, { state: "measuring" });
         try {
           const db = await duckdb();
-          const { url } = await fileLink(this.slug, file.id);
-          const profile = await withTimeout(measureFile(db, url, file.format!));
+          const profile = await this.#measure(db, file);
           await editFile(this.slug, file.id, { profile: { format: file.format, ...profile } });
           this.files.delete(file.id);
           this.changes++;
         } catch (error) {
-          // Its message can quote the link, which nobody needs to see.
+          // DuckDB's first line says it; the rest quotes the SQL.
           const message = error instanceof Error ? error.message : String(error);
           this.files.set(file.id, {
             state: "failed",
-            error: message.replace(/https?:\/\/\S+/g, "the file").slice(0, 300),
+            error: message.split("\n")[0]!.replaceAll(`${file.id}-`, "").slice(0, 300),
           });
         }
       }

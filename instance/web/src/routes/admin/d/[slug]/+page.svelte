@@ -48,6 +48,8 @@
   /** Take what the server says now, and get the latest version's files when it is a new one. */
   function show(next: DatasetDetail) {
     detail = next;
+    // The next version is under way: the news about the last one is old.
+    if (next.draft) published = null;
     const { latest } = next.dataset;
     const key = latest ? `${slug} ${latest.manifest.sha256}` : "";
     if (key === latestOf) return;
@@ -225,7 +227,7 @@
           <CopyButton value={published.name} />
         </p>
         <p>
-          This name always means exactly these files:
+          The pinned name always means exactly these files:
           <CopyButton value={published.pinned} label="copy pinned name" />
         </p>
         {#if d.private}<p><a href="?tab=members">Choose who can read it</a></p>{/if}

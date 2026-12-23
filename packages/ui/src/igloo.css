@@ -318,6 +318,9 @@
     line-height: 1.25;
     margin-top: 1.25em;
   }
+  .prose > :first-child {
+    margin-top: 0;
+  }
   .prose h1 {
     font-size: 1.375rem;
   }

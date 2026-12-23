@@ -15,6 +15,7 @@
     hostOf,
     plural,
   } from "@igloo/ui";
+  import { onMount } from "svelte";
   import type { RebuildResult } from "@igloo/shared";
   import { logout, rebuild, saveProfile } from "$lib/api";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
@@ -30,6 +31,12 @@
   let account = $derived(status.account!);
   /** On a shared site, the server and its bucket are the admins' business. */
   let runsIt = $derived(status.mode === "single" || account.admin);
+
+  // Claiming and publishing change these in the background.
+  onMount(() => {
+    void instance.load();
+    void invalidate("igloo:session");
+  });
 
   let detail = $derived(instance.detail);
   let warnings = $derived(detail?.warnings.filter((w) => w.code !== "signed-out") ?? []);

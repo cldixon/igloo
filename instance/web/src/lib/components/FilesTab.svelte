@@ -198,7 +198,7 @@
         <p class="data text-muted" data-testid="diff">
           {plural(files.length, "file")} · {formatBytes(
             files.reduce((sum, f) => sum + f.size, 0),
-          )}{#if latest && latestFiles}{` · compared with version ${latest.version}: ${describeDiff(diff)}`}{/if}
+          )}{#if latest && latestFiles && uploads.items.length === 0}{` · compared with version ${latest.version}: ${describeDiff(diff)}`}{/if}
         </p>
         <DraftTable
           slug={d.slug}

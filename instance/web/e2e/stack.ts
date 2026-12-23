@@ -47,7 +47,13 @@ export async function startStack({ settings = {} }: { settings?: Record<string, 
       stdio: ["ignore", process.env.E2E_VERBOSE ? "inherit" : "ignore", "inherit"],
     });
     for (let i = 0; ; i++) {
-      if (await fetch(`${url}/healthz`).then((r) => r.ok, () => false)) break;
+      if (
+        await fetch(`${url}/healthz`).then(
+          (r) => r.ok,
+          () => false,
+        )
+      )
+        break;
       if (child.exitCode !== null || i > 100) throw new Error("The instance didn't start");
       await Bun.sleep(100);
     }
