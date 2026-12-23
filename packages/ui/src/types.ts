@@ -69,3 +69,11 @@ export type TabItem = {
   /** Shown but not usable yet (reserved for later phases). */
   disabled?: boolean;
 };
+
+/** One line of a Checklist. */
+export type ChecklistItem = {
+  id: string;
+  label: string;
+  status: "pass" | "fail" | "skip";
+  detail?: string;
+};

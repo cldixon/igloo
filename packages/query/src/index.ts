@@ -36,6 +36,13 @@ export type QueryFile = {
 /** The minimal DuckDB-WASM surface used here. */
 export type DuckDB = {
   query(sql: string): Promise<{ columns: string[]; rows: unknown[][] }>;
+  /**
+   * Hold a file in memory, to read by its name like an address. For storage that
+   * doesn't tell a browser a file's size: signed S3 links refuse HEAD, and few
+   * buckets expose Content-Range. Drop it afterwards.
+   */
+  addFile?(name: string, bytes: Uint8Array): Promise<void>;
+  dropFile?(name: string): Promise<void>;
 };
 
 /**
@@ -74,12 +81,15 @@ export async function loadDuckDB(source: DuckDBSource): Promise<DuckDB> {
       });
       return { columns, rows };
     },
+    addFile: (name: string, bytes: Uint8Array) => db.registerFileBuffer(name, bytes),
+    dropFile: (name: string) => db.dropFile(name),
   };
 }
 
 /**
  * Measure a file: its row count and its columns' DuckDB types. Facts, not
  * guesses: this is what goes into the record's schema. Self-contained.
+ * `url` can also be the name of a file given to `addFile`.
  */
 export async function measureFile(
   db: DuckDB,

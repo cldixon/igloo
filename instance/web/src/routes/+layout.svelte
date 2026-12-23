@@ -1,18 +1,45 @@
 <script lang="ts">
   import "../app.css";
   import { goto, invalidate } from "$app/navigation";
-  import { AccountMenu, ServerSignature, Shell } from "@igloo/ui";
+  import { page } from "$app/state";
+  import { AccountMenu, NavLink, ServerSignature, Shell } from "@igloo/ui";
   import { logout } from "$lib/api";
+  import { instance } from "$lib/instance.svelte";
+  import { nameOf } from "$lib/text";
+  import { stopUploads, uploading } from "$lib/uploads.svelte";
 
   let { data, children } = $props();
 
-  let host = $derived(new URL(data.status.url).host);
-  let name = $derived(data.status.name ?? host);
+  let url = $derived(new URL(data.status.url));
+  let name = $derived(data.status.name ?? url.host);
+  let me = $derived(data.status.account);
+  let port = $derived(url.port || (url.protocol === "https:" ? "443" : "80"));
+
+  /** The console's pages. On a phone they are only in the account menu. */
+  let pages = $derived(
+    me
+      ? [
+          { label: "Datasets", href: "/admin" },
+          { label: "Access log", href: "/admin/log" },
+          { label: "Settings", href: "/admin/settings" },
+          ...(data.status.mode === "multi" && me.admin
+            ? [{ label: "Accounts", href: "/admin/accounts" }]
+            : []),
+        ]
+      : [],
+  );
+  const isCurrent = (href: string) =>
+    href === "/admin"
+      ? /^\/admin(\/(new|d\/.*))?$/.test(page.url.pathname)
+      : page.url.pathname.startsWith(href);
 
   async function signOut() {
+    if (uploading() && !confirm("Files are still uploading. Sign out and stop them?")) return;
+    stopUploads();
     await logout();
-    await invalidate("igloo:session");
+    instance.clear();
     await goto("/");
+    await invalidate("igloo:session");
   }
 </script>
 
@@ -20,12 +47,22 @@
 
 <Shell>
   {#snippet brand()}<a href="/" class="no-underline">{name}</a>{/snippet}
+  {#snippet nav()}
+    {#if page.url.pathname.startsWith("/admin")}
+      <span class="hidden items-center gap-4 md:flex">
+        {#each pages as item (item.href)}
+          <NavLink href={item.href} current={isCurrent(item.href)}>{item.label}</NavLink>
+        {/each}
+      </span>
+    {/if}
+  {/snippet}
   {#snippet account()}
-    {#if data.status.account}
+    {#if me}
       <AccountMenu
-        label={data.status.account.handle ?? data.status.account.did}
+        label={nameOf(me)}
         items={[
-          { label: "Console", href: "/admin" },
+          ...pages,
+          { label: "Public page", href: "/" },
           { label: "Sign out", onSelect: signOut },
         ]}
       />
@@ -33,6 +70,10 @@
       <a href="/admin" class="text-meta text-muted">sign in</a>
     {/if}
   {/snippet}
-  {#snippet footer()}<ServerSignature {host} version={data.status.software} />{/snippet}
+  {#snippet footer()}<ServerSignature
+      host={url.hostname}
+      version={data.status.software}
+      {port}
+    />{/snippet}
   {@render children()}
 </Shell>

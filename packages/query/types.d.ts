@@ -7,7 +7,11 @@ export declare const DUCKDB_VERSION: string;
 export type DuckDBSource = { module: string; dist: string };
 export declare const DUCKDB_CDN: DuckDBSource;
 export type QueryFile = { name: string; url: string; format: string };
-export type DuckDB = { query(sql: string): Promise<{ columns: string[]; rows: unknown[][] }> };
+export type DuckDB = {
+  query(sql: string): Promise<{ columns: string[]; rows: unknown[][] }>;
+  addFile?(name: string, bytes: Uint8Array): Promise<void>;
+  dropFile?(name: string): Promise<void>;
+};
 export declare function loadDuckDB(source: DuckDBSource): Promise<DuckDB>;
 export declare function measureFile(
   db: DuckDB,

@@ -10,9 +10,20 @@
     current,
     label = "Sections",
   }: { items: TabItem[]; current: string; label?: string } = $props();
+
+  /** On a phone the current tab can be out of sight to the right. */
+  function showCurrent(nav: HTMLElement) {
+    void current;
+    const tab = nav.querySelector<HTMLElement>("[aria-current]");
+    if (!tab) return;
+    const { left, right } = tab.getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
+    if (right > box.right) nav.scrollLeft += right - box.right + 24;
+    else if (left < box.left) nav.scrollLeft -= box.left - left + 24;
+  }
 </script>
 
-<nav aria-label={label} class="relative overflow-x-auto border-b border-line">
+<nav aria-label={label} {@attach showCurrent} class="relative overflow-x-auto border-b border-line">
   <ul class="flex gap-5 whitespace-nowrap">
     {#each items as tab (tab.id)}
       <li>
