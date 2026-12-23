@@ -233,6 +233,9 @@ endpoint and CLI stay in place but aren't extended in phase 1.
   local D1/R2 bindings for tests.
 - `packages/create-igloo/`: `bun create igloo`, the owner's scaffolder.
 - `cli/`: Go CLI. `skills/igloo/`: agent skill.
+- `experiments/`: tests that settle design questions. Standalone, outside the
+  Bun workspace, and never shipped. `spaces-gate/` shares a private file
+  through an AT Protocol Space and a gate.
 
 ## Local development notes
 
