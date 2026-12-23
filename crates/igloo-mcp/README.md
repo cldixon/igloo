@@ -8,7 +8,8 @@ datasets. It runs on your machine with your own access, and speaks on stdin and 
 There are two programs. They are the same server, and only differ in size:
 
 - **`igloo mcp`** comes with the `igloo` command. It has everything but `query`.
-- **`igloo-mcp`**, from this crate, also has `query`. The SQL engine makes it several times larger.
+- **`igloo-mcp`**, from this crate, also has `query`. The SQL engine makes it more than twice
+  the size: 79 MB against 33 MB on Linux.
 
 For Claude Code, one of:
 

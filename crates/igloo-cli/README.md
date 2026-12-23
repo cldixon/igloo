@@ -41,8 +41,8 @@ Both are kept in the system's keychain, or without one in a file that only you c
 `search`, `describe`, `preview` and `download`, and for those logged in to an instance `publish`,
 `share` and `unshare`. See [igloo-mcp](../igloo-mcp/README.md) for how to add it to a client.
 
-The released `igloo` has no `query` tool. SQL needs a query engine that is several times the size of
-everything else here. If you want it, use the `igloo-mcp` program, which is the same server with SQL,
+The released `igloo` has no `query` tool. SQL needs a query engine that is bigger than everything else
+here: 79 MB against 33 MB on Linux. If you want it, use the `igloo-mcp` program, which is the same server with SQL,
 or build it in:
 
 ```sh
