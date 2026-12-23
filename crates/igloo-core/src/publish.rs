@@ -19,7 +19,9 @@ mod upload;
 
 pub use instance::{InstanceClient, TOKEN_PREFIX};
 #[cfg(feature = "publish")]
-pub use planning::{Plan, PlanOptions, PlanSummary, PlannedFile, Skipped, plan};
+pub use planning::{
+    IGNORE_FILE, LOCAL_MANIFEST, Plan, PlanOptions, PlanSummary, PlannedFile, Skipped, plan,
+};
 #[cfg(feature = "publish")]
 pub use run::{Details, Published, Target};
 

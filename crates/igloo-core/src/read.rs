@@ -4,7 +4,10 @@ use std::{
     fs::File,
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicI64, Ordering::Relaxed},
+    },
 };
 
 use bytes::{Bytes, BytesMut};
@@ -262,6 +265,7 @@ impl Dataset {
             options,
             outboard: Arc::default(),
             whole: Arc::default(),
+            progress: Arc::new(()),
         }
     }
 
@@ -272,19 +276,31 @@ impl Dataset {
     /// can be continued by calling this again.
     pub async fn fetch_all(&self, dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
         let all = (0..self.files().len()).collect();
-        self.fetch_indices(all, dir.as_ref()).await
+        self.fetch_indices(all, dir.as_ref(), Arc::new(())).await
     }
 
-    /// [`fetch_all`](Self::fetch_all) for some files, by their paths.
-    pub async fn fetch(&self, paths: &[&str], dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
+    /// [`fetch_all`](Self::fetch_all) for some files, by their paths, with progress.
+    pub async fn fetch(
+        &self,
+        paths: &[&str],
+        dir: impl AsRef<Path>,
+        progress: Arc<dyn Progress>,
+    ) -> Result<Vec<PathBuf>> {
         let indices = paths
             .iter()
             .map(|path| self.open(path).map(|file| file.index))
             .collect::<Result<_>>()?;
-        self.fetch_indices(indices, dir.as_ref()).await
+        self.fetch_indices(indices, dir.as_ref(), progress).await
     }
 
-    async fn fetch_indices(&self, indices: Vec<usize>, dir: &Path) -> Result<Vec<PathBuf>> {
+    async fn fetch_indices(
+        &self,
+        indices: Vec<usize>,
+        dir: &Path,
+        progress: Arc<dyn Progress>,
+    ) -> Result<Vec<PathBuf>> {
+        let total = indices.iter().map(|index| self.files()[*index].size).sum();
+        progress.start(Stage::Downloading, total);
         let first = Attempts::new(&self.0.sources, &self.0.problems, "links").next();
         if indices.len() > 1
             && let Some(first) = first
@@ -306,13 +322,14 @@ impl Dataset {
             .zip(indices)
             .map(|(target, index)| {
                 let file = self.file_at(index, ReadOptions::default());
-                download(file, target)
+                download(file, target, progress.clone())
             });
-        stream::iter(downloads)
+        let result = stream::iter(downloads)
             .buffered(FILES_AT_ONCE)
             .try_collect::<()>()
-            .await?;
-        Ok(targets)
+            .await;
+        progress.finish();
+        result.map(|()| targets)
     }
 }
 
@@ -387,8 +404,34 @@ impl Dataset {
     }
 }
 
-async fn download(file: DatasetFile, target: PathBuf) -> Result<()> {
-    file.download_to(target).await
+async fn download(
+    mut file: DatasetFile,
+    target: PathBuf,
+    progress: Arc<dyn Progress>,
+) -> Result<()> {
+    let counter = Arc::new(Counter {
+        progress,
+        seen: AtomicI64::new(0),
+    });
+    file.progress = counter.clone();
+    file.download_to(target).await?;
+    // Nothing was fetched if it was there already, and too much if a location failed halfway.
+    let seen = counter.seen.load(Relaxed);
+    counter.advance(file.size() as i64 - seen);
+    Ok(())
+}
+
+/// Passes on progress and remembers how much there was.
+struct Counter {
+    progress: Arc<dyn Progress>,
+    seen: AtomicI64,
+}
+
+impl Progress for Counter {
+    fn advance(&self, bytes: i64) {
+        self.seen.fetch_add(bytes, Relaxed);
+        self.progress.advance(bytes);
+    }
 }
 
 /// Where a file of a dataset goes below `dir`. Manifest paths are already free of `..`, but not of
@@ -412,6 +455,7 @@ pub struct DatasetFile {
     options: ReadOptions,
     outboard: Arc<OnceCell<Arc<VerifiedOutboard>>>,
     whole: Arc<OnceCell<Arc<File>>>,
+    progress: Arc<dyn Progress>,
 }
 
 impl std::fmt::Debug for DatasetFile {
@@ -640,7 +684,7 @@ impl DatasetFile {
 
     /// Fill `target`, which must be empty, with the whole file and check its sha256.
     async fn fetch_whole(&self, target: Arc<File>) -> Result<()> {
-        let target = Target::new(target);
+        let target = Target::new(target, self.progress.clone());
         let (size, expected) = (self.size(), self.entry().sha256);
         let mismatch =
             || Error::verification(&self.entry().path, "its sha256 does not match the manifest");
@@ -686,7 +730,7 @@ impl DatasetFile {
     /// Whether a location serves this file, and its outboard, as the manifest says.
     async fn check_at(&self, source: &Source) -> Result<()> {
         let file = blocking(|| Ok(tempfile::tempfile()?)).await?;
-        let target = Target::new(Arc::new(file));
+        let target = Target::new(Arc::new(file), self.progress.clone());
         if self.size() == 0 {
             // Nothing to range over, but it has to be there.
             self.stream_from(source, &target).await?;
@@ -1008,18 +1052,21 @@ async fn read_local(file: Arc<File>, ranges: Vec<Range<u64>>) -> Result<Vec<Byte
 struct Target {
     file: Arc<File>,
     writing: Arc<RwLock<()>>,
+    progress: Arc<dyn Progress>,
 }
 
 impl Target {
-    fn new(file: Arc<File>) -> Self {
+    fn new(file: Arc<File>, progress: Arc<dyn Progress>) -> Self {
         Self {
             file,
             writing: Arc::default(),
+            progress,
         }
     }
 
     async fn write(&self, offset: u64, bytes: Bytes) -> Result<()> {
         let guard = self.writing.clone().read_owned().await;
+        self.progress.advance(bytes.len() as i64);
         let file = self.file.clone();
         blocking(move || {
             let _guard = guard;

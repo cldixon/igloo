@@ -157,7 +157,7 @@ pub enum FindInstance {
 }
 
 impl FindInstance {
-    fn matches(&self, saved: &SavedInstance) -> bool {
+    pub fn matches(&self, saved: &SavedInstance) -> bool {
         match self {
             Self::Url(url) => {
                 fetchable(url).is_ok_and(|url| url.origin().ascii_serialization() == saved.url)
