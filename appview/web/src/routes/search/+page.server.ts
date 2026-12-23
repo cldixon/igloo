@@ -1,14 +1,17 @@
-import { searchPage, type Facets } from "$server/pages.js";
+import { search } from "$lib/search.server.ts";
 import type { PageServerLoad } from "./$types";
 
+const FILTERS = ["q", "column", "type", "format", "tag", "owner"] as const;
+
 export const load: PageServerLoad = async ({ locals, url }) => {
-  const p = url.searchParams;
-  const size = p.get("size");
-  const facets: Facets = {
-    formats: p.getAll("format"),
-    licenses: p.getAll("license"),
-    size: size === "s" || size === "m" || size === "l" ? size : "",
-  };
-  const sort = p.get("sort") === "size" ? "size" : "newest";
-  return { ...(await searchPage(locals.db, p.get("q") ?? "", facets, sort)), facets, sort };
+  const given = Object.fromEntries(
+    FILTERS.map((name) => [name, (url.searchParams.get(name) ?? "").trim()]),
+  ) as Record<(typeof FILTERS)[number], string>;
+  const page = await search(locals.site.queries, {
+    ...given,
+    tag: given.tag.toLowerCase(),
+    format: given.format.toLowerCase(),
+    cursor: url.searchParams.get("cursor") ?? "",
+  });
+  return { ...page, given };
 };

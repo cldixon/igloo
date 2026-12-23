@@ -1,112 +1,215 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { migrate } from "@igloo/platform";
-import { createTestD1 } from "@igloo/platform/testing";
-import { ALL_MIGRATIONS, feed, getDataDir, getInstance, getMaintainer } from "./db.js";
-import { indexRecord } from "./indexer.js";
+import { NSID } from "@igloo/lexicon";
+import { readProfile } from "./indexer.ts";
 import {
+  ADMIN,
   ALICE,
-  FakeNetwork,
-  dataDirRecord,
-  dataDirUri,
+  BOB,
+  datasetRecord,
+  hashOf,
   instanceRecord,
-  instanceUri,
-} from "./test/network.js";
+  testSite,
+  versionRecord,
+  type TestSite,
+} from "./test/network.ts";
 
-let db: D1Database;
-let dispose: () => Promise<void>;
-let net: FakeNetwork;
-
+let t: TestSite;
 beforeEach(async () => {
-  ({ db, dispose } = await createTestD1());
-  await migrate(db, ALL_MIGRATIONS);
-  net = new FakeNetwork();
-  net.addRepo(ALICE, "https://pds.example.com", "alice.test");
+  t = await testSite();
+  t.net.addAccount(ALICE, "alice.test");
+  await t.site.moderation.approve(ADMIN, ALICE);
+  await t.site.start();
+  await t.site.jobs.idle();
 });
-afterEach(() => dispose());
+afterEach(() => t.dispose());
 
-const index = (uri: string) => indexRecord(db, uri, { fetch: net.fetch });
+const hint = async (...uris: string[]) => {
+  await t.site.jobs.hint(uris);
+  await t.site.jobs.idle();
+};
+const wiki = () => t.site.queries.dataset("alice.test", "wiki");
+const versionUri = (n: number) => `at://${ALICE}/${NSID.version}/wiki:${n}`;
 
-describe("indexRecord", () => {
-  test("indexes a valid dataDir fetched from the author's PDS", async () => {
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("wiki"), "bafywiki");
-    expect(await index(uri)).toBe("indexed");
-    const d = await getDataDir(db, ALICE, "wiki");
-    expect(d).toMatchObject({ uri, cid: "bafywiki", instanceUrl: "https://data.alice.test" });
-    expect(d?.record.title).toBe("Title of wiki");
-    expect(net.calls).toContain(
-      `https://pds.example.com/xrpc/com.atproto.repo.getRecord?repo=${encodeURIComponent(ALICE)}&collection=dev.cldixon.igloo.dataDir&rkey=wiki`,
+describe("indexing from a hint", () => {
+  test("a dataset, its version and its owner come from the PDS", async () => {
+    await hint(t.net.publish(ALICE, "wiki"));
+    const found = await wiki();
+    expect(found?.dataset).toMatchObject({
+      name: "alice.test/wiki",
+      pinned: `${ALICE}/wiki@sha256:${hashOf(1)}`,
+      latest: { version: 1, files: 2, formats: ["parquet"] },
+    });
+    expect(found?.versions).toHaveLength(1);
+  });
+
+  test("the version may arrive first, or only the version hint may arrive", async () => {
+    t.net.publish(ALICE, "wiki");
+    await hint(versionUri(1));
+    expect((await wiki())?.dataset.latest?.version).toBe(1);
+  });
+
+  test("until the version it names is readable, a dataset is listed without one", async () => {
+    const uri = t.net.publish(ALICE, "wiki");
+    const version = t.net.records.get(versionUri(1))!;
+    t.net.delete(versionUri(1));
+    await hint(uri);
+    expect((await wiki())?.dataset.latest).toBeUndefined();
+    t.net.records.set(versionUri(1), version);
+    await hint(versionUri(1));
+    expect((await wiki())?.dataset.latest?.version).toBe(1);
+  });
+
+  test("a version that names another manifest than the dataset does is not its latest", async () => {
+    const uri = t.net.publish(ALICE, "wiki");
+    t.net.put(
+      ALICE,
+      NSID.version,
+      "wiki:1",
+      versionRecord("wiki", 1, { manifest: { sha256: hashOf(9), size: 1 } }),
     );
-    expect(await getMaintainer(db, ALICE)).toMatchObject({
-      handle: "alice.test",
-      pds: "https://pds.example.com",
+    await hint(uri);
+    expect((await wiki())?.dataset.latest).toBeUndefined();
+  });
+
+  test("deleting a record removes it", async () => {
+    const uri = t.net.publish(ALICE, "wiki", { readme: "zebra" });
+    await hint(uri);
+    t.net.delete(uri);
+    await hint(uri);
+    expect(await wiki()).toBeNull();
+    expect((await t.site.queries.search({ q: "zebra" })).datasets).toEqual([]);
+  });
+
+  test("a record that turns invalid, or sits under the wrong key, is removed", async () => {
+    const uri = t.net.publish(ALICE, "wiki");
+    await hint(uri);
+    t.net.put(ALICE, NSID.dataset, "wiki", datasetRecord("other"));
+    await hint(uri);
+    expect(await wiki()).toBeNull();
+  });
+
+  test("private and unrelated collections are never fetched", async () => {
+    t.net.calls.length = 0;
+    await hint(`at://${ALICE}/app.bsky.feed.post/1`, `at://${ALICE}/${NSID.dataDir}/x`);
+    expect(t.net.calls).toEqual([]);
+  });
+
+  test("a handle counts only when it points back", async () => {
+    t.net.handles.set("alice.test", BOB);
+    await hint(t.net.publish(ALICE, "wiki"));
+    expect(await wiki()).toBeNull();
+    const found = await t.site.queries.dataset(ALICE, "wiki");
+    expect(found?.dataset.handle).toBeUndefined();
+    expect(found?.dataset.name).toBe(`${ALICE}/wiki`);
+  });
+
+  test("a verified handle survives a failed lookup, but not pointing elsewhere", async () => {
+    await hint(t.net.publish(ALICE, "wiki"));
+    t.net.handles.delete("alice.test");
+    await t.rebuild();
+    expect((await wiki())?.dataset.handle).toBe("alice.test");
+    t.net.handles.set("alice.test", BOB);
+    await t.rebuild();
+    expect(await wiki()).toBeNull();
+    expect((await t.site.queries.dataset(ALICE, "wiki"))?.dataset.name).toBe(`${ALICE}/wiki`);
+  });
+
+  test("a PDS that is down is tried again, then given up on, and a new hint starts over", async () => {
+    const uri = t.net.publish(ALICE, "wiki");
+    t.net.down.add("pds.example.com");
+    await t.site.jobs.hint([uri]);
+    while ((await t.site.jobs.stats()).dead === 0) await Bun.sleep(2);
+    expect((await t.site.jobs.stats()).recentDead[0]).toMatchObject({ key: uri, attempts: 6 });
+    t.net.down.clear();
+    await hint(uri);
+    expect(await wiki()).not.toBeNull();
+    expect((await t.site.jobs.stats()).dead).toBe(0);
+  });
+});
+
+describe("reconcile", () => {
+  test("fills an empty index from the relay, and repairs drift", async () => {
+    t.net.publish(ALICE, "wiki", {}, 3);
+    const stale = t.net.publish(ALICE, "stale");
+    t.net.put(ALICE, NSID.instance, "data.alice.test", instanceRecord());
+    await t.rebuild();
+    expect((await wiki())?.versions.map((v) => v.version)).toEqual([3, 2, 1]);
+    expect(await t.site.queries.instances(ALICE)).toHaveLength(1);
+
+    t.net.delete(stale);
+    t.net.publish(ALICE, "wiki", { title: "New title" }, 3);
+    await t.rebuild();
+    expect(await t.site.queries.dataset(ALICE, "stale")).toBeNull();
+    expect((await wiki())?.dataset.title).toBe("New title");
+  });
+
+  test("an unreachable PDS doesn't empty the index; a deleted account does", async () => {
+    t.net.publish(ALICE, "wiki");
+    await t.rebuild();
+    t.net.down.add("pds.example.com");
+    await t.rebuild();
+    expect(await wiki()).not.toBeNull();
+    t.net.down.clear();
+    t.net.gone.add(ALICE);
+    await t.rebuild();
+    expect(await wiki()).toBeNull();
+    expect((await t.site.stats()).index).toEqual({
+      owners: 0,
+      datasets: 0,
+      versions: 0,
+      instances: 0,
     });
   });
 
-  test("an update replaces the indexed record", async () => {
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("wiki"), "bafy1");
-    await index(uri);
-    net.put(uri, dataDirRecord("wiki", { title: "New title" }), "bafy2");
-    await index(uri);
-    expect((await getDataDir(db, ALICE, "wiki"))?.record.title).toBe("New title");
-    expect(await feed(db)).toHaveLength(1);
+  test("an unreachable relay still leaves known owners checked", async () => {
+    await hint(t.net.publish(ALICE, "wiki"));
+    t.net.publish(ALICE, "wiki", { title: "Changed" });
+    t.net.down.add("relay1.us-east.bsky.network");
+    await t.rebuild();
+    expect((await wiki())?.dataset.title).toBe("Changed");
+  });
+});
+
+describe("per-account limits", () => {
+  beforeEach(async () => {
+    await t.dispose();
+    t = await testSite({ IGLOO_MAX_DATASETS_PER_OWNER: "2", IGLOO_MAX_VERSIONS_PER_OWNER: "5" });
+    t.net.addAccount(ALICE, "alice.test");
+    t.net.addAccount(BOB, "bob.test");
+    await t.site.moderation.approve(ADMIN, ALICE);
+    await t.site.moderation.approve(ADMIN, BOB);
+    await t.site.start();
   });
 
-  test("a deleted record leaves the index", async () => {
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("wiki"));
-    await index(uri);
-    net.records.delete(uri);
-    expect(await index(uri)).toBe("deleted");
-    expect(await getDataDir(db, ALICE, "wiki")).toBeNull();
+  test("one account can't flood the index, and others are unaffected", async () => {
+    for (let i = 0; i < 6; i++) t.net.publish(ALICE, `d${i}`);
+    t.net.publish(BOB, "ok");
+    await t.rebuild();
+    await hint(t.net.publish(ALICE, "more"));
+    expect(await t.site.queries.ownerDatasets(ALICE)).toHaveLength(2);
+    expect(await t.site.queries.ownerDatasets(BOB)).toHaveLength(1);
+    expect((await t.site.stats()).index.versions).toBeLessThanOrEqual(6);
   });
 
-  test("records that fail validation are not indexed, and drop out if they were", async () => {
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("wiki"));
-    await index(uri);
-    net.put(uri, dataDirRecord("wiki", { files: [] }));
-    expect(await index(uri)).toBe("invalid");
-    expect(await getDataDir(db, ALICE, "wiki")).toBeNull();
+  test("a new version pushes out the oldest, and a rebuild keeps it that way", async () => {
+    t.net.publish(ALICE, "wiki", {}, 9);
+    for (let n = 1; n <= 9; n++) await hint(versionUri(n));
+    const kept = async () => (await wiki())?.versions.map((v) => v.version);
+    expect(await kept()).toEqual([9, 8, 7, 6, 5]);
+    await t.rebuild();
+    expect(await kept()).toEqual([9, 8, 7, 6, 5]);
+    expect((await wiki())?.dataset.latest?.version).toBe(9);
   });
+});
 
-  test("a dataDir whose name doesn't match its record key is invalid", async () => {
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("something-else"));
-    expect(await index(uri)).toBe("invalid");
+test("an avatar can only be the owner's own blob on Bluesky's CDN", () => {
+  const cid = "bafkreiabcdefghijklmnopqrstuvwxyz234567";
+  expect(readProfile(ALICE, { displayName: " Al ", avatar: { ref: { $link: cid } } })).toEqual({
+    displayName: "Al",
+    avatar: `https://cdn.bsky.app/img/avatar/plain/${ALICE}/${cid}@jpeg`,
   });
-
-  test("an instance record must be keyed by its own host", async () => {
-    const good = instanceUri(ALICE, "data.alice.test");
-    net.put(good, instanceRecord());
-    expect(await index(good)).toBe("indexed");
-    expect((await getInstance(db, ALICE, "data.alice.test"))?.record.name).toBe("Alice's igloo");
-
-    const spoofed = instanceUri(ALICE, "data.bob.test");
-    net.put(spoofed, instanceRecord("https://data.alice.test"));
-    expect(await index(spoofed)).toBe("invalid");
-  });
-
-  test("other collections and malformed URIs are ignored without fetching", async () => {
-    expect(await index(`at://${ALICE}/app.bsky.feed.post/3k`)).toBe("ignored");
-    expect(await index("not a uri")).toBe("ignored");
-    expect(net.calls).toEqual([]);
-  });
-
-  test("an unreachable PDS throws so the queue retries", async () => {
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("wiki"));
-    net.down.add("pds.example.com");
-    await expect(index(uri)).rejects.toThrow();
-  });
-
-  test("a missing Bluesky profile falls back to the handle in the DID document", async () => {
-    net.profiles.delete(ALICE);
-    net.pds.set(ALICE, "https://pds.example.com");
-    const uri = dataDirUri(ALICE, "wiki");
-    net.put(uri, dataDirRecord("wiki"));
-    expect(await index(uri)).toBe("indexed");
-    expect((await getMaintainer(db, ALICE))?.handle).toBe("unknown.test");
-  });
+  for (const avatar of ["https://evil.test/a.png", { ref: { $link: "../../evil" } }, null]) {
+    expect(readProfile(ALICE, { avatar }).avatar).toBeNull();
+  }
+  expect(readProfile(ALICE, "nonsense")).toEqual({ displayName: null, avatar: null });
 });

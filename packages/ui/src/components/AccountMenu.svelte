@@ -13,7 +13,7 @@
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger
-    class="flex max-w-48 items-center gap-1 rounded-control border border-line px-2 py-0.5 data text-fg sm:max-w-64"
+    class="flex min-w-0 max-w-48 items-center gap-1 rounded-control border border-line px-2 py-0.5 data text-fg sm:max-w-64"
   >
     <span class="truncate">{label}</span>
     <ChevronDown size={14} aria-hidden="true" class="shrink-0" />

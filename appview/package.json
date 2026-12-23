@@ -1,27 +1,27 @@
 {
   "name": "@igloo/appview",
-  "version": "0.1.0",
-  "description": "igloo AppView: indexes igloo records from the network and serves the feed",
+  "version": "0.2.0",
+  "description": "Igloo's main site: indexes dataset records from the network and serves search, pages and MCP",
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "cd web && bun --bun vite build",
-    "dev": "bun run build && cf dev",
-    "deploy": "bun run build && cf deploy",
-    "deploy:dry": "bun run build && cf deploy --dry-run",
-    "types": "cf workers types",
-    "typecheck": "cf workers types && tsc --noEmit && cd web && bun run check"
+    "build": "bun run build:pages && bun run build:server",
+    "build:pages": "cd web && bun --bun vite build",
+    "build:server": "bun build src/server.ts --target bun --outfile dist/server.js",
+    "dev": "bun run build:pages && bun --watch src/server.ts",
+    "start": "bun dist/server.js",
+    "typecheck": "tsc --noEmit && cd web && bun run check"
   },
   "dependencies": {
     "@igloo/lexicon": "workspace:*",
     "@igloo/platform": "workspace:*",
     "@igloo/ui": "workspace:*",
-    "hono": "^4.7.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "hono": "^4.7.0",
+    "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/bun": "^1.2.0",
-    "cf": "1.0.0-beta.14",
-    "typescript": "^5.9.3",
-    "wrangler": "^4.149.0"
+    "typescript": "^5.9.3"
   }
 }

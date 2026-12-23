@@ -9,12 +9,13 @@
 <div class="grid max-w-form gap-4">
   <h1 class="text-page font-semibold">Sign in</h1>
   <p>
-    Use your AT Protocol account: Bluesky, or any PDS. igloo only asks who you are; it can't post or
-    change anything in your account.
+    You only need this to see whether your own datasets are listed here. Searching and loading need
+    no account.
   </p>
   <SignInForm action="/login" handle={data.handle} error={data.error}>
     {#snippet note()}
-      You'll be redirected to your PDS to authorize. No email, no password.
+      Uses your AT Protocol account. Igloo learns who you are, and can't read or change anything in
+      the account.
     {/snippet}
   </SignInForm>
 </div>

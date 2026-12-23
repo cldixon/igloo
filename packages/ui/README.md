@@ -49,6 +49,9 @@ Shared classes: `.eyebrow` (small uppercase mono label), `.data` (anything from 
 | `DataDirView`                             | A published data dir: header, byline, actions, and files, README, schema, query, mirrors, record tabs |
 | `FileTable`                               | Files with size, rows, format and sha256; sortable; paths wrap, numbers never do                      |
 | `DataDirTable`                            | A listing of data dirs, filterable and sortable                                                       |
+| `DatasetRow`                              | One dataset in the feed, in search results or on an owner's page                                      |
+| `ColumnTable`                             | A dataset's columns with their DuckDB types                                                           |
+| `LoadSnippet`                             | Copyable code that loads a dataset, for Python and the command line                                   |
 | `ClassicIndex`                            | The plain `Index of /` listing, the AutoIndex nod                                                     |
 | `ActivityRow`                             | One feed event: status, avatar, actor, verb, data dir, instance, age                                  |
 | `StatusMark`                              | The status slot: live (published, online) or dark (draft, unreachable). The lit igloo goes here       |
@@ -57,11 +60,12 @@ Shared classes: `.eyebrow` (small uppercase mono label), `.data` (anything from 
 | `SignInForm`                              | AT Protocol sign-in: a handle and "Continue with AT Protocol"                                         |
 | `Button`, `Field`, `CopyButton`, `Dialog` | Controls                                                                                              |
 | `Notice`, `EmptyState`, `Loading`         | Messages and states                                                                                   |
+| `Markdown`                                | Markdown from a record                                                                                |
 | `Readme`, `QueryPanel`                    | A README fetched and checked against its sha256; in-browser SQL with DuckDB-WASM                      |
 | `ServerSignature`                         | `igloo/0.1 Server at <host> Port 443`                                                                 |
 
 ## Rules
 
-- Records and READMEs come from other people. Render record fields as text. READMEs go through `renderMarkdown`, which escapes raw HTML and drops unsafe links.
+- Records and READMEs come from other people. Render record fields as text. READMEs go through `renderMarkdown`, which escapes raw HTML, drops unsafe links and turns images into links, so no page loads anything from a server a stranger chose. Avatars are the one exception; the caller must pass only addresses it built itself (the main site uses Bluesky's CDN for the owner's own blob).
 - Monospace and tabular numbers for anything from a file system.
 - Features from later phases (mirrors, follows, likes, liveness) keep their place in the layout, shown disabled or marked "later", so adding them doesn't move anything.

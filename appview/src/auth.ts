@@ -1,119 +1,130 @@
-import { Hono, type Context } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+/**
+ * Sign-in with AT Protocol. Identity only: the bare `atproto` scope can't
+ * read or change anything in the account, and the tokens are revoked as soon
+ * as the DID is known. Admins are the DIDs in IGLOO_ADMIN_DIDS.
+ */
+import { isHandle } from "@igloo/lexicon";
 import {
   WEB_SESSION_COOKIE,
   WEB_SESSION_TTL_MS,
   createWebSession,
   deleteWebSession,
+  getSetting,
   getWebSession,
   isLoopback,
   oauthClientFor,
   resolveDid,
+  sealer,
+  setSetting,
+  type FetchLike,
+  type SqlDatabase,
 } from "@igloo/platform";
-import { getDb, getMaintainer } from "./db.js";
-import type { AppEnv } from "./index.js";
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { Limiters } from "./limits.ts";
+import type { SiteEnv } from "./api.ts";
+import type { Settings } from "./settings.ts";
 
-/**
- * Sign-in for people viewing the feed. Identity only: the AppView asks for
- * the bare `atproto` scope, so it can't read or write anything in the account.
- */
-const SCOPE = "atproto";
+export type Viewer = { did: string; handle: string | null; admin: boolean } | null;
 
-type Ctx = Context<AppEnv>;
+const viewerKey = (did: string) => `viewer_handle:${did}`;
 
-const originOf = (c: Ctx) => new URL(c.req.url).origin;
+export class Auth {
+  readonly routes = new Hono<SiteEnv>();
 
-function oauth(c: Ctx, db: D1Database) {
-  return oauthClientFor(db, originOf(c), {
-    scope: SCOPE,
-    clientName: "igloo",
-    signingKeySecret: c.env.OAUTH_SIGNING_KEY,
-  });
-}
-
-/** The person browsing, when signed in. */
-export type Viewer = { did: string; handle: string | null; avatar: string | null } | null;
-
-/** The signed-in viewer for a session cookie's value, if any. */
-export async function viewerFor(db: D1Database, sessionToken: string | undefined): Promise<Viewer> {
-  const did = await getWebSession(db, sessionToken);
-  if (!did) return null;
-  const maintainer = await getMaintainer(db, did);
-  const known = maintainer?.handle
-    ? null
-    : await db
-        .prepare("SELECT value FROM settings WHERE key = ?")
-        .bind(`viewer_handle:${did}`)
-        .first<{ value: string }>();
-  return {
-    did,
-    handle: maintainer?.handle ?? known?.value ?? null,
-    avatar: maintainer?.avatar ?? null,
-  };
-}
-
-/** Sign-in failures go back to the sign-in page, which says what happened. */
-const loginError = (c: Ctx, error: string, handle = "") =>
-  c.redirect(`/login?${new URLSearchParams({ error, ...(handle && { handle }) })}`, 303);
-
-export const authRoutes = new Hono<AppEnv>();
-
-authRoutes.get("/oauth/client-metadata.json", async (c) => {
-  return c.json((await oauth(c, await getDb(c.env.DB))).clientMetadata);
-});
-
-authRoutes.get("/oauth/jwks.json", async (c) => {
-  return c.json((await oauth(c, await getDb(c.env.DB))).jwks);
-});
-
-authRoutes.post("/login", async (c) => {
-  if (c.req.header("origin") !== originOf(c)) return c.text("Cross-origin request refused", 403);
-  const db = await getDb(c.env.DB);
-  const form = await c.req.formData();
-  const handle = String(form.get("handle") ?? "")
-    .trim()
-    .replace(/^@/, "");
-  try {
-    const url = await (await oauth(c, db)).authorize(handle);
-    return c.redirect(url.toString());
-  } catch (error) {
-    console.warn("authorize failed", error);
-    return loginError(c, "authorize", handle);
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly settings: Settings,
+    private readonly fetch: FetchLike,
+    private readonly limiters: Limiters,
+  ) {
+    const { routes } = this;
+    routes.get("/oauth/client-metadata.json", async (c) =>
+      c.json((await this.client()).clientMetadata),
+    );
+    routes.get("/oauth/jwks.json", async (c) => c.json((await this.client()).jwks));
+    routes.get("/oauth/callback", (c) => this.callback(c));
+    routes.post("/login", (c) => this.login(c));
+    routes.post("/logout", (c) => this.logout(c));
   }
-});
 
-authRoutes.get("/oauth/callback", async (c) => {
-  const db = await getDb(c.env.DB);
-  try {
-    const client = await oauth(c, db);
-    const { session } = await client.callback(new URL(c.req.url).searchParams);
-    const did = session.did;
-    // Identity is all we needed; don't keep tokens around.
-    await client.revoke(did).catch(() => {});
-    const identity = await resolveDid(did, { plcDirectory: c.env.PLC_DIRECTORY }).catch(() => null);
-    if (identity?.handle) {
-      await db
-        .prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
-        .bind(`viewer_handle:${did}`, identity.handle, new Date().toISOString())
-        .run();
-    }
-    setCookie(c, WEB_SESSION_COOKIE, await createWebSession(db, did), {
-      httpOnly: true,
-      secure: !isLoopback(originOf(c)),
-      sameSite: "Lax",
-      path: "/",
-      maxAge: Math.floor(WEB_SESSION_TTL_MS / 1000),
+  /** Who a session cookie belongs to. */
+  async viewer(token: string | undefined): Promise<Viewer> {
+    const did = await getWebSession(this.db, token);
+    if (!did) return null;
+    return {
+      did,
+      handle: await getSetting(this.db, viewerKey(did)),
+      admin: this.settings.adminDids.has(did),
+    };
+  }
+
+  private client() {
+    const { publicUrl, secret, plcUrl, handleService } = this.settings;
+    return oauthClientFor(this.db, publicUrl, {
+      scope: "atproto",
+      clientName: "Igloo",
+      sealer: sealer(secret),
+      fetch: this.fetch,
+      plcDirectoryUrl: plcUrl,
+      handleService,
     });
-    return c.redirect("/");
-  } catch (error) {
-    console.warn("callback failed", error);
-    return loginError(c, "callback");
   }
-});
 
-authRoutes.post("/logout", async (c) => {
-  if (c.req.header("origin") !== originOf(c)) return c.text("Cross-origin request refused", 403);
-  await deleteWebSession(await getDb(c.env.DB), getCookie(c, WEB_SESSION_COOKIE));
-  deleteCookie(c, WEB_SESSION_COOKIE, { path: "/" });
-  return c.redirect("/", 303);
-});
+  private sameOrigin(c: Context<SiteEnv>): boolean {
+    return c.req.header("origin") === this.settings.publicUrl;
+  }
+
+  private async login(c: Context<SiteEnv>) {
+    if (!this.sameOrigin(c)) return c.text("Cross-origin request refused", 403);
+    const form = await c.req.parseBody();
+    const handle = String(form.handle ?? "")
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase()
+      .slice(0, 253);
+    const back = (error: string) =>
+      c.redirect(`/login?${new URLSearchParams({ error, handle })}`, 303);
+    if (this.limiters.signIn.take(c.env.client) > 0) return back("busy");
+    // Only handles: a DID or URL here would make this server fetch whatever it names.
+    if (!isHandle(handle)) return back("handle");
+    try {
+      return c.redirect(String(await (await this.client()).authorize(handle)), 303);
+    } catch (error) {
+      console.warn("Sign-in couldn't start:", error instanceof Error ? error.message : error);
+      return back("authorize");
+    }
+  }
+
+  private async callback(c: Context<SiteEnv>) {
+    try {
+      const client = await this.client();
+      const { session } = await client.callback(new URL(c.req.url).searchParams);
+      const { did } = session;
+      await client.revoke(did).catch(() => {});
+      const identity = await resolveDid(did, {
+        plcDirectory: this.settings.plcUrl,
+        fetch: this.fetch,
+      }).catch(() => null);
+      if (identity?.handle) await setSetting(this.db, viewerKey(did), identity.handle);
+      setCookie(c, WEB_SESSION_COOKIE, await createWebSession(this.db, did), {
+        httpOnly: true,
+        secure: !isLoopback(this.settings.publicUrl),
+        sameSite: "Lax",
+        path: "/",
+        maxAge: Math.floor(WEB_SESSION_TTL_MS / 1000),
+      });
+      return c.redirect(this.settings.adminDids.has(did) ? "/admin" : "/account", 303);
+    } catch (error) {
+      console.warn("Sign-in didn't complete:", error instanceof Error ? error.message : error);
+      return c.redirect("/login?error=callback", 303);
+    }
+  }
+
+  private async logout(c: Context<SiteEnv>) {
+    if (!this.sameOrigin(c)) return c.text("Cross-origin request refused", 403);
+    await deleteWebSession(this.db, getCookie(c, WEB_SESSION_COOKIE));
+    deleteCookie(c, WEB_SESSION_COOKIE, { path: "/" });
+    return c.redirect("/", 303);
+  }
+}

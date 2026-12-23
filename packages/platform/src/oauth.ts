@@ -327,7 +327,7 @@ export function createOAuthClient(options: CreateOAuthClientOptions): OAuthClien
     stateStore: sqlStateStore(options.db, options.sealer),
     sessionStore: sqlSessionStore(options.db, options.sealer),
     runtimeImplementation: oauthRuntime(options.db),
-    handleResolver: createHandleResolver(options),
+    handleResolver: createHandleResolver({ ...options, fetch: doFetch }),
     plcDirectoryUrl: options.plcDirectoryUrl,
     fetch: doFetch,
   });
@@ -357,14 +357,10 @@ const clients = new WeakMap<SqlDatabase, Map<string, Promise<OAuthClient>>>();
 export function oauthClientFor(
   db: SqlDatabase,
   origin: string,
-  options: {
-    scope: string;
-    clientName: string;
-    signingKeySecret?: string;
-    sealer?: Sealer;
-    handleResolverUrl?: string;
-    plcDirectoryUrl?: string;
-  },
+  options: { scope: string; clientName: string; signingKeySecret?: string } & Pick<
+    CreateOAuthClientOptions,
+    "sealer" | "fetch" | "dohEndpoint" | "handleService" | "handleResolverUrl" | "plcDirectoryUrl"
+  >,
 ): Promise<OAuthClient> {
   const cacheKey = `${origin} ${options.scope}`;
   const cached = clients.get(db) ?? new Map<string, Promise<OAuthClient>>();
@@ -378,12 +374,16 @@ export function oauthClientFor(
         : await signingKeyFromJwk(
             options.signingKeySecret ?? (await storedSigningJwk(db, options.sealer)),
           );
-      const { sealer, handleResolverUrl, plcDirectoryUrl } = options;
+      const { sealer, fetch, dohEndpoint, handleService, handleResolverUrl, plcDirectoryUrl } =
+        options;
       return createOAuthClient({
         db,
         metadata,
         signingKey,
         sealer,
+        fetch,
+        dohEndpoint,
+        handleService,
         handleResolverUrl,
         plcDirectoryUrl,
       });

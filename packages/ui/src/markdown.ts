@@ -3,8 +3,9 @@ import { Marked, type Tokens } from "marked";
 /**
  * README markdown to HTML. READMEs come from other people's buckets, so raw
  * HTML is shown as text and only http(s), mailto and in-page links survive.
- * Relative links and images resolve through `resolve`, so README.md can
- * point at files next to it in the data dir.
+ * Images become plain links, so a README can't make a reader's browser contact
+ * a server its author chose. Relative links resolve through `resolve`, so
+ * README.md can point at files next to it.
  */
 export function renderMarkdown(text: string, resolve?: (path: string) => string): string {
   const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -31,11 +32,13 @@ export function renderMarkdown(text: string, resolve?: (path: string) => string)
         const t = title ? ` title="${escape(title)}"` : "";
         return `<a href="${escape(url)}"${t} rel="nofollow noopener">${inner}</a>`;
       },
+      // Never an <img>: loading one tells whoever hosts it who is reading.
       image({ href, title, text }: Tokens.Image) {
         const url = target(href);
-        if (!url) return escape(text);
+        const label = escape(text || "image");
+        if (!url) return label;
         const t = title ? ` title="${escape(title)}"` : "";
-        return `<img src="${escape(url)}" alt="${escape(text)}"${t} loading="lazy" />`;
+        return `<a href="${escape(url)}"${t} rel="nofollow noopener">${label}</a>`;
       },
     },
   });

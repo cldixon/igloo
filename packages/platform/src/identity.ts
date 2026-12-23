@@ -26,7 +26,11 @@ export type IdentityOptions = {
 };
 
 export class IdentityError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The HTTP status of the failed lookup, when there was one. */
+    readonly status?: number,
+  ) {
     super(message);
     this.name = "IdentityError";
   }
@@ -73,7 +77,7 @@ export async function resolveDid(
     headers: { accept: "application/did+ld+json, application/json" },
     signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
   });
-  if (!res.ok) throw new IdentityError(`Could not resolve ${did}: HTTP ${res.status}`);
+  if (!res.ok) throw new IdentityError(`Could not resolve ${did}: HTTP ${res.status}`, res.status);
   const doc = (await res.json()) as DidDocument;
   if (doc.id !== did) throw new IdentityError(`DID document for ${did} names ${doc.id}`);
   const pds = pdsFromDocument(doc);
