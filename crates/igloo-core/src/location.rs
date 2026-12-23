@@ -22,7 +22,8 @@ use crate::identity::Session;
 use crate::manifest::{FileEntry, MAX_MANIFEST_BYTES, Manifest, manifest_key, object_url};
 use crate::name::{Did, Slug};
 use crate::record::{
-    DatasetRecord, Location, ManifestRef, SpaceId, Timestamp, VersionRecord, is_loopback, present,
+    DatasetRecord, Location, ManifestRef, Record, SpaceId, Timestamp, VersionRecord, is_loopback,
+    present,
 };
 
 /// The most files one links request may name.
@@ -335,6 +336,38 @@ impl Source {
             }
         };
         http.get(&url, limit).await
+    }
+
+    pub fn is_gate(&self) -> bool {
+        matches!(self.kind, Kind::Gate(_))
+    }
+
+    /// Ask a gate for the record of another version. `None` if it does not have it.
+    pub async fn version(&self, number: u64) -> Result<Option<VersionRecord>> {
+        let Kind::Gate(gate) = &self.kind else {
+            return Ok(None);
+        };
+        let request = LinksRequest {
+            owner: gate.owner.clone(),
+            dataset: gate.dataset.clone(),
+            manifest: None,
+            version: Some(number),
+            files: FileSelection::Paths(Vec::new()),
+            outboards: false,
+            delegation_token: None,
+        };
+        match gate.links(&request).await {
+            Ok(answer) if answer.version.version == number => {
+                answer.version.validate()?;
+                Ok(Some(answer.version))
+            }
+            Ok(_) => Err(Error::InvalidResponse {
+                url: gate.client.origin.to_string(),
+                reason: "the gate answered for another version".into(),
+            }),
+            Err(Error::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// A URL for one object of `file`.

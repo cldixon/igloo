@@ -187,15 +187,17 @@ impl Http {
         &self,
         method: reqwest::Method,
         url: &Url,
-        authorization: &str,
+        authorization: Option<&str>,
         body: Option<&(impl serde::Serialize + Sync)>,
     ) -> Result<Result<T, Refusal>> {
         let mut request = self
             .patient
             .request(method, url.clone())
             .timeout(Duration::from_secs(15 * 60))
-            .header(header::ACCEPT, "application/json")
-            .header(header::AUTHORIZATION, authorization);
+            .header(header::ACCEPT, "application/json");
+        if let Some(authorization) = authorization {
+            request = request.header(header::AUTHORIZATION, authorization);
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -212,6 +214,42 @@ impl Http {
             status: status.as_u16(),
             error: serde_json::from_slice(&body).ok(),
         }))
+    }
+
+    /// POST without a body to a service that answers nothing worth reading.
+    #[cfg(feature = "sign-in")]
+    pub async fn post_empty(&self, url: &Url, authorization: &str) -> Result<()> {
+        let request = self
+            .patient
+            .post(url.clone())
+            .timeout(Duration::from_secs(10))
+            .header(header::AUTHORIZATION, authorization);
+        self.send(request, url).await.map(drop)
+    }
+
+    /// Send a request that another library built, and hand it any answer. Follows no redirects.
+    #[cfg(feature = "sign-in")]
+    pub async fn raw(&self, request: http::Request<Vec<u8>>) -> Result<http::Response<Vec<u8>>> {
+        let url = self.follow(&request.uri().to_string())?;
+        let mut request = reqwest::Request::try_from(request).map_err(|e| network(&url, e))?;
+        *request.timeout_mut() = Some(Duration::from_secs(60));
+        self.counts.0.fetch_add(1, Ordering::Relaxed);
+        let response = self
+            .patient
+            .execute(request)
+            .await
+            .map_err(|e| network(&url, e))?;
+        let mut answer = http::Response::builder().status(response.status());
+        for (name, value) in response.headers() {
+            answer = answer.header(name, value);
+        }
+        let body = self.read_body(response, &url, MAX_JSON).await?;
+        answer
+            .body(body.into())
+            .map_err(|e| Error::InvalidResponse {
+                url: redact(&url),
+                reason: e.to_string(),
+            })
     }
 
     /// PUT `length` bytes to a signed link and return the ETag. One try.

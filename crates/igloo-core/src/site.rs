@@ -99,6 +99,50 @@ pub struct DatasetSummary {
     pub updated_at: Timestamp,
 }
 
+impl DatasetSummary {
+    /// Describe a dataset the way the site would. `version` is its newest version's record.
+    pub fn new(
+        did: &Did,
+        handle: Option<Handle>,
+        record: &DatasetRecord,
+        version: Option<&VersionRecord>,
+    ) -> Self {
+        let slug = record.name.clone();
+        let manifest = record.latest.as_ref().map(|latest| latest.manifest);
+        let manifest = manifest.or(version.map(|version| version.manifest));
+        Self {
+            name: match &handle {
+                Some(handle) => format!("{handle}/{slug}"),
+                None => format!("{did}/{slug}"),
+            },
+            did: did.clone(),
+            handle,
+            pinned: manifest.map(|manifest| {
+                Name::pinned(did.clone(), slug.clone(), manifest.sha256).to_string()
+            }),
+            slug,
+            title: record.title.clone(),
+            description: record.description.clone(),
+            license: record.license.clone(),
+            tags: record.tags.clone(),
+            latest: version.map(|version| LatestSummary {
+                version: version.version,
+                files: version.files,
+                bytes: version.bytes,
+                rows: version.rows,
+                formats: version.formats.clone(),
+                columns: version.columns.clone(),
+                created_at: version.created_at.clone(),
+            }),
+            locations: record.locations.clone(),
+            updated_at: record
+                .updated_at
+                .clone()
+                .unwrap_or_else(|| record.created_at.clone()),
+        }
+    }
+}
+
 /// The newest version of a [`DatasetSummary`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

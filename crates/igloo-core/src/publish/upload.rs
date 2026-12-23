@@ -2,7 +2,7 @@
 
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicI64, Ordering},
@@ -23,6 +23,7 @@ use super::{
 use crate::error::{Error, Result};
 use crate::hash::{Sha256, blocking};
 use crate::name::Slug;
+use crate::private_file::write_private;
 use crate::progress::Progress;
 
 /// Objects asked about in one request. Links expire, so do not collect too many.
@@ -328,17 +329,6 @@ impl<'a> Uploader<'a> {
             let _ = blocking(move || Ok(fs::remove_file(path)?)).await;
         }
     }
-}
-
-/// Write a file only its owner can read, all at once.
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    // Temporary files are made with mode 0600.
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    io::Write::write_all(&mut file, bytes)?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
 }
 
 /// The bucket did not accept a link: it expired, or the upload it belongs to is gone.

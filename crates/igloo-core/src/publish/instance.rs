@@ -101,7 +101,7 @@ impl InstanceClient {
         }
         let authorization = format!("Bearer {}", self.token);
         self.http
-            .api(method, &url, &authorization, body)
+            .api(method, &url, Some(&authorization), body)
             .await?
             .map_err(|refusal| self.refused(refusal.status, refusal.error))
     }

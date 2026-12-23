@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use bytes::Bytes;
-use futures::future::join;
+use futures::{StreamExt, TryStreamExt, future::join, stream};
 use url::Url;
 
 use crate::cache::{Cache, CacheKey, Visibility};
@@ -11,14 +11,16 @@ use crate::error::{Error, Result};
 use crate::hash::{Sha256, blocking};
 use crate::http::{Http, RetryPolicy, Transfer, loopback_from_env};
 use crate::identity::{AtProto, DidDocument, HttpAtProto, IdentityConfig, Session, resolve_handle};
+use crate::index::PrivateIndex;
 use crate::location::{FileSelection, GateClient, LinksRequest, Source};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
-use crate::name::{Authority, Did, Handle, Name, Ref};
+use crate::name::{Authority, Did, Handle, Name, Ref, Slug};
 use crate::read::{Attempts, Dataset, Inner, Problems, ReadContext, store};
 use crate::record::{
     DATASET_COLLECTION, DatasetRecord, INSTANCE_COLLECTION, InstanceRecord, Location, ManifestRef,
     Record, VERSION_COLLECTION, VersionRecord, version_rkey,
 };
+use crate::site::DatasetSummary;
 
 /// Configures a [`Client`]. Everything has a default.
 pub struct ClientBuilder {
@@ -166,6 +168,14 @@ struct Owner {
     document: DidDocument,
 }
 
+impl Owner {
+    fn pds(&self) -> Result<Url> {
+        self.document
+            .pds()
+            .ok_or_else(|| Error::NoPds(self.did.clone()))
+    }
+}
+
 /// A verified manifest.
 struct FoundManifest {
     reference: ManifestRef,
@@ -201,15 +211,8 @@ impl Client {
         self.ctx.http.transfer()
     }
 
-    /// Find a dataset by name, such as `cldixon.com/usbr` or `cldixon.com/usbr@3`, and fetch its
-    /// manifest.
-    pub async fn resolve(&self, name: &str) -> Result<Dataset> {
-        self.resolve_name(&name.parse()?).await
-    }
-
-    /// [`resolve`](Self::resolve) for a name that is already parsed.
-    pub async fn resolve_name(&self, name: &Name) -> Result<Dataset> {
-        let owner = match &name.authority {
+    async fn owner(&self, authority: &Authority) -> Result<Owner> {
+        Ok(match authority {
             Authority::Handle(handle) => {
                 let (did, document) = resolve_handle(&*self.atproto, handle).await?;
                 Owner {
@@ -226,11 +229,77 @@ impl Client {
                     document,
                 }
             }
+        })
+    }
+
+    /// The DID behind a handle (checked in both directions) or DID.
+    pub async fn identify(&self, authority: &Authority) -> Result<Did> {
+        match authority {
+            Authority::Did(did) => Ok(did.clone()),
+            Authority::Handle(_) => self.owner(authority).await.map(|owner| owner.did),
+        }
+    }
+
+    /// Where an owner's instances are, from their public records. Records that make no sense are
+    /// left out.
+    pub async fn instances(&self, authority: &Authority) -> Result<Vec<InstanceRecord>> {
+        let owner = self.owner(authority).await?;
+        self.instance_records(&owner.did, &owner.pds()?).await
+    }
+
+    async fn instance_records(&self, did: &Did, pds: &Url) -> Result<Vec<InstanceRecord>> {
+        let entries = self
+            .atproto
+            .list_records(pds, did, INSTANCE_COLLECTION)
+            .await?;
+        let parse = |entry: crate::identity::RecordEntry| {
+            let rkey = entry.rkey().to_owned();
+            InstanceRecord::parse(entry.value, Some(&rkey))
+                .inspect_err(|error| tracing::debug!(%error, "skipping an instance record"))
+                .ok()
         };
-        let pds = owner
-            .document
-            .pds()
-            .ok_or_else(|| Error::NoPds(owner.did.clone()))?;
+        Ok(entries.into_iter().filter_map(parse).collect())
+    }
+
+    /// The records of a dataset's versions, newest first, at most `limit`. One request each.
+    pub async fn versions(&self, dataset: &Dataset, limit: usize) -> Result<Vec<VersionRecord>> {
+        let newest = match &dataset.record().latest {
+            Some(latest) => latest.version.max(dataset.version().version),
+            None => dataset.version().version,
+        };
+        let numbers = (1..=newest).rev().take(limit);
+        let records: Vec<_> = if dataset.is_private() {
+            let gate = dataset.0.sources.iter().find(|source| source.is_gate());
+            let Some(gate) = gate else {
+                return Ok(vec![dataset.version().clone()]);
+            };
+            let asks: Vec<_> = numbers.map(|number| gate.version(number)).collect();
+            stream::iter(asks).buffered(4).try_collect().await?
+        } else {
+            let pds = self
+                .atproto
+                .did_document(dataset.owner())
+                .await?
+                .pds()
+                .ok_or_else(|| Error::NoPds(dataset.owner().clone()))?;
+            let asks: Vec<_> = numbers
+                .map(|number| self.read_version(&pds, dataset.owner(), dataset.slug(), number))
+                .collect();
+            stream::iter(asks).buffered(8).try_collect().await?
+        };
+        Ok(records.into_iter().flatten().collect())
+    }
+
+    /// Find a dataset by name, such as `cldixon.com/usbr` or `cldixon.com/usbr@3`, and fetch its
+    /// manifest.
+    pub async fn resolve(&self, name: &str) -> Result<Dataset> {
+        self.resolve_name(&name.parse()?).await
+    }
+
+    /// [`resolve`](Self::resolve) for a name that is already parsed.
+    pub async fn resolve_name(&self, name: &Name) -> Result<Dataset> {
+        let owner = self.owner(&name.authority).await?;
+        let pds = owner.pds()?;
         let slug = name.dataset.as_str();
         let entry = self
             .atproto
@@ -369,20 +438,8 @@ impl Client {
             delegation_token: None,
         };
 
-        let instances = self
-            .atproto
-            .list_records(pds, &owner.did, INSTANCE_COLLECTION)
-            .await?;
         let mut failure = None;
-        for entry in instances {
-            let rkey = entry.rkey().to_owned();
-            let instance = match InstanceRecord::parse(entry.value, Some(&rkey)) {
-                Ok(instance) => instance,
-                Err(error) => {
-                    tracing::debug!(%error, "skipping an instance record");
-                    continue;
-                }
-            };
+        for instance in self.instance_records(&owner.did, pds).await? {
             let gate = match GateClient::with_http(&instance.url, self.ctx.http.clone()) {
                 Ok(gate) => gate,
                 Err(error) => {
@@ -398,6 +455,10 @@ impl Client {
                 // Another instance may still have it. If none does, this is what to report.
                 Err(error) => failure = Some(error),
             }
+        }
+        if failure.is_none() && name.reference == Ref::Latest {
+            // Also when access was taken away: do not go on listing it.
+            self.forget_private(&owner.did, &name.dataset).await;
         }
         Err(failure.unwrap_or_else(not_found))
     }
@@ -458,6 +519,8 @@ impl Client {
         if found_manifest.manifest.version != version.version {
             return Err(invalid("the manifest is of another version"));
         }
+        self.remember_private(&owner, &record, &version, &locations)
+            .await;
         Ok(self.dataset(
             owner,
             true,
@@ -520,16 +583,63 @@ impl Client {
             .collect()
     }
 
+    /// Add to the list of private datasets that searches on this computer look through.
+    async fn remember_private(
+        &self,
+        owner: &Owner,
+        record: &DatasetRecord,
+        version: &VersionRecord,
+        locations: &[Location],
+    ) {
+        let Some(index) = self.private_index() else {
+            return;
+        };
+        let version = record
+            .latest
+            .as_ref()
+            .is_none_or(|latest| latest.version == version.version)
+            .then_some(version);
+        let handle = owner.handle.clone();
+        let mut summary = DatasetSummary::new(&owner.did, handle, record, version);
+        summary.locations = locations.to_vec();
+        if let Err(error) = blocking(move || index.remember(vec![summary])).await {
+            tracing::debug!(%error, "could not add to the private index");
+        }
+    }
+
+    async fn forget_private(&self, did: &Did, slug: &Slug) {
+        let (did, slug) = (did.clone(), slug.clone());
+        if let Some(index) = self.private_index() {
+            let _ = blocking(move || index.forget(&did, &slug)).await;
+        }
+    }
+
+    /// The private datasets this computer has seen. `None` without a cache.
+    pub fn private_index(&self) -> Option<PrivateIndex> {
+        self.cache().map(PrivateIndex::of)
+    }
+
     async fn version_record(
         &self,
         pds: &Url,
         found: &Found<'_>,
         version: u64,
     ) -> Result<Option<VersionRecord>> {
-        let rkey = version_rkey(&found.record.name, version);
+        self.read_version(pds, found.did, &found.record.name, version)
+            .await
+    }
+
+    async fn read_version(
+        &self,
+        pds: &Url,
+        did: &Did,
+        slug: &Slug,
+        version: u64,
+    ) -> Result<Option<VersionRecord>> {
+        let rkey = version_rkey(slug, version);
         let entry = self
             .atproto
-            .get_record(pds, found.did, VERSION_COLLECTION, &rkey)
+            .get_record(pds, did, VERSION_COLLECTION, &rkey)
             .await?;
         entry
             .map(|entry| VersionRecord::parse(entry.value, Some(&rkey)))

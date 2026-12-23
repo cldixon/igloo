@@ -19,6 +19,8 @@
 
 #[cfg(feature = "arrow")]
 pub mod arrow;
+#[cfg(feature = "sign-in")]
+pub mod auth;
 #[cfg(feature = "s3")]
 pub mod bucket;
 pub mod cache;
@@ -27,9 +29,11 @@ pub mod error;
 pub mod hash;
 mod http;
 pub mod identity;
+pub mod index;
 pub mod location;
 pub mod manifest;
 pub mod name;
+mod private_file;
 pub mod progress;
 pub mod publish;
 pub mod read;

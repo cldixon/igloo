@@ -19,7 +19,8 @@ use crate::http::Http;
 use crate::location::{Part, Source};
 use crate::manifest::{FileEntry, Manifest};
 use crate::name::{Did, Handle, Name, Slug};
-use crate::record::{DatasetRecord, ManifestRef, VersionRecord};
+use crate::progress::{Progress, Stage};
+use crate::record::{DatasetRecord, Location, ManifestRef, VersionRecord};
 
 /// Files from this size on are downloaded in parallel pieces.
 const PARALLEL_FROM: u64 = 16 * 1024 * 1024;
@@ -270,9 +271,23 @@ impl Dataset {
     /// Files that are already there with the right contents are kept, so an interrupted download
     /// can be continued by calling this again.
     pub async fn fetch_all(&self, dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
-        let dir = dir.as_ref();
+        let all = (0..self.files().len()).collect();
+        self.fetch_indices(all, dir.as_ref()).await
+    }
+
+    /// [`fetch_all`](Self::fetch_all) for some files, by their paths.
+    pub async fn fetch(&self, paths: &[&str], dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
+        let indices = paths
+            .iter()
+            .map(|path| self.open(path).map(|file| file.index))
+            .collect::<Result<_>>()?;
+        self.fetch_indices(indices, dir.as_ref()).await
+    }
+
+    async fn fetch_indices(&self, indices: Vec<usize>, dir: &Path) -> Result<Vec<PathBuf>> {
         let first = Attempts::new(&self.0.sources, &self.0.problems, "links").next();
-        if let Some(first) = first
+        if indices.len() > 1
+            && let Some(first) = first
             && let Err(error) = first
                 .prepare(&self.0.manifest_ref.sha256, self.files())
                 .await
@@ -280,17 +295,16 @@ impl Dataset {
             // Each file asks again and falls back to other locations by itself.
             tracing::debug!(%error, "could not get links ahead of time");
         }
-        let targets: Vec<_> = self
-            .files()
+        let targets: Vec<_> = indices
             .iter()
-            .map(|file| local_path(dir, &file.path))
+            .map(|index| local_path(dir, &self.files()[*index].path))
             .collect::<Result<_>>()?;
         // Made one at a time: a dataset may have 100,000 files.
         let downloads = targets
             .clone()
             .into_iter()
-            .enumerate()
-            .map(|(index, target)| {
+            .zip(indices)
+            .map(|(target, index)| {
                 let file = self.file_at(index, ReadOptions::default());
                 download(file, target)
             });
@@ -299,6 +313,77 @@ impl Dataset {
             .try_collect::<()>()
             .await?;
         Ok(targets)
+    }
+}
+
+/// What one location really serves. See [`Dataset::check_locations`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocationReport {
+    pub location: Location,
+    /// Files that arrived whole with the right contents.
+    pub good_files: u64,
+    pub problems: Vec<LocationProblem>,
+}
+
+impl Dataset {
+    /// Download everything from every location and compare it with the manifest. Keeps nothing.
+    /// Locations that had to be skipped are in [`problems`](Self::problems) only.
+    pub async fn check_locations(
+        &self,
+        progress: Arc<dyn Progress>,
+    ) -> Result<Vec<LocationReport>> {
+        let inner = &self.0;
+        let each: u64 = self.files().iter().map(|file| file.size).sum();
+        progress.start(Stage::Downloading, each * inner.sources.len() as u64);
+        let mut reports = Vec::new();
+        for source in &inner.sources {
+            let mut problems = Vec::new();
+            let mut problem = |what: &str, error: &Error| {
+                problems.push(LocationProblem {
+                    location: source.location.url().into(),
+                    what: what.into(),
+                    kind: error.problem_kind(),
+                    message: error.to_string(),
+                });
+            };
+            let ManifestRef { sha256, size } = inner.manifest_ref;
+            let manifest = source.manifest(&inner.ctx.http, &sha256, size).await;
+            if let Err(error) =
+                manifest.and_then(|bytes| Manifest::parse_verified(&bytes, sha256, Some(size)))
+            {
+                problem("manifest", &error);
+            }
+            if let Err(error) = source.prepare(&sha256, self.files()).await {
+                tracing::debug!(%error, "could not get links ahead of time");
+            }
+            let checks: Vec<_> = (0..self.files().len())
+                .map(|index| {
+                    let file = self.file_at(index, ReadOptions::default());
+                    async move {
+                        let result = file.check_at(source).await;
+                        (index, result)
+                    }
+                })
+                .collect();
+            let mut checks = stream::iter(checks).buffered(FILES_AT_ONCE);
+            let mut good_files = 0;
+            while let Some((index, result)) = checks.next().await {
+                let file = &self.files()[index];
+                progress.advance(file.size as i64);
+                match result {
+                    Ok(()) => good_files += 1,
+                    Err(error @ Error::Io(_)) => return Err(error),
+                    Err(error) => problem(&file.path, &error),
+                }
+            }
+            reports.push(LocationReport {
+                location: source.location.clone(),
+                good_files,
+                problems,
+            });
+        }
+        progress.finish();
+        Ok(reports)
     }
 }
 
@@ -596,6 +681,29 @@ impl DatasetFile {
             }
         }
         Err(attempts.exhausted())
+    }
+
+    /// Whether a location serves this file, and its outboard, as the manifest says.
+    async fn check_at(&self, source: &Source) -> Result<()> {
+        let file = blocking(|| Ok(tempfile::tempfile()?)).await?;
+        let target = Target::new(Arc::new(file));
+        if self.size() == 0 {
+            // Nothing to range over, but it has to be there.
+            self.stream_from(source, &target).await?;
+        } else if self.fetch_whole_from(source, &target).await? != self.entry().sha256 {
+            return Err(Error::verification(
+                &self.entry().path,
+                "its sha256 does not match the manifest",
+            ));
+        }
+        if let Some((root, reference)) = self.entry().partial() {
+            let get = Get::Whole {
+                limit: reference.size,
+            };
+            let bytes = self.fetch(source, Part::Outboard, get).await?;
+            VerifiedOutboard::new(root, self.size(), &bytes)?;
+        }
+        Ok(())
     }
 
     async fn copy_segment(

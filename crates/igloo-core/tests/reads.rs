@@ -601,11 +601,16 @@ async fn private_dataset() {
     let usage = cache.usage().unwrap();
     assert_eq!(
         (usage.public_files, usage.private_files),
-        (0, 3),
-        "manifest, outboard, b.bin"
+        (0, 4),
+        "manifest, outboard, b.bin, list of private datasets"
     );
+    let index = igloo_core::index::PrivateIndex::of(&cache).list();
+    assert_eq!(index.len(), 1);
+    assert_eq!(index[0].name, name);
     cache.clear_private().unwrap();
     assert_eq!(cache.usage().unwrap().private_files, 0);
+    let versions = client.versions(&dataset, 10).await.unwrap();
+    assert_eq!(versions.len(), 1, "the gate has only version 2");
 
     // Someone else, and then a removed member, look just like a missing dataset.
     let stranger = world

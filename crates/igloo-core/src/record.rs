@@ -31,6 +31,15 @@ pub const INSTANCE_COLLECTION: &str = concat!(namespace!(), ".instance");
 /// The main site's "look at this record again" XRPC procedure.
 pub const NOTIFY_RECORD: &str = concat!(namespace!(), ".notifyRecord");
 
+/// The OAuth scope that lets a client ask for access to datasets others shared with its user.
+pub const READER_SCOPE: &str = concat!(
+    "space:",
+    namespace!(),
+    ".dataset?authority=*&collection=",
+    namespace!(),
+    ".dataset&action=read"
+);
+
 /// A record of one of Igloo's collections.
 pub trait Record: Serialize + de::DeserializeOwned {
     /// The collection, which is also the record's `$type`.
