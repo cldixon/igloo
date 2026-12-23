@@ -5,10 +5,7 @@
     "title": "Reservoir flows",
     "description": "Daily flows.",
     "license": "CC-BY-4.0",
-    "tags": [
-      "water",
-      "time-series"
-    ],
+    "tags": ["water", "time-series"],
     "readme": "# Flows\n",
     "locations": [
       {

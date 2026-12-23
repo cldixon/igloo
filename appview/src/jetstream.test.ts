@@ -198,6 +198,16 @@ describe("what it asks for", () => {
     expect(url.searchParams.has("wantedCollections")).toBe(false);
   });
 
+  test("the default endpoint is the one that can leave everyone else out", () => {
+    const { jetstream } = readSettings({
+      IGLOO_PUBLIC_URL: "https://site.test",
+      IGLOO_SECRET: "s".repeat(32),
+    });
+    const url = new URL(subscribeUrl(jetstream, null));
+    expect(url.searchParams.getAll("kinds")).toEqual(["commit"]);
+    expect(url.searchParams.getAll("collections")).toEqual([...COLLECTIONS]);
+  });
+
   test("runs once per process", async () => {
     const first = consumer();
     await first.start();

@@ -111,10 +111,16 @@ export class Browser {
   cookie = "";
   constructor(readonly url: string) {}
 
-  async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  async call<T = any>(
+    method: string,
+    path: string,
+    body?: unknown,
+    extra?: HeadersInit,
+  ): Promise<T> {
     const res = await fetch(`${this.url}/api${path}`, {
       method,
       headers: {
+        ...(extra as Record<string, string>),
         cookie: this.cookie,
         ...(method !== "GET" && { origin: this.url }),
         ...(body !== undefined && { "content-type": "application/json" }),
@@ -165,10 +171,15 @@ export class Tool {
     readonly token: string,
   ) {}
 
-  async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  async call<T = any>(
+    method: string,
+    path: string,
+    body?: unknown,
+    extra?: HeadersInit,
+  ): Promise<T> {
     const res = await fetch(`${this.url}/igloo/v1/${path}`, {
       method,
-      headers: { authorization: `Bearer ${this.token}` },
+      headers: { ...(extra as Record<string, string>), authorization: `Bearer ${this.token}` },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return answer<T>(res);

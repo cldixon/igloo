@@ -142,6 +142,14 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX gate_log_by_owner ON gate_log (owner, id)`,
     ],
   },
+  {
+    name: "instance_0002",
+    statements: [
+      // Which wording of the terms was accepted. What was accepted before is asked again.
+      `ALTER TABLE accounts ADD COLUMN terms_version TEXT`,
+      `ALTER TABLE versions ADD COLUMN terms_version TEXT`,
+    ],
+  },
 ];
 
 export const migrated = migratedDb(MIGRATIONS);

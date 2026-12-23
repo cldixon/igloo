@@ -6,8 +6,10 @@ import { startTestNetwork, type TestAccount, type TestNetwork } from "@igloo/spa
 import type { ObjectStore, Storage } from "@igloo/storage";
 import { startS3Server, type TestBucket, type TestS3Server } from "@igloo/storage/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createConsole } from "../src/api/console.ts";
+import { createTools } from "../src/api/tools.ts";
 import type { Env } from "../src/settings.ts";
-import type { Account, InstanceDetail, Status } from "../src/shared/types.ts";
+import type { Account, InstanceDetail, Status, Terms } from "../src/shared/types.ts";
 import { askGate, Browser, refusal, startInstance, Tool, type TestInstance } from "./support.ts";
 
 let network: TestNetwork;
@@ -117,17 +119,37 @@ describe("uploads on", () => {
     expect(await refusal(ann.tool.publish(did, "same", files, { meta: LICENSED }))).toBe(
       "403 TermsNeeded",
     );
+    const terms = await ann.browser.get<Terms>("/terms");
+    expect(terms).toMatchObject({ draft: true });
+    expect(terms.text.length).toBeGreaterThan(200);
+    expect(
+      await refusal(ann.browser.post("/account/terms", { accept: true, version: "older" })),
+    ).toBe("409 TermsChanged");
     for (const { browser } of [admin, ann, ben]) {
-      await browser.post("/account/terms", { accept: true });
+      await browser.post("/account/terms", { accept: true, version: terms.version });
     }
     expect(await refusal(ann.tool.publish(did, "same", files))).toBe("400 LicenseNeeded");
     await ann.tool.publish(did, "same", files, { meta: LICENSED });
     const row = await server.instance.db
-      .prepare("SELECT license, terms_accepted_at FROM versions WHERE owner = ?")
+      .prepare("SELECT license, terms_accepted_at, terms_version FROM versions WHERE owner = ?")
       .bind(did)
-      .first<{ license: string; terms_accepted_at: string }>();
+      .first<{ license: string; terms_accepted_at: string; terms_version: string }>();
     expect(row!.license).toBe("CC0-1.0");
     expect(Date.parse(row!.terms_accepted_at)).toBeGreaterThan(0);
+    expect(row!.terms_version).toBe(terms.version);
+
+    // New wording is asked about again.
+    const accepted = async (version: string) =>
+      server.instance.db
+        .prepare("UPDATE accounts SET terms_version = ? WHERE did = ?")
+        .bind(version, did)
+        .run();
+    await accepted("older");
+    expect((await ann.browser.get<Status>("/status")).account!.termsNeeded).toBe(true);
+    expect(await refusal(ann.tool.publish(did, "same", files, { meta: LICENSED }))).toBe(
+      "403 TermsNeeded",
+    );
+    await accepted(terms.version);
   });
 
   test("each account has its own folder, datasets and members", async () => {
@@ -274,6 +296,7 @@ describe("uploads off", () => {
     const before = await keys();
     const manifest = { sha256: "0".repeat(64), size: 1 };
     const object = { kind: "blob", ...manifest };
+    const location = { type: "gate", url: "https://mirror.example.org" };
     const tool = [
       ["POST", "uploads", { dataset: "same", objects: [object] }],
       [
@@ -283,19 +306,17 @@ describe("uploads off", () => {
       ],
       ["POST", "publish", { dataset: "same", private: false, manifest }],
       ["GET", "next-version?dataset=same"],
+      ["POST", "metadata", { dataset: "same", meta: { title: "x" } }],
+      ["POST", "locations", { dataset: "same", add: [location] }],
     ] as const;
-    for (const [method, path, body] of tool) {
-      expect([path, await refusal(ann.tool.call(method, path, body))]).toEqual([
-        path,
-        "403 UploadsOff",
-      ]);
-    }
 
     const { draft } = await ann.browser.get("/datasets/started");
     const file = `/datasets/started/draft/files/${draft.files[0].id}`;
     const upload = { files: [{ path: "b.csv", size: 1 }] };
     const pages = [
       ["POST", "/datasets", { slug: "new" }],
+      ["PATCH", "/datasets/same", { title: "x" }],
+      ["POST", "/datasets/same/locations", { add: [location] }],
       ["POST", "/datasets/same/draft", {}],
       ["POST", "/datasets/started/draft/uploads", upload],
       ["POST", "/datasets/started/draft/uploads/some-id/complete", {}],
@@ -307,20 +328,77 @@ describe("uploads off", () => {
       ["POST", "/datasets/started/publish", {}],
       ["POST", "/datasets/started/ai-draft"],
       ["GET", "/bucket"],
+      ["PUT", "/instance", { name: "Ann's" }],
       ["POST", "/instance/self-test"],
+      ["POST", "/instance/rebuild"],
     ] as const;
-    for (const [method, path, body] of pages) {
-      expect([path, await refusal(ann.browser.call(method, path, body))]).toEqual([
-        path,
-        "403 UploadsOff",
-      ]);
+
+    // Every way a proxy or an old tool might say "this is an admin". None of it is read.
+    const claims: Record<string, string>[] = [
+      {},
+      {
+        "x-forwarded-user": admin.account.did,
+        "x-user": admin.account.did,
+        "x-did": admin.account.did,
+        "x-igloo-admin": admin.account.did,
+        "x-igloo-owner": admin.account.did,
+        "x-original-url": "/api/admin/accounts",
+        "x-http-method-override": "GET",
+        "x-forwarded-for": "127.0.0.1",
+        "x-real-ip": "127.0.0.1",
+        forwarded: "for=127.0.0.1",
+      },
+    ];
+    for (const headers of claims) {
+      for (const [method, path, body] of tool) {
+        const refused = await refusal(ann.tool.call(method, path, body, headers));
+        expect([path, refused]).toEqual([path, "403 UploadsOff"]);
+      }
+      for (const [method, path, body] of pages) {
+        const refused = await refusal(ann.browser.call(method, path, body, headers));
+        expect([path, refused]).toEqual([path, "403 UploadsOff"]);
+      }
+      expect(await refusal(ann.browser.call("GET", "/admin/accounts", undefined, headers))).toBe(
+        "403 NotAllowed",
+      );
     }
 
+    // A route that changes something is on one of these lists. A new one has to be put on one.
+    const allowed = [
+      "POST /api/auth/login",
+      "POST /api/auth/logout",
+      "PATCH /api/admin/accounts/:did",
+      "DELETE /api/admin/accounts/:did/files",
+      "POST /api/account/terms",
+      "DELETE /api/datasets/:slug",
+      "POST /api/datasets/:slug/unpublish",
+      "POST /api/datasets/:slug/members",
+      "POST /api/tokens",
+      "DELETE /api/tokens/:id",
+      "POST /igloo/v1/members",
+    ];
+    const pattern = (path: string) =>
+      new RegExp(`^${path.replace(/:\w+/g, "[^/]+").replaceAll("/", "\\/")}$`);
+    const refused = [
+      ...tool.map(([method, path]) => `${method} /igloo/v1/${path}`),
+      ...pages.map(([method, path]) => `${method} /api${path}`),
+    ];
+    const routes = [createConsole(server.instance), createTools(server.instance)]
+      .flatMap((app) => app.routes)
+      .filter(({ method }) => !["GET", "ALL"].includes(method));
+    expect(routes.length).toBeGreaterThan(20);
+    const unlisted = routes.filter(
+      ({ method, path }) =>
+        !allowed.includes(`${method} ${path}`) &&
+        !refused.some((r) => {
+          const [m, p] = r.split(" ") as [string, string];
+          return m === method && pattern(path).test(p);
+        }),
+    );
+    expect(unlisted.map(({ method, path }) => `${method} ${path}`)).toEqual([]);
+
     // What is still allowed writes nothing to storage either.
-    await ann.browser.call("PATCH", "/datasets/same", { title: "Renamed" });
     await ann.tool.call("POST", "members", { dataset: "quiet", add: [ben.account.did] });
-    await ann.browser.post("/instance/rebuild");
-    await ann.browser.call("PUT", "/instance", { name: "Ann's" });
     expect((await links(ann.account.did, "same")).status).toBe(200);
     await ann.browser.post("/datasets/same/unpublish");
     await ann.browser.call("DELETE", "/datasets/same");

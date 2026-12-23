@@ -13,7 +13,10 @@ describe("settings", () => {
       dataDir: "/data",
       port: 8080,
       reportEmail: null,
-      jetstream: { enabled: false, url: "wss://jetstream2.us-east.bsky.network/subscribe" },
+      jetstream: {
+        enabled: false,
+        url: "wss://jetstream2.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents",
+      },
       clientIpHeader: null,
       allowLoopback: false,
     });

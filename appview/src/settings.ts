@@ -41,6 +41,13 @@ export type Settings = {
 
 export type Limits = { datasetsPerOwner: number; versionsPerOwner: number };
 
+/**
+ * The endpoint that can leave out identity and account events. The older
+ * `/subscribe` sends the whole network's to everyone: 14 GB a month.
+ */
+export const DEFAULT_JETSTREAM_URL =
+  "wss://jetstream2.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents";
+
 type Env = Record<string, string | undefined>;
 
 export class SettingsError extends Error {
@@ -92,14 +99,14 @@ export function readSettings(env: Env): Settings {
     jetstream: {
       // Anything but a deliberate "on" leaves it off, so copies never connect.
       enabled: get("IGLOO_JETSTREAM") === "on",
-      url: get("IGLOO_JETSTREAM_URL") ?? "wss://jetstream2.us-east.bsky.network/subscribe",
+      url: get("IGLOO_JETSTREAM_URL") ?? DEFAULT_JETSTREAM_URL,
       collections: COLLECTIONS,
       maxKbps: number("IGLOO_JETSTREAM_MAX_KBPS", 16, 0.1, 10_000),
     },
     plcUrl: origin("IGLOO_PLC_URL", get("IGLOO_PLC_URL") ?? "https://plc.directory"),
     handleService: origin(
-      "IGLOO_HANDLE_SERVICE",
-      get("IGLOO_HANDLE_SERVICE") ?? "https://public.api.bsky.app",
+      "IGLOO_HANDLE_RESOLVER",
+      get("IGLOO_HANDLE_RESOLVER") ?? get("IGLOO_HANDLE_SERVICE") ?? "https://public.api.bsky.app",
     ),
     relayUrl:
       relay === ""

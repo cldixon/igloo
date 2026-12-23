@@ -26,18 +26,14 @@ The ones in [the spec](../docs/spec/format.md), section 7, plus:
 | `IGLOO_RELAY_URL`                                              | Asked once a day which repos hold igloo records. Default `https://relay1.us-east.bsky.network`. Empty: only known owners are checked. |
 | `IGLOO_CLIENT_IP_HEADER`                                       | Header in which a trusted proxy puts the caller's address, for rate limits. Default: `x-real-ip` on Railway, otherwise none.          |
 | `IGLOO_MAX_DATASETS_PER_OWNER`, `IGLOO_MAX_VERSIONS_PER_OWNER` | How much of one account is indexed. Default 200 and 2000.                                                                             |
-| `IGLOO_PLC_URL`, `IGLOO_HANDLE_SERVICE`                        | Other identity servers, for development.                                                                                              |
+| `IGLOO_PLC_URL`, `IGLOO_HANDLE_RESOLVER`                       | Other identity servers, for development.                                                                                              |
 | `IGLOO_ALLOW_LOOPBACK`                                         | `1` allows PDSes on this machine. Development only.                                                                                   |
 
 ## Jetstream
 
-`/subscribe`, the default, sends every account's identity and account events to every subscriber whatever collections it asks for: about 5.5 KB/s, or 14 GB a month, none of it igloo's. The newer endpoint can leave them out, and an idle stream is then silent:
+Off unless `IGLOO_JETSTREAM=on`. Without it, an instance's `notifyRecord` call and the daily check still find everything.
 
-```
-IGLOO_JETSTREAM_URL=wss://jetstream2.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents
-```
-
-The consumer speaks both. With the newer one, handle changes and closed accounts are noticed by the daily check instead of within seconds.
+The default endpoint sends only commits to igloo's own collections, so an idle stream is silent. Handle changes and closed accounts are noticed by the daily check. The older `/subscribe` can be set as `IGLOO_JETSTREAM_URL` and hears those within seconds, but it also sends every other account's on the network: about 5.5 KB/s, or 14 GB a month, none of it igloo's.
 
 ## What must be backed up
 

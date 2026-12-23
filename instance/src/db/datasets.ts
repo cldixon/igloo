@@ -213,15 +213,16 @@ export function saveVersion(
     record: VersionRecord | Record<string, unknown>;
     uri: string;
     license?: string;
-    terms?: string;
+    terms?: { version: string; acceptedAt: string };
   },
 ): SqlStatement {
   const { version, manifest } = v.record as VersionRecord;
   return db
     .prepare(
       `INSERT OR REPLACE INTO versions
-         (owner, slug, number, manifest_sha256, manifest_size, record, uri, published, license, terms_accepted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         (owner, slug, number, manifest_sha256, manifest_size, record, uri, published, license,
+          terms_accepted_at, terms_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
     .bind(
       owner,
@@ -232,7 +233,8 @@ export function saveVersion(
       JSON.stringify(v.record),
       v.uri,
       v.license ?? null,
-      v.terms ?? null,
+      v.terms?.acceptedAt ?? null,
+      v.terms?.version ?? null,
     );
 }
 
@@ -271,6 +273,17 @@ export const toVersion = (v: VersionRow): Version => ({
   record: JSON.parse(v.record) as VersionRecord,
 });
 
+/** Where a published dataset's record says its files are, and which of those are this instance. */
+function locationsOf(row: DatasetRow): NonNullable<Dataset["locations"]> {
+  const own = JSON.parse(row.locations) as Location[];
+  const { locations } = JSON.parse(row.record!) as DatasetRecord;
+  return locations.map(({ type, url }) => ({
+    type,
+    url,
+    own: own.some((l) => l.type === type && l.url === url),
+  }));
+}
+
 /** A dataset as the console shows it. */
 export async function toDataset(db: SqlDatabase, row: DatasetRow): Promise<Dataset> {
   const [latest] = await listVersions(db, row.owner, row.slug);
@@ -293,6 +306,7 @@ export async function toDataset(db: SqlDatabase, row: DatasetRow): Promise<Datas
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(latest && { latest: toVersion(latest) }),
+    ...(row.record && { locations: locationsOf(row) }),
     ...(draft && { draft }),
   };
 }

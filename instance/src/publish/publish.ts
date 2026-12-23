@@ -6,6 +6,7 @@
 import {
   formatName,
   manifestKey,
+  MAX_LOCATIONS,
   NSID,
   outboardKey,
   pinnedName,
@@ -14,10 +15,13 @@ import {
   versionRkey,
   type DatasetMeta,
   type DatasetRecord,
+  type Location,
   type Manifest,
   type ManifestRef,
   type VersionRecord,
 } from "@igloo/lexicon";
+import type { ToolDataset } from "@igloo/lexicon/api";
+import { isLoopback } from "@igloo/platform";
 import { createDatasetSpace, supportsSpaces, type PdsCall } from "@igloo/spaces";
 import { NotFoundError, type ObjectReader } from "@igloo/storage";
 import {
@@ -31,14 +35,14 @@ import {
   setUnpublished,
   type DatasetRow,
 } from "../db/datasets.ts";
-import { ApiError, notFound } from "../errors.ts";
+import { ApiError, invalid, notFound } from "../errors.ts";
 import { readManifest } from "../gate/manifests.ts";
 import type { Instance } from "../instance.ts";
 import { isLimited, requireTerms, requireUploads } from "../limits.ts";
 import type { Published } from "../shared/types.ts";
 import { connectionFor } from "../storage.ts";
 import { mapLimit, some } from "../util.ts";
-import { datasetRecordFor } from "./locations.ts";
+import { datasetRecordFor, locationsFor, othersIn, sameLocation } from "./locations.ts";
 import { notifyMainSite, ownerCall, recordsFor } from "./records.ts";
 import { ensureInstanceRecord } from "./instance-record.ts";
 import { localLatest, syncDataset } from "./sync.ts";
@@ -50,6 +54,10 @@ export type PublishInput = {
   meta?: DatasetMeta;
   note?: string;
 };
+
+/** In a tool's request an empty field clears what was there. */
+export const withoutEmpty = (meta: DatasetMeta): DatasetMeta =>
+  Object.fromEntries(Object.entries(meta).filter(([, value]) => value.length > 0));
 
 export const lockOf = (owner: string, slug: string) => `${owner}/${slug}`;
 
@@ -103,10 +111,7 @@ async function publish(inst: Instance, owner: string, input: PublishInput): Prom
     }
   }
 
-  const meta: DatasetMeta = { ...(row && rowMeta(row)), ...input.meta };
-  for (const [name, value] of Object.entries(meta)) {
-    if (value.length === 0) delete meta[name as keyof DatasetMeta];
-  }
+  const meta = withoutEmpty({ ...(row && rowMeta(row)), ...input.meta });
   const terms = await requireTerms(inst, owner, meta.license);
 
   // Asking twice is fine: a tool that lost the first answer gets it again.
@@ -278,48 +283,119 @@ async function openSpace(inst: Instance, call: PdsCall, owner: string, slug: str
   return createDatasetSpace(call, owner, slug);
 }
 
-/** A published dataset's description changed: rewrite its record. */
+/** A dataset's description changed. If it is published, so does its record. */
 export async function updateMeta(
   inst: Instance,
   owner: string,
   slug: string,
   change: (meta: DatasetMeta) => DatasetMeta,
 ): Promise<void> {
-  const { db } = inst;
   await inst.locks.run(lockOf(owner, slug), async () => {
-    const row = await getDataset(db, owner, slug);
+    const row = await getDataset(inst.db, owner, slug);
     if (!row) throw notFound(`dataset called ${slug}`);
     const meta = change(rowMeta(row));
     if (row.state !== "published") {
-      await setMeta(db, owner, slug, meta).run();
+      await setMeta(inst.db, owner, slug, meta).run();
       return;
     }
     await requireTerms(inst, owner, meta.license);
-    const isPrivate = row.private !== 0;
-    const call = await ownerCall(inst.oauth(), owner);
-    const records = recordsFor(call, owner, { slug, private: isPrivate, space: row.space });
-    const current = (await records.get(NSID.dataset, slug)) as DatasetRecord | null;
-    if (!current?.latest) {
-      throw new ApiError(409, "OutOfStep", `${slug}'s record is gone from your account. Rebuild.`);
-    }
-    const { record, locations } = datasetRecordFor(inst, row, {
-      isPrivate,
-      meta,
-      current,
-      latest: current.latest,
-    });
-    await records.put(NSID.dataset, slug, record);
-    await db.batch([
-      setMeta(db, owner, slug, meta),
-      setPublished(db, owner, slug, {
-        isPrivate,
-        space: row.space ?? undefined,
-        record,
-        locations,
-      }),
-    ]);
-    if (!isPrivate) tellMainSite(inst, records.uri(NSID.dataset, slug));
+    await rewriteRecord(inst, row, meta);
   });
+}
+
+/**
+ * Change where a published dataset's record says its files are, which is how a
+ * mirror is announced. This instance's own locations always stay: they follow
+ * from its settings.
+ */
+export async function updateLocations(
+  inst: Instance,
+  owner: string,
+  slug: string,
+  { add = [], remove = [] }: { add?: Location[]; remove?: string[] },
+): Promise<ToolDataset> {
+  requireUploads(inst, owner);
+  await inst.locks.run(lockOf(owner, slug), async () => {
+    const row = await getDataset(inst.db, owner, slug);
+    if (!row) throw notFound(`dataset called ${slug}`);
+    if (row.state !== "published") {
+      throw new ApiError(409, "NotPublished", `${slug} isn't published`);
+    }
+    const isPrivate = row.private !== 0;
+    const own = locationsFor(inst, owner, isPrivate);
+    const kept = own.find(({ url }) => remove.includes(url as string));
+    if (kept) {
+      throw invalid(`${kept.url} is where this instance serves ${slug}, so it can't be removed`);
+    }
+    if (isPrivate && add.some(({ type }) => type === "https")) {
+      throw new ApiError(
+        409,
+        "PublicBucket",
+        `${slug} is private, and anyone can read files at a plain https location. Add a gate instead.`,
+      );
+    }
+    const here = isLoopback(inst.settings.publicUrl);
+    const nowhere = add.find(({ url }) => !here && isLoopback(url as string));
+    if (nowhere) throw invalid(`${nowhere.url} only leads somewhere on your own computer`);
+    await requireTerms(inst, owner, rowMeta(row).license);
+    await rewriteRecord(inst, row, rowMeta(row), (current) => {
+      const others = current.filter(({ url }) => !remove.includes(url as string));
+      for (const location of add) {
+        if (![...own, ...others].some((l) => sameLocation(l, location))) others.push(location);
+      }
+      if (own.length + others.length > MAX_LOCATIONS) {
+        throw invalid(`A dataset can have at most ${MAX_LOCATIONS} locations`);
+      }
+      return others;
+    });
+  });
+  return publishedDataset(inst, owner, slug);
+}
+
+/** A published dataset's record, as it is now. */
+export async function publishedDataset(
+  inst: Instance,
+  owner: string,
+  slug: string,
+): Promise<ToolDataset> {
+  const row = await getDataset(inst.db, owner, slug);
+  if (!row) throw notFound(`dataset called ${slug}`);
+  if (!row.record) throw new ApiError(409, "NotPublished", `${slug} isn't published`);
+  return { dataset: JSON.parse(row.record) as DatasetRecord, private: row.private !== 0 };
+}
+
+/** Write a published dataset's record again, with the version it has. */
+async function rewriteRecord(
+  inst: Instance,
+  row: DatasetRow,
+  meta: DatasetMeta,
+  changeOthers?: (others: Location[]) => Location[],
+): Promise<void> {
+  const { db } = inst;
+  const { owner, slug } = row;
+  const isPrivate = row.private !== 0;
+  const call = await ownerCall(inst.oauth(), owner);
+  const records = recordsFor(call, owner, { slug, private: isPrivate, space: row.space });
+  const current = (await records.get(NSID.dataset, slug)) as DatasetRecord | null;
+  if (!current?.latest) {
+    throw new ApiError(409, "OutOfStep", `${slug}'s record is gone from your account. Rebuild.`);
+  }
+  const before = othersIn(inst, row, isPrivate, current);
+  const others = changeOthers ? changeOthers(before) : before;
+  if (changeOthers && JSON.stringify(others) === JSON.stringify(before)) return;
+  const { record, locations } = datasetRecordFor(inst, row, {
+    isPrivate,
+    meta,
+    current,
+    latest: current.latest,
+    others,
+  });
+  await records.put(NSID.dataset, slug, record);
+  await db.batch([
+    setMeta(db, owner, slug, meta),
+    setPublished(db, owner, slug, { isPrivate, space: row.space ?? undefined, record, locations }),
+  ]);
+  if (!isPrivate) tellMainSite(inst, records.uri(NSID.dataset, slug));
 }
 
 /** Delete the dataset's records. The files, and a private dataset's member list, are kept. */

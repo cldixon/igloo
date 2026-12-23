@@ -3,7 +3,13 @@
  * The tests run in order, each going on from the last.
  */
 import { instanceRkey, NSID, spaceUri, versionRkey } from "@igloo/lexicon";
-import { gateInfo, linksResponse, whoamiResponse } from "@igloo/lexicon/api";
+import {
+  gateInfo,
+  linksResponse,
+  toolDataset,
+  versionsResponse,
+  whoamiResponse,
+} from "@igloo/lexicon/api";
 import { getDelegationToken } from "@igloo/spaces";
 import { startTestNetwork, type TestAccount, type TestNetwork } from "@igloo/spaces/testing";
 import { startS3Server, type TestBucket, type TestS3Server } from "@igloo/storage/testing";
@@ -204,6 +210,7 @@ test("a token for one dataset publishes to it and no other", async () => {
     handle: "maya.test",
     token: { name: "CI", datasets: ["rivers"], actions: ["publish", "read"] },
     readOnly: false,
+    root: { bucket: bucket.env.IGLOO_S3_BUCKET! },
   });
 
   const v3 = await tool.publish(owner.did, "rivers", { "sites.csv": CSV, "new.csv": "a\n1\n" });
@@ -324,6 +331,76 @@ test("changing the description changes the record and no version", async () => {
   await maya.call("PATCH", "/datasets/pipeline", { title: null });
   expect((await readRecord(NSID.dataset, "pipeline")).value.title).toBeUndefined();
 });
+
+test("a tool reads versions and edits the description and locations", async () => {
+  const { secret } = await maya.post("/tokens", {
+    name: "reader",
+    datasets: ["*"],
+    actions: ["read"],
+  });
+  const reader = new Tool(server.url, secret);
+  const { versions } = versionsResponse.parse(await tool.call("GET", "versions?dataset=rivers"));
+  expect(versions.map((v) => v.version)).toEqual([3, 2, 1]);
+  const secrets = versionsResponse.parse(await reader.call("GET", "versions?dataset=secrets"));
+  expect(secrets).toMatchObject({ private: true, versions: [{ version: 1 }] });
+  expect(await refusal(tool.call("GET", "versions?dataset=secrets"))).toBe("403 NotAllowed");
+  expect(await refusal(reader.call("GET", "versions?dataset=nope"))).toBe("404 NotFound");
+
+  const edit = { dataset: "rivers", meta: { description: "From a tool", title: "" } };
+  const edited = toolDataset.parse(await tool.call("POST", "metadata", edit));
+  expect(edited.dataset).toMatchObject({ description: "From a tool", latest: { version: 3 } });
+  expect(edited.dataset.title).toBeUndefined();
+  expect((await readRecord(NSID.dataset, "rivers")).value.description).toBe("From a tool");
+  await tool.call("POST", "metadata", { dataset: "rivers", meta: { title: "Rivers" } });
+
+  const mirror = { type: "https" as const, url: "https://mirror.example.org/rivers" };
+  const change = (body: object) => tool.call("POST", "locations", { dataset: "rivers", ...body });
+  const gate = { type: "gate", url: server.url };
+  const added = toolDataset.parse(await change({ add: [mirror] }));
+  expect(added.dataset.locations).toEqual([gate, mirror] as never);
+  const { value } = await readRecord(NSID.dataset, "rivers");
+  expect(value.locations).toEqual([gate, mirror]);
+  // Adding it again changes nothing, not even the time of the last change.
+  await change({ add: [mirror] });
+  expect((await readRecord(NSID.dataset, "rivers")).value).toEqual(value);
+  // It survives the next change to the record, and the console shows whose is whose.
+  await maya.call("PATCH", "/datasets/rivers", { tags: ["water"] });
+  const { dataset } = await maya.get<DatasetDetail>("/datasets/rivers");
+  expect(dataset.locations).toEqual([
+    { type: "gate", url: server.url, own: true },
+    { ...mirror, own: false },
+  ]);
+
+  expect(await refusal(change({ remove: [server.url] }))).toBe("400 InvalidRequest");
+  expect(await refusal(change({}))).toBe("400 InvalidRequest");
+  for (const url of [
+    "http://plain.example.org",
+    "https://u:p@example.org",
+    "javascript:alert(1)",
+  ]) {
+    expect(await refusal(change({ add: [{ type: "https", url }] }))).toBe("400 InvalidRequest");
+  }
+  const many = Array.from({ length: 15 }, (_, i) => ({ type: "gate", url: `https://m${i}.test` }));
+  expect(await refusal(change({ add: many }))).toBe("400 InvalidRequest");
+  expect((await readRecord(NSID.dataset, "rivers")).value.locations).toHaveLength(2);
+  // A private dataset's files are never where anyone can read them.
+  expect(await refusal(maya.post("/datasets/secrets/locations", { add: [mirror] }))).toBe(
+    "409 PublicBucket",
+  );
+  await maya.post("/datasets/rivers/locations", { remove: [mirror.url] });
+  expect((await readRecord(NSID.dataset, "rivers")).value.locations).toEqual([gate]);
+
+  for (const [path, body] of [
+    ["metadata", { dataset: "rivers", meta: { title: "x" } }],
+    ["locations", { dataset: "rivers", add: [mirror] }],
+  ] as const) {
+    expect(await refusal(reader.call("POST", path, body))).toBe("403 NotAllowed");
+    expect(await refusal(tool.call("POST", path, { ...body, dataset: "secrets" }))).toBe(
+      "403 NotAllowed",
+    );
+  }
+  await maya.call("DELETE", `/tokens/${(await maya.get("/tokens")).tokens[0].id}`);
+}, 30_000);
 
 test("unpublishing removes the records and keeps the files", async () => {
   const { dataset } = await maya.post<DatasetDetail>("/datasets/pipeline/unpublish");

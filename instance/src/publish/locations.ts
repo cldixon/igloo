@@ -23,6 +23,20 @@ export function locationsFor(inst: Instance, owner: string, isPrivate: boolean):
 export const sameLocation = (a: { type: string; url?: unknown }, b: typeof a) =>
   a.type === b.type && a.url === b.url;
 
+/** The locations in a record that this instance didn't write, such as a mirror. */
+export function othersIn(
+  inst: Instance,
+  row: Pick<DatasetRow, "owner" | "locations">,
+  isPrivate: boolean,
+  current: DatasetRecord | null | undefined,
+): Location[] {
+  const written = [
+    ...(JSON.parse(row.locations) as Location[]),
+    ...locationsFor(inst, row.owner, isPrivate),
+  ];
+  return (current?.locations ?? []).filter((l) => !written.some((w) => sameLocation(w, l)));
+}
+
 /**
  * The dataset record to write. Fields and locations in the current record that
  * this instance didn't write, such as a mirror, are kept.
@@ -35,17 +49,18 @@ export function datasetRecordFor(
     meta,
     latest,
     current,
+    others = othersIn(inst, row, isPrivate, current),
   }: {
     isPrivate: boolean;
     meta: DatasetMeta;
     latest: LatestVersion;
     current?: DatasetRecord | null;
+    /** The locations besides this instance's own. */
+    others?: Location[];
   },
 ): { record: DatasetRecord; locations: Location[] } {
   const now = new Date().toISOString();
   const locations = locationsFor(inst, row.owner, isPrivate);
-  const written = [...(JSON.parse(row.locations) as Location[]), ...locations];
-  const others = (current?.locations ?? []).filter((l) => !written.some((w) => sameLocation(w, l)));
   const {
     title: _t,
     description: _d,

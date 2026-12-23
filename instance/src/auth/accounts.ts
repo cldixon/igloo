@@ -8,6 +8,7 @@ export type AccountRow = {
   created_at: string;
   hidden: number;
   terms_accepted_at: string | null;
+  terms_version: string | null;
   instance_name: string | null;
   instance_description: string | null;
   instance_uri: string | null;

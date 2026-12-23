@@ -14,11 +14,10 @@ import {
   type DatasetMeta,
   type ManifestFile,
 } from "@igloo/lexicon";
-import { tokenAction, tokenDatasets } from "@igloo/lexicon/api";
+import { tokenAction, tokenDatasets, updateLocationsRequest } from "@igloo/lexicon/api";
 import { deleteDatasetSpace } from "@igloo/spaces";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { getAccount } from "../auth/accounts.ts";
 import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { draftDocs } from "../data/draft.ts";
 import {
@@ -54,10 +53,16 @@ import type { Instance } from "../instance.ts";
 import { requireUploads } from "../limits.ts";
 import { saveInstanceRecord } from "../publish/instance-record.ts";
 import { getMembers, limitsOf, updateMembers } from "../publish/members.ts";
-import { lockOf, refusePublicBucket, unpublish, updateMeta } from "../publish/publish.ts";
+import {
+  lockOf,
+  refusePublicBucket,
+  unpublish,
+  updateLocations,
+  updateMeta,
+} from "../publish/publish.ts";
 import { rebuild } from "../publish/rebuild.ts";
 import { ownerCall } from "../publish/records.ts";
-import type { BucketObject, DatasetDetail, PublicDataset } from "../shared/types.ts";
+import type { BucketObject, DatasetDetail, PublicDataset, Terms } from "../shared/types.ts";
 import {
   getInstanceDetail,
   getProfile,
@@ -65,6 +70,7 @@ import {
   runSelfTest,
   staleLocations,
 } from "../status.ts";
+import { TERMS } from "../terms.ts";
 import { checkForUpdate } from "../update-check.ts";
 import { check, readJson } from "../util.ts";
 import { adminRoutes } from "./admin.ts";
@@ -79,6 +85,11 @@ const metaChange = z.object({
   license: datasetMeta.shape.license.nullable(),
   tags: datasetMeta.shape.tags.nullable(),
   readme: datasetMeta.shape.readme.nullable(),
+});
+
+const locationsChange = z.object({
+  add: updateLocationsRequest.shape.add,
+  remove: updateLocationsRequest.shape.remove,
 });
 
 const partList = z.array(
@@ -98,6 +109,7 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
 
   app.get("/status", async (c) => c.json(await getStatus(inst, await signedIn(c, inst))));
   app.get("/public/datasets", async (c) => c.json({ datasets: await publicDatasets(inst) }));
+  app.get("/terms", (c) => c.json(TERMS satisfies Terms));
   app.route("/auth", authRoutes(inst));
 
   // --- For the signed-in owner ---
@@ -109,6 +121,7 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
 
   app.put("/instance", async (c) => {
     const owner = c.get("owner");
+    requireUploads(inst, owner);
     const profile = await readJson(
       c.req.raw,
       z
@@ -124,15 +137,26 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
 
   app.post("/instance/self-test", async (c) => c.json(await runSelfTest(inst, c.get("owner"))));
   app.get("/instance/update", async (c) => c.json(await checkForUpdate()));
-  app.post("/instance/rebuild", async (c) => c.json(await rebuild(inst, c.get("owner"))));
+  app.post("/instance/rebuild", async (c) => {
+    // It puts datasets back on show here, which is publishing.
+    requireUploads(inst, c.get("owner"));
+    return c.json(await rebuild(inst, c.get("owner")));
+  });
 
   app.post("/account/terms", async (c) => {
-    await readJson(c.req.raw, z.object({ accept: z.literal(true) }));
+    const { version } = await readJson(
+      c.req.raw,
+      z.object({ accept: z.literal(true), version: z.string().optional() }),
+    );
+    if (version !== undefined && version !== TERMS.version) {
+      throw new ApiError(409, "TermsChanged", "The terms have changed. Read them again first.");
+    }
+    const acceptedAt = new Date().toISOString();
     await inst.db
-      .prepare("UPDATE accounts SET terms_accepted_at = ? WHERE did = ?")
-      .bind(new Date().toISOString(), c.get("owner"))
+      .prepare("UPDATE accounts SET terms_accepted_at = ?, terms_version = ? WHERE did = ?")
+      .bind(acceptedAt, TERMS.version, c.get("owner"))
       .run();
-    return c.json({ acceptedAt: (await getAccount(inst.db, c.get("owner")))!.terms_accepted_at });
+    return c.json({ acceptedAt, version: TERMS.version });
   });
 
   app.get("/gate-log", async (c) => {
@@ -213,6 +237,7 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
 
   app.patch("/datasets/:slug", async (c) => {
     const { owner, slug, state } = await load(c);
+    requireUploads(inst, owner);
     const { private: isPrivate, ...change } = await readJson(
       c.req.raw,
       metaChange.extend({ private: z.boolean() }).partial(),
@@ -235,6 +260,12 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
       });
     }
     return c.json(await detail(owner, slug));
+  });
+
+  app.post("/datasets/:slug/locations", async (c) => {
+    const { owner, slug } = await load(c);
+    const change = await readJson(c.req.raw, locationsChange);
+    return c.json(await updateLocations(inst, owner, slug, change));
   });
 
   app.delete("/datasets/:slug", async (c) => {

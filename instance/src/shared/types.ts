@@ -47,6 +47,17 @@ export type Status = {
   };
 };
 
+/** What to accept before a first publish on a shared instance. */
+export type Terms = {
+  /** Send this back when accepting, so that what was accepted is what was shown. */
+  version: string;
+  title: string;
+  /** Paragraphs separated by blank lines; plain text. */
+  text: string;
+  /** Not reviewed by a lawyer yet. */
+  draft: boolean;
+};
+
 export type PublicDataset = {
   owner: { did: string; handle?: string };
   dataset: DatasetRecord;
@@ -127,6 +138,11 @@ export type Dataset = DatasetMeta & {
   updatedAt: string;
   /** The latest published version. */
   latest?: Version;
+  /**
+   * While published: where its record says the files are, best first. `own` ones
+   * are this instance; they follow from its settings and can't be removed.
+   */
+  locations?: { type: "https" | "gate"; url: string; own: boolean }[];
   /** The next version being prepared. */
   draft?: { files: number; bytes: number; pending: number; failed: number };
 };

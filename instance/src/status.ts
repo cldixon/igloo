@@ -6,7 +6,7 @@ import { selfTest } from "@igloo/storage";
 import { getAccount, getOwner } from "./auth/accounts.ts";
 import { listDatasets, listVersions } from "./db/datasets.ts";
 import { SOFTWARE, type Instance } from "./instance.ts";
-import { isLimited, requireUploads, usedBytes } from "./limits.ts";
+import { acceptedTerms, isLimited, requireUploads, usedBytes } from "./limits.ts";
 import { locationsFor, sameLocation } from "./publish/locations.ts";
 import type {
   InstanceDetail,
@@ -45,7 +45,7 @@ export async function getStatus(inst: Instance, signedIn: string | null): Promis
         uploads: mayUpload(settings, account.did),
         readOnly: settings.bucket.readOnly,
         ai: !!settings.aiKey && mayUpload(settings, account.did),
-        termsNeeded: settings.mode === "multi" && !account.terms_accepted_at,
+        termsNeeded: settings.mode === "multi" && !acceptedTerms(account),
       },
     }),
   };

@@ -11,9 +11,7 @@
       "files": 1,
       "bytes": 43,
       "rows": 2,
-      "formats": [
-        "csv"
-      ],
+      "formats": ["csv"],
       "columns": [
         {
           "name": "site",

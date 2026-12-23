@@ -18,7 +18,7 @@ The pages in `instance/web/` are the bare minimum: a public list, a public datas
 - [ ] **Settings**: name and description, storage, `warnings`, self-test, rebuild, update notice.
 - [ ] **Gate log**.
 - [ ] **AI drafts**, only when `status.account.ai`.
-- [ ] **Multi mode**: hide uploading and publishing when `status.account.uploads` is false; accept the terms when `termsNeeded` (the text of the terms isn't written yet either); quota; accounts, for admins.
+- [ ] **Multi mode**: hide uploading and publishing when `status.account.uploads` is false; show `GET /api/terms` and accept it when `termsNeeded`; quota; accounts, for admins.
 - [ ] `ServerSignature` in `@igloo/ui` always says "Port 443".
 
 ## Conventions
@@ -100,6 +100,12 @@ Published public datasets, at most 1,000, the latest change first.
 
 One dataset's records are at `GET /igloo/v1/datasets/<did>/<slug>`, its files at `GET /igloo/v1/manifests/<did>/<slug>/latest`, and each file at `GET /igloo/v1/files/<did>/<slug>/<latest|number>/<path>`.
 
+### `GET /api/terms` → `Terms`
+
+`{ "version": "2026-12-draft-1", "title": "Before you publish here", "text": "…", "draft": true }`
+
+What to accept before the first publish on a shared instance (multi mode). `text` is plain text, paragraphs separated by blank lines. While `draft` is true no lawyer has read it, so say so beside it.
+
 ### `POST /api/auth/login` `{ handle, setupCode? }` → `{ "url": "https://…" }`
 
 Send the browser to `url`. `handle` may be a handle or a DID. `setupCode` is needed only while `claimed` is false. Errors: `403 WrongSetupCode`; `429 TooManyAttempts` (ten wrong codes in ten minutes); `400 SignInFailed`.
@@ -155,7 +161,7 @@ Ends this browser's session. Publishing tokens go on working. With `?everywhere=
 
 This asks the account's PDS a few things, so it can take a second or two.
 
-### `PUT /api/instance` `{ name?, description? }` → `{ "profile": InstanceProfile }`
+### `PUT /api/instance` `{ name?, description? }` → `{ "profile": InstanceProfile }` **U**
 
 Name up to 100 characters, description up to 1,000. A missing field is left alone; an empty name keeps the present one, an empty description is removed. Rewrites the instance record in the owner's account, and updates dataset records that point to an old address.
 
@@ -179,7 +185,7 @@ Writes, reads and deletes a small test object, checks that links work and unsign
 
 `{ "current": "0.2.0", "latest": { "version": "0.3.0", "url": "https://github.com/…" }, "updateAvailable": true }`. Without `latest` when GitHub couldn't be asked or there is no release. Asked at most every six hours.
 
-### `POST /api/instance/rebuild` → `RebuildResult`
+### `POST /api/instance/rebuild` → `RebuildResult` **U**
 
 Fill the database again from the account's records and the bucket's manifests. Drafts, tokens and the gate log can't come back. Safe at any time. Waits until it is done; asking while one runs waits for that one.
 
@@ -218,9 +224,9 @@ Who asked for what, newest first: 100 entries unless `limit` (up to 500) says ot
 
 `action` is `links`, `file`, `manifest` or `dataset`. `reader` is known only for private datasets, once their permission was checked.
 
-### `POST /api/account/terms` `{ "accept": true }` → `{ "acceptedAt": "…" }`
+### `POST /api/account/terms` `{ "accept": true, "version": "…" }` → `{ "acceptedAt": "…", "version": "…" }`
 
-Multi mode: needed once before the first publish.
+Multi mode: needed before the first publish, and again when the terms change; `status.account.termsNeeded` says when. `version` is the one from `GET /api/terms` that was on the screen. If the terms changed since, `409 TermsChanged`: show them again.
 
 ## Datasets
 
@@ -245,12 +251,17 @@ Multi mode: needed once before the first publish.
     "pinned": "did:plc:…/rivers@sha256:…",
     "record": { "$type": "dev.cldixon.igloo.version", "…": "…" }
   },
+  "locations": [
+    { "type": "gate", "url": "https://data.example.com", "own": true },
+    { "type": "https", "url": "https://mirror.example.org/rivers", "own": false }
+  ],
   "draft": { "files": 3, "bytes": 1048576, "pending": 1, "failed": 0 }
 }
 ```
 
 - `state`: `draft` (never published), `published`, or `unpublished` (its records were deleted, its files kept).
 - `draft`: the next version being prepared, if there is one. `pending` counts files that are `uploading` or `processing`.
+- `locations`: only while published. Where the record says the files are, best first. `own` ones are this instance.
 - `tags` is always there, perhaps empty.
 
 `DatasetDetail` is what most routes answer: `{ "dataset": Dataset, "draft"?: { "createdAt", "files": DraftFile[] }, "versions": Version[] }`, versions newest first and each like `latest` above.
@@ -265,9 +276,15 @@ Limits: title 200 characters, description 3,000, licence 100, README 50,000 byte
 
 ### `GET /api/datasets/:slug` → `DatasetDetail`
 
-### `PATCH /api/datasets/:slug` `{ title?, description?, license?, tags?, readme?, private? }` → `DatasetDetail`
+### `PATCH /api/datasets/:slug` `{ title?, description?, license?, tags?, readme?, private? }` → `DatasetDetail` **U**
 
 `null` clears a field and a missing one is left alone. If the dataset is published its record changes at once; no version is added. `private` can only change while it isn't published (`409 VisibilityFixed`). Also: `409 PublicBucket`; `409 OutOfStep` (the record is gone from the account; rebuild); in multi mode `403 TermsNeeded` and `400 LicenseNeeded`.
+
+### `POST /api/datasets/:slug/locations` `{ "add"?: [{ type, url }], "remove"?: ["https://…"] }` → `DatasetDetail` **U**
+
+Change where a published dataset's record says its files are, which is how a mirror is announced. `type` is `https` (a public folder with the same keys) or `gate` (another instance); `url` is an `https` address without a password, query or fragment. `remove` takes URLs. Adding what is there, or removing what isn't, does nothing. The mirror isn't checked: readers verify every file by its hash.
+
+Errors: `400 InvalidRequest` (a bad URL, more than 16 locations, or removing one of the instance's `own`); `409 NotPublished`; `409 PublicBucket` (an `https` location for a private dataset, whose files would be open to anyone); `409 OutOfStep`; in multi mode `403 TermsNeeded` and `400 LicenseNeeded`.
 
 ### `DELETE /api/datasets/:slug` → `{ "ok": true }`
 

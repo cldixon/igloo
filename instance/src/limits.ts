@@ -1,9 +1,10 @@
 /** Who may upload, and how much. The limits are for accounts on a shared instance. */
 import type { ObjectStore } from "@igloo/storage";
-import { getAccount } from "./auth/accounts.ts";
+import { getAccount, type AccountRow } from "./auth/accounts.ts";
 import { ApiError } from "./errors.ts";
 import type { Instance } from "./instance.ts";
 import { mayUpload } from "./storage.ts";
+import { TERMS } from "./terms.ts";
 import { mapLimit } from "./util.ts";
 
 /** Every upload, publish and storage route starts here. */
@@ -36,14 +37,23 @@ export function isLimited(inst: Instance, owner: string): boolean {
   return inst.settings.mode === "multi" && !inst.settings.adminDids.has(owner);
 }
 
+/** The terms as they are now, if this account accepted them. */
+export function acceptedTerms({
+  terms_version: version,
+  terms_accepted_at: acceptedAt,
+}: Pick<AccountRow, "terms_version" | "terms_accepted_at">) {
+  return version === TERMS.version && acceptedAt ? { version, acceptedAt } : null;
+}
+
 /** Before publishing on a shared instance: the terms, and a licence. */
 export async function requireTerms(
   inst: Instance,
   owner: string,
   license: string | undefined,
-): Promise<string | undefined> {
+): Promise<{ version: string; acceptedAt: string } | undefined> {
   if (inst.settings.mode === "single") return undefined;
-  const accepted = (await getAccount(inst.db, owner))?.terms_accepted_at;
+  const account = await getAccount(inst.db, owner);
+  const accepted = account && acceptedTerms(account);
   if (!accepted) {
     throw new ApiError(403, "TermsNeeded", "Accept this instance's terms in the console first");
   }
