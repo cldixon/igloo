@@ -59,7 +59,6 @@ sha2 = "0.11"
 
 # Arrow. Keep these on one major version, and object_store on the one parquet uses.
 arrow-array = { version = "60", default-features = false }
-arrow-cast = { version = "60", default-features = false }
 arrow-csv = { version = "60", default-features = false }
 arrow-ipc = { version = "60", default-features = false, features = ["lz4", "zstd"] }
 arrow-json = { version = "60", default-features = false }

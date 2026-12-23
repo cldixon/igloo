@@ -474,4 +474,51 @@ empty outboard, and the manifest leaves `outboard` out.
   exponential backoff, stores no raw events, bounds its in-memory queue, and logs event and byte
   counts every few minutes.
 
+## 10. Details settled after the second build
+
+**Jetstream.** The classic `/subscribe` endpoint sends every identity and account event on the
+network whatever the collection filter says: measured at about 5.5 KB/s, roughly 14 GB a month,
+with zero Igloo records. The default `IGLOO_JETSTREAM_URL` is therefore the v2 endpoint,
+`wss://jetstream2.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents`, asked for
+commits only (`kinds=commit`) and Igloo's collections only. Handle changes and closed accounts are
+then picked up by the daily reconcile. The consumer stays off unless `IGLOO_JETSTREAM=on`; an
+instance's `notifyRecord` call and the daily reconcile are enough for a deployment that leaves it
+off.
+
+**More settings.** Both servers: `IGLOO_PLC_URL`, `IGLOO_HANDLE_RESOLVER` (ask this PDS for
+handles; for networks that are not in DNS). Instance: `IGLOO_ADMIN_DIDS`, `IGLOO_QUOTA_BYTES`
+(default 10 GiB per account in many-account mode), `IGLOO_MAX_FILE_BYTES` (default 5 GiB). Main
+site: `IGLOO_JETSTREAM`, `IGLOO_JETSTREAM_MAX_KBPS` (default 16), `IGLOO_RELAY_URL`,
+`IGLOO_CLIENT_IP_HEADER`, and the per-owner limits listed in `appview/README.md`. Tools:
+`IGLOO_TOKEN`, `IGLOO_INSTANCE`, `IGLOO_MAIN_SITE`, `IGLOO_CACHE_DIR`, `IGLOO_ALLOW_LOOPBACK`.
+
+**Instance tool API.**
+
+- `POST /uploads` takes at most 10,000 objects and 8 MiB per request. Multipart uploads are checked
+  by size only, so clients verify hashes on read, as they always do.
+- Error codes beyond those in section 5: `UploadsOff` (403), `VisibilityFixed`,
+  `PublishedElsewhere`, `PublicBucket` (a private dataset on an instance whose bucket root is
+  public), `MissingManifest`, `InvalidManifest`, `MissingFiles`, `WrongSize`, `SignedOut`,
+  `NoSpaces`, `SpacePolicyMismatch`, `TermsNeeded`, `LicenseNeeded`, `QuotaExceeded`, `NoStorage`.
+- Publishing the same manifest twice is safe and gives the same answer. Version numbers keep
+  counting after an unpublish. A version's `createdAt` is its manifest's.
+- `GET /versions?dataset=` (action `read` or `publish`) answers
+  `{ "versions": [ <version record> ], "private": bool }`, newest first, so an owner's tools can
+  read a private dataset's history with a token alone.
+- `POST /metadata` (action `publish`) with `{ "dataset", "meta" }` edits title, description,
+  licence, tags and README without making a new version.
+- `POST /locations` (action `publish`) with `{ "dataset", "add"?: [ location ], "remove"?: [ url ] }`
+  edits the dataset record's locations, which is how a mirror is announced. The instance's own
+  gate location cannot be removed.
+- `GET /whoami` also returns `"root": { "bucket", "prefix" }` (names only, never a key) so a tool
+  publishing in place can check it is writing to the instance's bucket.
+- A tool never sends `IGLOO_TOKEN` to an instance it merely discovered from a handle's public
+  record: a token is only sent to the instance it was saved for, or to `IGLOO_INSTANCE`.
+
+**Loopback.** The rule in section 9 also covers PDS addresses, redirects and signed links.
+
+**Main site.** `versions` in a dataset answer is the newest 100. Searching with `column` and `type`
+together means one column matching both. `q` may be empty when another filter is given.
+Unblocking a publisher returns them to pending.
+
 [plan]: https://claude.ai/artifact/D4s5ruQxbE9MLnu56pnwYc
