@@ -166,6 +166,13 @@ struct Owner {
     document: DidDocument,
 }
 
+/// A verified manifest.
+struct FoundManifest {
+    reference: ManifestRef,
+    manifest: Manifest,
+    bytes: Bytes,
+}
+
 /// A dataset whose record is known, on the way to its manifest.
 struct Found<'a> {
     did: &'a Did,
@@ -254,7 +261,7 @@ impl Client {
             problems: &problems,
         };
 
-        let (reference, manifest, version) = match name.reference {
+        let (found_manifest, version) = match name.reference {
             Ref::Version(number) => {
                 let version = self
                     .version_record(pds, &found, number)
@@ -263,7 +270,7 @@ impl Client {
                         name: format!("{}/{}", name.authority, name.dataset),
                         version: number,
                     })?;
-                let (reference, manifest) = self
+                let manifest = self
                     .manifest(
                         &found,
                         version.manifest.sha256,
@@ -271,7 +278,7 @@ impl Client {
                         false,
                     )
                     .await?;
-                (reference, manifest, Ok(Some(version)))
+                (manifest, Ok(Some(version)))
             }
             Ref::Latest => {
                 let latest = record
@@ -289,21 +296,23 @@ impl Client {
                     self.version_record(pds, &found, latest.version),
                 )
                 .await;
-                let (reference, manifest) = manifest?;
-                if manifest.version != latest.version {
+                let found = manifest?;
+                if found.manifest.version != latest.version {
                     return Err(Error::InvalidManifest(format!(
                         "it is version {}, but the dataset record says {}",
-                        manifest.version, latest.version
+                        found.manifest.version, latest.version
                     )));
                 }
-                (reference, manifest, version)
+                (found, version)
             }
             Ref::Manifest(sha256) => {
-                let (reference, manifest) = self.manifest(&found, sha256, None, false).await?;
-                let version = self.version_record(pds, &found, manifest.version).await;
-                (reference, manifest, version)
+                let manifest = self.manifest(&found, sha256, None, false).await?;
+                let number = manifest.manifest.version;
+                let version = self.version_record(pds, &found, number).await;
+                (manifest, version)
             }
         };
+        let (reference, manifest) = (found_manifest.reference, &found_manifest.manifest);
 
         // The manifest is what the hash vouches for. A version record that is missing or about
         // another manifest cannot change what is read, so describe the version from the manifest.
@@ -318,7 +327,7 @@ impl Client {
                 if let Err(error) = other {
                     tracing::warn!(%error, "could not read the version record");
                 }
-                VersionRecord::for_manifest(&manifest, reference, None)
+                VersionRecord::for_manifest(manifest, reference, None)
             }
         };
         if let Ref::Version(number) = name.reference
@@ -330,7 +339,13 @@ impl Client {
             )));
         }
         Ok(self.dataset(
-            owner, false, record, version, manifest, reference, sources, problems,
+            owner,
+            false,
+            record,
+            version,
+            found_manifest,
+            sources,
+            problems,
         ))
     }
 
@@ -437,15 +452,54 @@ impl Client {
             sources: &sources,
             problems: &problems,
         };
-        let (reference, manifest) = self
+        let found_manifest = self
             .manifest(&found, reference.sha256, Some(reference.size), true)
             .await?;
-        if manifest.version != version.version {
+        if found_manifest.manifest.version != version.version {
             return Err(invalid("the manifest is of another version"));
         }
         Ok(self.dataset(
-            owner, true, record, version, manifest, reference, sources, problems,
+            owner,
+            true,
+            record,
+            version,
+            found_manifest,
+            sources,
+            problems,
         ))
+    }
+
+    /// A verified manifest from the cache, public or private.
+    #[cfg(feature = "publish")]
+    pub(crate) async fn cached_manifest(&self, reference: ManifestRef) -> Option<Manifest> {
+        let cache = self.ctx.cache.clone()?;
+        let key = CacheKey::Manifest(reference.sha256);
+        let found = blocking(move || {
+            Ok([Visibility::Public, Visibility::Private]
+                .into_iter()
+                .filter_map(|visibility| cache.read(visibility, &key))
+                .find_map(|bytes| {
+                    Manifest::parse_verified(&bytes, reference.sha256, Some(reference.size)).ok()
+                }))
+        });
+        found.await.ok().flatten()
+    }
+
+    /// Keep the manifest of a version that was just published.
+    #[cfg(feature = "publish")]
+    pub(crate) async fn remember_manifest(
+        &self,
+        private: bool,
+        reference: ManifestRef,
+        bytes: Bytes,
+    ) {
+        let visibility = if private {
+            Visibility::Private
+        } else {
+            Visibility::Public
+        };
+        let key = CacheKey::Manifest(reference.sha256);
+        store(&self.ctx.cache, visibility, key, bytes).await;
     }
 
     fn sources(
@@ -490,7 +544,7 @@ impl Client {
         sha256: Sha256,
         size: Option<u64>,
         private: bool,
-    ) -> Result<(ManifestRef, Manifest)> {
+    ) -> Result<FoundManifest> {
         let visibility = if private {
             Visibility::Private
         } else {
@@ -503,15 +557,14 @@ impl Client {
         };
         let cached = cached.and_then(|bytes| {
             let manifest = Manifest::parse_verified(&bytes, sha256, size).ok()?;
-            Some((bytes.len(), manifest))
+            Some((Bytes::from(bytes), manifest))
         });
-        let (length, manifest) = match cached {
+        let (bytes, manifest) = match cached {
             Some(cached) => cached,
             None => {
                 let (bytes, manifest) = self.fetch_manifest(found, sha256, size).await?;
-                let length = bytes.len();
-                store(&self.ctx.cache, visibility, key, bytes).await;
-                (length, manifest)
+                store(&self.ctx.cache, visibility, key, bytes.clone()).await;
+                (bytes, manifest)
             }
         };
         if manifest.owner != *found.did || manifest.dataset != found.record.name {
@@ -520,13 +573,14 @@ impl Client {
                 manifest.owner, manifest.dataset
             )));
         }
-        Ok((
-            ManifestRef {
+        Ok(FoundManifest {
+            reference: ManifestRef {
                 sha256,
-                size: length as u64,
+                size: bytes.len() as u64,
             },
             manifest,
-        ))
+            bytes,
+        })
     }
 
     async fn fetch_manifest(
@@ -557,8 +611,7 @@ impl Client {
         private: bool,
         record: DatasetRecord,
         version: VersionRecord,
-        manifest: Manifest,
-        manifest_ref: ManifestRef,
+        manifest: FoundManifest,
         sources: Vec<Source>,
         problems: Problems,
     ) -> Dataset {
@@ -569,8 +622,9 @@ impl Client {
             private,
             record,
             version,
-            manifest,
-            manifest_ref,
+            manifest: manifest.manifest,
+            manifest_bytes: manifest.bytes,
+            manifest_ref: manifest.reference,
             sources,
             problems,
         }))

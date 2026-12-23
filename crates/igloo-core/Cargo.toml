@@ -19,6 +19,10 @@ arrow = [
   "dep:object_store",
   "dep:parquet",
 ]
+# Publishing: walk, hash and measure files, then upload them through an instance.
+publish = ["arrow", "dep:csv", "dep:ignore"]
+# Work on a bucket with the caller's own credentials: publish files in place, and mirror.
+s3 = ["publish", "object_store/aws"]
 
 [dependencies]
 async-trait.workspace = true
@@ -26,7 +30,9 @@ bao-tree.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+csv = { workspace = true, optional = true }
 dirs = "6"
+ignore = { workspace = true, optional = true }
 futures.workspace = true
 positioned-io.workspace = true
 reqwest.workspace = true

@@ -56,6 +56,7 @@ pub(crate) struct Inner {
     pub record: DatasetRecord,
     pub version: VersionRecord,
     pub manifest: Manifest,
+    pub manifest_bytes: Bytes,
     pub manifest_ref: ManifestRef,
     pub sources: Vec<Source>,
     pub problems: Problems,
@@ -219,6 +220,11 @@ impl Dataset {
 
     pub fn manifest(&self) -> &Manifest {
         &self.0.manifest
+    }
+
+    /// The manifest exactly as published. These bytes hash to [`manifest_ref`](Self::manifest_ref).
+    pub fn manifest_bytes(&self) -> &Bytes {
+        &self.0.manifest_bytes
     }
 
     pub fn manifest_ref(&self) -> ManifestRef {

@@ -378,7 +378,7 @@ impl FileEntry {
 
 /// The rules for paths. Keys follow them too: a `..` in a key would climb out of a location's
 /// root once it is part of a URL.
-fn check_path(path: &str) -> Result<(), &'static str> {
+pub(crate) fn check_path(path: &str) -> Result<(), &'static str> {
     if path.is_empty() {
         return Err("is empty");
     }

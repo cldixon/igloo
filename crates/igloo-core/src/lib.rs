@@ -19,6 +19,8 @@
 
 #[cfg(feature = "arrow")]
 pub mod arrow;
+#[cfg(feature = "s3")]
+pub mod bucket;
 pub mod cache;
 pub mod client;
 pub mod error;
@@ -28,6 +30,7 @@ pub mod identity;
 pub mod location;
 pub mod manifest;
 pub mod name;
+pub mod progress;
 pub mod publish;
 pub mod read;
 pub mod record;

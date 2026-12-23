@@ -1,6 +1,27 @@
-//! Request and response shapes of the instance API for tools (spec section 5).
+//! Publishing: the instance API for tools (spec section 5), and everything around it.
 //!
-//! Only the shapes for now; the client that hashes, uploads and publishes comes next.
+//! - The request and response shapes, and [`InstanceClient`], which speaks them with a publishing
+//!   token.
+//! - With the cargo feature `publish`: [`plan`] finds, hashes and measures local files, and
+//!   [`InstanceClient::publish_plan`] uploads what is new and publishes a version.
+//! - With `s3`: [`crate::bucket`] does the same for files that are already in the bucket.
+
+#[cfg(feature = "publish")]
+pub mod measure;
+#[cfg(feature = "publish")]
+pub mod planning;
+
+mod instance;
+#[cfg(feature = "publish")]
+mod run;
+#[cfg(feature = "publish")]
+mod upload;
+
+pub use instance::{InstanceClient, TOKEN_PREFIX};
+#[cfg(feature = "publish")]
+pub use planning::{Plan, PlanOptions, PlanSummary, PlannedFile, Skipped, plan};
+#[cfg(feature = "publish")]
+pub use run::{Details, Published, Target};
 
 use std::collections::BTreeMap;
 
