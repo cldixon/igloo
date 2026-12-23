@@ -15,7 +15,7 @@ async fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let result = match igloo_mcp::Config::from_env() {
+    let result = match igloo_mcp::Config::from_env().await {
         Ok(config) => igloo_mcp::serve_stdio(config).await,
         Err(error) => Err(error),
     };

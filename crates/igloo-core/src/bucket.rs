@@ -34,10 +34,11 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::hash::{blocking, hash_file};
 use crate::manifest::{FileEntry, Format, manifest_key, manifest_ref};
+use crate::name::Slug;
 use crate::progress::{Progress, Stage};
 use crate::publish::measure::{self, Measured};
 use crate::publish::planning::{entry, manifest, same_files};
-use crate::publish::{Details, InstanceClient, Published, Target, UploadObject};
+use crate::publish::{Details, InstanceClient, Published, Target, UploadObject, WhoAmI};
 use crate::read::Dataset;
 use crate::record::{ManifestRef, Timestamp};
 
@@ -304,6 +305,27 @@ impl Bucket {
         // "Directories" that some tools create.
         found.retain(|meta| !(meta.size == 0 && meta.location.as_ref().ends_with('/')));
         Ok(found)
+    }
+
+    /// The folder that is the root of the instance's location, if the instance says where that is;
+    /// older ones do not. Fails if it is in another bucket.
+    pub fn root_of(&self, who: &WhoAmI) -> Result<Option<String>> {
+        let Some(root) = &who.root else {
+            return Ok(None);
+        };
+        let prefix = root.prefix.trim_matches('/').to_owned();
+        if root.bucket == self.name {
+            return Ok(Some(prefix));
+        }
+        let place = BucketUrl {
+            bucket: root.bucket.clone(),
+            prefix,
+        };
+        Err(Error::Unsupported(format!(
+            "this instance keeps its files in {place}, not in s3://{}. Only files that are there \
+             can be published in place; publish others from a copy on this computer",
+            self.name
+        )))
     }
 
     /// Which folder above `prefix` is the root of the instance's location, going by where Igloo's
@@ -675,44 +697,49 @@ impl InstanceClient {
         let outboards = plan.files.iter().filter(|file| !file.outboard.is_empty());
         let sent = outboards.clone().map(|file| file.outboard.len() as u64);
         let sent = sent.sum();
-        self.publish_built(client, target, details, sent, async |target, retry| {
-            // Dated when the files were listed, so that anything written later is read again
-            // next time.
-            let bytes = manifest(
-                target.owner(),
-                &target.dataset,
-                target.version,
-                Timestamp::from(plan.started),
-                entries.iter().copied(),
-            )
-            .to_bytes()?;
-            let reference = manifest_ref(&bytes);
-            let key = below(&plan.root, &manifest_key(&reference.sha256));
-            bucket.put(&key, bytes.clone().into()).await?;
-            if !retry {
-                self.check_same_bucket(target, bucket, plan, reference)
-                    .await?;
-                let puts = outboards.clone().filter_map(|file| {
+        let (owner, dataset) = (target.owner().clone(), target.dataset.clone());
+        let (owner, dataset, entries) = (&owner, &dataset, &entries);
+        let build = |version: u64, retry: bool| {
+            let puts: Vec<_> = outboards
+                .clone()
+                .filter_map(|file| {
                     let outboard = file.entry.as_ref()?.outboard.as_ref()?;
                     let key = below(&plan.root, &outboard.key);
                     let bytes = Bytes::from(file.outboard.clone());
-                    Some(async move { bucket.put(&key, bytes).await })
-                });
-                stream::iter(puts.collect::<Vec<_>>())
-                    .buffer_unordered(8)
-                    .try_collect::<()>()
-                    .await?;
+                    Some(async move { bucket.put(&key, bytes).await }.boxed())
+                })
+                .collect();
+            async move {
+                // Dated when the files were listed, so that anything written later is read again
+                // next time.
+                let started = Timestamp::from(plan.started);
+                let files = entries.iter().copied();
+                let bytes = manifest(owner, dataset, version, started, files).to_bytes()?;
+                let reference = manifest_ref(&bytes);
+                let key = below(&plan.root, &manifest_key(&reference.sha256));
+                bucket.put(&key, bytes.clone().into()).await?;
+                if !retry {
+                    self.check_same_bucket(dataset, bucket, plan, reference)
+                        .await?;
+                    stream::iter(puts)
+                        .buffer_unordered(8)
+                        .try_collect::<()>()
+                        .await?;
+                }
+                Ok(bytes)
             }
-            Ok(bytes)
-        })
-        .await
+            .boxed()
+        };
+        self.publish_built(client, target, details, sent, build)
+            .await
     }
 
-    /// The instance never says which bucket it reads. So ask whether it sees the manifest that was
+    /// An older instance does not say which bucket it reads, and another provider may have a bucket
+    /// of the same name. So ask whether it sees the manifest that was
     /// just written.
     async fn check_same_bucket(
         &self,
-        target: &Target,
+        dataset: &Slug,
         bucket: &Bucket,
         plan: &BucketPlan,
         reference: ManifestRef,
@@ -721,7 +748,7 @@ impl InstanceClient {
             sha256: reference.sha256,
             size: reference.size,
         };
-        match self.uploads(&target.dataset, vec![object]).await {
+        match self.uploads(dataset, vec![object]).await {
             Ok(answers) if answers.iter().all(|answer| answer.exists) => Ok(()),
             // A read-only instance answers no questions about uploads. Publishing will tell.
             Err(Error::ReadOnly | Error::UploadsOff(_)) => Ok(()),

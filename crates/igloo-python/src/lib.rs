@@ -6,12 +6,17 @@ mod errors;
 mod runtime;
 mod tables;
 
-use igloo_core::{Cache, Client, Dataset, ReadOptions, arrow::ScanOptions, hash::hash_reader};
+use igloo_core::{
+    Cache, Client, Dataset, ReadOptions,
+    arrow::{ScanOptions, scan_files},
+    auth::Auth,
+    hash::hash_reader,
+};
 use pyo3::{prelude::*, types::PyBytes};
 
 use errors::raise;
 use runtime::Runtime;
-use tables::{Batch, Batches, Reader, is_table};
+use tables::{Batch, Batches, Reader};
 
 type PyFile = (
     String,
@@ -33,16 +38,24 @@ struct PyDataset {
 #[pyfunction]
 fn open_dataset(py: Python<'_>, name: String, verify: bool, cache: bool) -> PyResult<PyDataset> {
     let runtime = Runtime::current()?;
-    // A client per call: it follows the environment, and later whoever is signed in by then.
-    let dataset = runtime.wait(py, async move {
+    // A client per call: it follows the environment, and whoever is signed in by now.
+    let (dataset, problem) = runtime.wait(py, async move {
         let builder = Client::builder();
         let builder = if cache {
             builder
         } else {
             builder.without_cache()
         };
-        builder.build()?.resolve(&name).await
+        // Published data needs no account, so a sign-in that cannot be used only gets a warning.
+        let (client, problem) = Auth::from_env()?.sign_in(&builder.build()?, None).await?;
+        let dataset = client.resolve(&name).await?;
+        Ok((dataset, problem.map(|problem| problem.to_string())))
     })?;
+    if let Some(problem) = problem {
+        let message = std::ffi::CString::new(format!("going on without your account: {problem}"))?;
+        let kind = py.get_type::<pyo3::exceptions::PyRuntimeWarning>();
+        PyErr::warn(py, &kind, &message, 2)?;
+    }
     Ok(PyDataset {
         dataset,
         options: ReadOptions {
@@ -138,11 +151,9 @@ impl PyDataset {
 
     /// The paths of the files that can be read as tables.
     fn tables(&self) -> Vec<String> {
-        let files = self.dataset.files().iter();
-        files
-            .filter(|file| self.dataset.open(&file.path).is_ok_and(|f| is_table(&f)))
-            .map(|file| file.path.clone())
-            .collect()
+        let tables = self.dataset.tables();
+        let paths = tables.iter().map(|file| file.entry().path.clone());
+        paths.collect()
     }
 
     /// Read files, one after the other, as one stream of record batches.
@@ -163,9 +174,8 @@ impl PyDataset {
             limit,
             ..Default::default()
         };
-        let scan = tables::open(files, options);
-        let (schema, batches) = self.runtime.wait(py, scan)?;
-        Ok(Reader::new(schema, batches, self.runtime))
+        let scan = self.runtime.wait(py, scan_files(files, options))?;
+        Ok(Reader::new(scan, self.runtime))
     }
 
     fn open(&self, path: &str) -> PyResult<PyDatasetFile> {

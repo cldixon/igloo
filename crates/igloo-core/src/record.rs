@@ -228,6 +228,14 @@ impl Location {
         }
     }
 
+    /// Check that a record may hold it.
+    pub fn validate(&self) -> Result<()> {
+        self.check().map_err(|reason| Error::InvalidUrl {
+            url: self.url().into(),
+            reason,
+        })
+    }
+
     fn check(&self) -> Result<(), String> {
         let url = check_url(self.url())?;
         match self {

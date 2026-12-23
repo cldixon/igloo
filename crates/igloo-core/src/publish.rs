@@ -33,7 +33,8 @@ use crate::error::{Error, Result};
 use crate::hash::{Blake3, Sha256};
 use crate::name::{Did, Handle, Name, Slug};
 use crate::record::{
-    DatasetRecord, Location, ManifestRef, Timestamp, check_meta, known_locations, present,
+    DatasetRecord, Location, ManifestRef, Timestamp, VersionRecord, check_meta, known_locations,
+    present,
 };
 
 /// What a publishing token may do.
@@ -60,6 +61,22 @@ pub struct WhoAmI {
     pub read_only: bool,
     #[serde(deserialize_with = "known_locations")]
     pub locations: Vec<Location>,
+    /// Where in which bucket the instance keeps things. Older instances do not say.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub root: Option<BucketRoot>,
+}
+
+/// The location root of an instance, by name only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BucketRoot {
+    pub bucket: String,
+    /// The folder in it. Empty for the bucket itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prefix: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +270,32 @@ pub struct NextVersion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviousVersion {
     pub manifest: ManifestRef,
+}
+
+/// `GET /versions`: a dataset's history, public or private.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Versions {
+    /// Newest first.
+    pub versions: Vec<VersionRecord>,
+    pub private: bool,
+}
+
+/// `POST /metadata`: change what a dataset's record says about it, without a new version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetadataRequest {
+    pub dataset: Slug,
+    pub meta: Meta,
+}
+
+/// `POST /locations`: change where a dataset's record says its files are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocationsRequest {
+    pub dataset: Slug,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<Location>,
+    /// By URL.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
 }
 
 /// `GET /datasets`: everything the owner has, public and private.

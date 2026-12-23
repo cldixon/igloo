@@ -1,29 +1,13 @@
-//! The tables in a dataset, and record batches as compact text.
+//! Record batches as compact text.
 
 use arrow_array::RecordBatch;
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use arrow_schema::{ArrowError, Schema};
-use igloo_core::{Dataset, DatasetFile, Format};
 
 use crate::untrusted::line;
 
 const MAX_CELL: usize = 200;
 const MAX_TEXT: usize = 40_000;
-
-/// The files that can be read as tables.
-pub fn tabular(dataset: &Dataset) -> Vec<DatasetFile> {
-    dataset
-        .files()
-        .iter()
-        .filter_map(|file| dataset.open(&file.path).ok())
-        .filter(|file| {
-            matches!(
-                file.format(),
-                Some(Format::Parquet | Format::Csv | Format::Tsv | Format::Jsonl | Format::Arrow)
-            )
-        })
-        .collect()
-}
 
 /// A header line and one line per row, with `|` between cells. Long cells are cut, and so is the
 /// table when it would flood the reader. Returns the text and how many rows it holds.

@@ -7,7 +7,7 @@
 use std::{fmt, sync::Arc, time::Duration};
 
 use arrow_array::RecordBatch;
-use arrow_schema::{Schema, SchemaRef};
+use arrow_schema::{Field, Schema, SchemaRef};
 use datafusion::{
     catalog::{TableProvider, streaming::StreamingTable},
     datasource::{
@@ -25,11 +25,12 @@ use datafusion::{
     sql::{parser::Statement, sqlparser::ast::Statement as SqlStatement},
 };
 use futures::{StreamExt, TryStreamExt};
-use igloo_core::{Dataset, DatasetFile, Format, arrow::ScanOptions};
+use igloo_core::{
+    Dataset, DatasetFile, Error, Format,
+    arrow::{ScanOptions, common_schema},
+};
 use object_store::path::Path;
 use url::Url;
-
-use crate::table::tabular;
 
 /// The table that is all of a dataset's files together.
 pub const ALL: &str = "data";
@@ -108,7 +109,7 @@ async fn table_named(
     context: &SessionContext,
     name: &str,
 ) -> Result<Arc<dyn TableProvider>> {
-    let mut files = tabular(dataset);
+    let mut files = dataset.tables();
     if let Some(index) = files.iter().position(|file| file.entry().path == name) {
         files = vec![files.swap_remove(index)];
     } else if name != ALL || files.is_empty() {
@@ -188,34 +189,20 @@ async fn streaming_table(files: Vec<DatasetFile>) -> Result<Arc<dyn TableProvide
 }
 
 fn same_schema(files: &[DatasetFile], schemas: Vec<SchemaRef>) -> Result<SchemaRef> {
-    let columns = |schema: &Schema| -> Vec<_> {
-        let fields = schema.fields().iter();
-        fields
-            .map(|f| (f.name().clone(), f.data_type().clone()))
-            .collect()
-    };
-    let first = columns(&schemas[0]);
-    for (file, schema) in files.iter().zip(&schemas) {
-        if columns(schema) != first {
-            return Err(DataFusionError::Plan(format!(
-                "the files do not have the same columns ({:?} differs from {:?}), so they cannot \
-                 be queried together as {ALL}. Query one by its quoted path, such as FROM {:?}",
-                file.entry().path,
-                files[0].entry().path,
-                files[0].entry().path,
-            )));
+    match common_schema(files, &schemas) {
+        // Metadata differs harmlessly, but DataFusion compares it.
+        Ok(schema) => {
+            let fields = schema.fields().iter();
+            let plain =
+                fields.map(|f| Field::new(f.name(), f.data_type().clone(), f.is_nullable()));
+            Ok(Arc::new(Schema::new(plain.collect::<Vec<_>>())))
         }
+        Err(error @ Error::DifferentColumns { .. }) => Err(DataFusionError::Plan(format!(
+            "{error}. Query one by its quoted path, such as FROM {:?}",
+            files[0].entry().path
+        ))),
+        Err(error) => Err(external(error)),
     }
-    // A column may hold nulls if it may in any file. Metadata differs harmlessly.
-    let fields: Vec<_> = first
-        .into_iter()
-        .enumerate()
-        .map(|(index, (name, data_type))| {
-            let nullable = schemas.iter().any(|s| s.field(index).is_nullable());
-            arrow_schema::Field::new(name, data_type, nullable)
-        })
-        .collect();
-    Ok(Arc::new(Schema::new(fields)))
 }
 
 fn external(error: igloo_core::Error) -> DataFusionError {

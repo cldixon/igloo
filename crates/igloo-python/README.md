@@ -41,6 +41,19 @@ Tables from `load` have it in `table.schema.metadata[b"igloo.pinned"]`.
 `to_polars` and `to_duckdb` need the `polars` and `duckdb` extras: `pip install
 "igloo-data[polars]"`.
 
+## Private datasets
+
+Sign in once with the [`igloo`](../igloo-cli/README.md) command, and `igloo.load` can read what was
+shared with you:
+
+```
+igloo login maya.example.com
+```
+
+There is nothing to do in Python: every call uses whoever is signed in on this computer at that
+moment. Set `IGLOO_ACCOUNT` to choose between several accounts. On a server without a browser, use
+`igloo login <handle> --password-stdin`. Published datasets never need an account.
+
 ## When something is wrong
 
 A dataset can be stored in several places. If one is down or serves wrong bytes, the next is used,

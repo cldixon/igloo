@@ -68,6 +68,8 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Cat(args) => commands::cat::run(&ctx, args).await,
         Command::Search(args) => commands::search::run(&ctx, args).await,
         Command::Publish(args) => commands::publish::run(&ctx, *args).await,
+        Command::Edit(args) => commands::edit::edit(&ctx, *args).await,
+        Command::Locations(args) => commands::edit::locations(&ctx, *args).await,
         Command::Share(args) => commands::members::share(&ctx, args).await,
         Command::Unshare(args) => commands::members::unshare(&ctx, args).await,
         Command::Members(args) => commands::members::list(&ctx, args).await,
@@ -78,6 +80,6 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Cache(args) => commands::cache::run(&ctx, args),
         #[cfg(feature = "tui")]
         Command::Tui(args) => tui::run(&ctx, args).await,
-        Command::Mcp(args) => commands::mcp::run(args),
+        Command::Mcp => commands::mcp::run().await,
     }
 }

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
+use futures::{FutureExt, future::BoxFuture};
 
 use super::planning::Plan;
 use super::upload::{Source, Upload, Uploader};
@@ -128,10 +129,14 @@ impl InstanceClient {
         let Some(previous) = next.previous else {
             return Ok(());
         };
-        let public = match self.gate()?.dataset(target.owner(), &target.dataset).await {
-            Ok(_) => true,
-            Err(Error::Http { status: 404, .. }) => false,
-            Err(error) => return Err(error),
+        let public = match self.versions(&target.dataset).await? {
+            Some(versions) => !versions.private,
+            // An older instance. Its gate shows everyone which datasets are public.
+            None => match self.gate()?.dataset(target.owner(), &target.dataset).await {
+                Ok(_) => true,
+                Err(Error::Http { status: 404, .. }) => false,
+                Err(error) => return Err(error),
+            },
         };
         if public && target.private {
             return Err(Error::Unsupported(format!(
@@ -209,38 +214,43 @@ impl InstanceClient {
         progress.finish();
         let sent_bytes = sent?;
 
-        let dataset = target.dataset.clone();
-        self.publish_built(client, target, details, sent_bytes, async |target, _| {
-            let bytes = plan
-                .manifest(target.owner(), &target.dataset, target.version)
-                .to_bytes()?;
-            let reference = manifest_ref(&bytes);
-            let upload = Upload {
-                object: UploadObject::Manifest {
-                    sha256: reference.sha256,
-                    size: reference.size,
-                },
-                source: Source::Memory(bytes.clone().into()),
-            };
-            Uploader::new(self, &dataset, Arc::new(()))
-                .upload(vec![upload])
-                .await?;
-            Ok(bytes)
-        })
-        .await
+        let (owner, dataset) = (target.owner().clone(), target.dataset.clone());
+        let (plan, owner, dataset) = (&*plan, &owner, &dataset);
+        let build = |version: u64, _: bool| {
+            async move {
+                let bytes = plan.manifest(owner, dataset, version).to_bytes()?;
+                let reference = manifest_ref(&bytes);
+                let upload = Upload {
+                    object: UploadObject::Manifest {
+                        sha256: reference.sha256,
+                        size: reference.size,
+                    },
+                    source: Source::Memory(bytes.clone().into()),
+                };
+                Uploader::new(self, dataset, Arc::new(()))
+                    .upload(vec![upload])
+                    .await?;
+                Ok(bytes)
+            }
+            .boxed()
+        };
+        self.publish_built(client, target, details, sent_bytes, build)
+            .await
     }
 
-    /// Publish the manifest that `build` makes and stores, trying again after a version conflict.
-    pub(crate) async fn publish_built(
+    /// Publish the manifest that `build` makes and stores for a version number, trying again after a
+    /// version conflict; `build` is told whether this is the second try. It returns boxed futures
+    /// because those of async closures cannot be said to be `Send`.
+    pub(crate) async fn publish_built<'a>(
         &self,
         client: Option<&Client>,
         target: &mut Target,
         details: &Details,
         sent_bytes: u64,
-        mut build: impl AsyncFnMut(&Target, bool) -> Result<Vec<u8>>,
+        build: impl Fn(u64, bool) -> BoxFuture<'a, Result<Vec<u8>>> + Send + Sync,
     ) -> Result<Published> {
         for retry in [false, true] {
-            let bytes = build(target, retry).await?;
+            let bytes = build(target.version, retry).await?;
             let manifest = manifest_ref(&bytes);
             let request = PublishRequest {
                 dataset: target.dataset.clone(),

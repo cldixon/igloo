@@ -196,6 +196,15 @@ impl Client {
         ClientBuilder::default()
     }
 
+    /// This client, acting for another account, or for none. Connections, cache and limits are
+    /// shared.
+    pub fn with_session(&self, session: Option<Arc<dyn Session>>) -> Self {
+        Self {
+            session,
+            ..self.clone()
+        }
+    }
+
     /// The AT Protocol implementation in use.
     pub fn atproto(&self) -> &dyn AtProto {
         &*self.atproto

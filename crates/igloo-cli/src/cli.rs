@@ -51,6 +51,10 @@ pub enum Command {
     Search(Search),
     /// Publish files as a new version of a dataset
     Publish(Box<Publish>),
+    /// Change a dataset's title, description, licence, tags or readme, without a new version
+    Edit(Box<Edit>),
+    /// Show or change where a dataset's record says its files are
+    Locations(Box<Locations>),
     /// Let people read a private dataset
     Share(Share),
     /// Stop people from reading a private dataset
@@ -70,8 +74,8 @@ pub enum Command {
     /// Browse datasets in the terminal
     #[cfg(feature = "tui")]
     Tui(Tui),
-    /// Serve datasets to AI tools over the Model Context Protocol (runs igloo-mcp)
-    Mcp(Mcp),
+    /// Serve datasets to AI tools over the Model Context Protocol, on stdin and stdout
+    Mcp,
 }
 
 #[derive(Debug, Args)]
@@ -186,10 +190,11 @@ pub struct Search {
 /// Which instance to talk to, and with what.
 #[derive(Debug, Args)]
 pub struct InstanceArgs {
-    /// The instance's address [default: the one you logged in to, or the owner's own]
+    /// The instance's address [default: the one you logged in to]
     #[arg(long, value_name = "URL", env = "IGLOO_INSTANCE")]
     pub instance: Option<String>,
-    /// A publishing token, instead of the saved one
+    /// A publishing token, instead of the saved one. Only sent to --instance, or to the instance
+    /// you logged in to
     #[arg(
         long,
         value_name = "TOKEN",
@@ -197,6 +202,37 @@ pub struct InstanceArgs {
         hide_env_values = true
     )]
     pub token: Option<String>,
+}
+
+impl InstanceArgs {
+    /// For commands that seldom need an instance, and so have no options for it.
+    pub fn from_env() -> Self {
+        let var = |name| std::env::var(name).ok();
+        Self {
+            instance: var("IGLOO_INSTANCE"),
+            token: var("IGLOO_TOKEN"),
+        }
+    }
+}
+
+/// What to say about a dataset.
+#[derive(Debug, Args)]
+pub struct MetaArgs {
+    /// A short title. Fields you leave out stay as they are
+    #[arg(long)]
+    pub title: Option<String>,
+    /// What the data is
+    #[arg(long)]
+    pub description: Option<String>,
+    /// An SPDX id such as CC-BY-4.0, or free text
+    #[arg(long, visible_alias = "licence")]
+    pub license: Option<String>,
+    /// A tag. Repeat for more. Replaces the tags the dataset has
+    #[arg(long = "tag", value_name = "TAG")]
+    pub tags: Vec<String>,
+    /// A Markdown file to show as the dataset's readme
+    #[arg(long, value_name = "FILE")]
+    pub readme: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -235,21 +271,8 @@ pub struct Publish {
     /// What changed in this version
     #[arg(short = 'm', long)]
     pub note: Option<String>,
-    /// A short title. Fields you leave out stay as they are
-    #[arg(long)]
-    pub title: Option<String>,
-    /// What the data is
-    #[arg(long)]
-    pub description: Option<String>,
-    /// An SPDX id such as CC-BY-4.0, or free text
-    #[arg(long, visible_alias = "licence")]
-    pub license: Option<String>,
-    /// A tag. Repeat for more. Replaces the tags the dataset has
-    #[arg(long = "tag", value_name = "TAG")]
-    pub tags: Vec<String>,
-    /// A Markdown file to show as the dataset's readme
-    #[arg(long, value_name = "FILE")]
-    pub readme: Option<PathBuf>,
+    #[command(flatten)]
+    pub meta: MetaArgs,
     /// Show what would be published, and change nothing
     #[arg(short = 'n', long)]
     pub dry_run: bool,
@@ -269,6 +292,57 @@ pub struct Publish {
     /// With s3://: read every file again, even those not written to since the last version
     #[arg(long)]
     pub rehash: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Give an empty value to remove something, such as --description '' or --tag ''. Files and versions
+stay as they are.")]
+#[command(group = clap::ArgGroup::new("change")
+    .args(["title", "description", "license", "tags", "readme"])
+    .required(true)
+    .multiple(true))]
+pub struct Edit {
+    /// The dataset, such as cldixon.com/usbr
+    pub name: Name,
+    #[command(flatten)]
+    pub meta: MetaArgs,
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum LocationType {
+    /// A public address that files are read from directly
+    Https,
+    /// An igloo instance, which gives out links
+    Gate,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Without --add or --remove, lists the locations in the order they are tried. Files are always checked
+against their hashes, so a location can only fail, never serve something wrong. The instance's own
+location cannot be removed.")]
+pub struct Locations {
+    /// The dataset, such as cldixon.com/usbr
+    pub name: Name,
+    /// Add this location. Repeat for more
+    #[arg(long, value_name = "URL")]
+    pub add: Vec<String>,
+    /// What kind of location --add is
+    #[arg(
+        long = "type",
+        value_name = "TYPE",
+        default_value = "https",
+        requires = "add"
+    )]
+    pub location_type: LocationType,
+    /// Remove the location with this address. Repeat for more
+    #[arg(long, value_name = "URL")]
+    pub remove: Vec<String>,
+    #[command(flatten)]
+    pub instance: InstanceArgs,
 }
 
 #[derive(Debug, Args)]
@@ -305,6 +379,12 @@ pub struct Mirror {
     /// The address that --to can be read at by everyone, to print the finished location
     #[arg(long, value_name = "URL")]
     pub public_url: Option<String>,
+    /// Also add --public-url to the dataset's locations, after checking that the copy can be read
+    /// there
+    #[arg(long, requires = "public_url")]
+    pub add_location: bool,
+    #[command(flatten)]
+    pub instance: InstanceArgs,
 }
 
 #[derive(Debug, Args)]
@@ -388,14 +468,6 @@ pub struct Tui {
     pub query: Vec<String>,
 }
 
-#[derive(Debug, Args)]
-#[command(disable_help_flag = true)]
-pub struct Mcp {
-    /// Passed on to igloo-mcp
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub args: Vec<std::ffi::OsString>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +494,10 @@ mod tests {
         assert!(parse("igloo login").is_err());
         assert!(parse("igloo login --instance https://a.com").is_ok());
         assert!(parse("igloo search --public --private x").is_err());
+        assert!(parse("igloo edit lab.edu/water").is_err());
+        assert!(parse("igloo edit lab.edu/water --tag a --tag b").is_ok());
+        assert!(parse("igloo locations lab.edu/water").is_ok());
+        assert!(parse("igloo locations lab.edu/water --type gate").is_err());
+        assert!(parse("igloo mirror lab.edu/water --to s3://b --add-location").is_err());
     }
 }

@@ -434,6 +434,20 @@ async fn private_datasets() {
     let refused = "maya.test/drafts: not found, or you do not have access";
     assert!(s.run("get maya.test/drafts").await.bad().contains(refused));
 
+    // The owner's token shows its history all the same.
+    let log = s.run(&format!("log {name} --json")).await.json();
+    assert_eq!(log[0]["version"], 1);
+    assert!(
+        s.run("log maya.test/none")
+            .await
+            .bad()
+            .contains("not found, or")
+    );
+    fs::write(s.file("data/x"), "x").unwrap();
+    let line = format!("publish data --as {name} --dry-run --json");
+    assert_eq!(s.run(&line).await.json()["private"], true);
+    fs::remove_file(s.file("data/x")).unwrap();
+
     let login = format!("login {READER_HANDLE} --password-stdin");
     assert!(
         s.run_with(&login, &[], "wrong\n")
@@ -607,6 +621,16 @@ async fn buckets() {
     let same = s.run_with(&publish, &keys, "").await.good();
     assert!(same.contains("Nothing changed since version 2"), "{same}");
 
+    // An instance that says where its bucket is settles the question before anything is read.
+    let place = |bucket, prefix| Some(json!({ "bucket": bucket, "prefix": prefix }));
+    *s.instance.root.lock().unwrap() = place(BUCKET, "igloo-root");
+    s.run_with(&publish, &keys, "").await.good();
+    let error = s.run_with(&format!("{publish} --root x"), &keys, "").await;
+    assert!(error.bad().contains("leave it out"));
+    *s.instance.root.lock().unwrap() = place("other", "");
+    let error = s.run_with(&publish, &keys, "").await.bad();
+    assert!(error.contains("in s3://other, not in s3://data"), "{error}");
+
     // A mirror that serves the same.
     let mirror = &s.world.second;
     let url = s.world.locations[1]["url"].as_str().unwrap();
@@ -619,12 +643,13 @@ async fn buckets() {
         "{out}"
     );
     assert!(mirror.has("copy/a/exports/deep/big.bin"));
-    let mut record = s.instance.datasets.lock().unwrap()["usbr"].record.clone();
-    let more = json!({ "type": "https", "url": format!("{url}/copy/a") });
-    record["locations"].as_array_mut().unwrap().push(more);
-    s.world
-        .network
-        .put_record(igloo_core::record::DATASET_COLLECTION, "usbr", record);
+    // It is not announced before it can be read.
+    let wrong = line.replace("--public-url ", "--add-location --public-url ") + "/no";
+    let error = s.run_with(&wrong, &keys, "").await.bad();
+    assert!(error.contains("the copy is made, but"), "{error}");
+    let line = format!("{line} --add-location");
+    let out = s.run_with(&line, &keys, "").await.good();
+    assert!(out.contains("Added "), "{out}");
     let report = s.run("verify maya.test/usbr --remote --json").await.json();
     assert_eq!(report["locations"].as_array().unwrap().len(), 2);
     assert_eq!(report["locations"][1]["goodFiles"], 3);
@@ -632,16 +657,114 @@ async fn buckets() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tokens_from_the_environment() {
-    // As in a pipeline: nothing saved, and the instance found through the owner's record.
+    // As in a pipeline: nothing saved. A token is a secret, so it does not go to an address that
+    // was only found in the owner's record.
     let s = Setup::new().await;
-    let env = [("IGLOO_TOKEN", TOKEN)];
-    s.run_with("publish data/flows.csv --as maya.test/usbr", &env, "")
-        .await
-        .good();
+    let publish = "publish data/flows.csv --as maya.test/usbr";
+    s.instance.log();
+    let error = s.run_with(publish, &[("IGLOO_TOKEN", TOKEN)], "").await;
+    let error = error.bad();
+    assert!(
+        error.contains("IGLOO_INSTANCE") && error.contains(&s.instance.url),
+        "{error}"
+    );
+    assert!(s.instance.log().is_empty(), "not even asked");
+    let env = [
+        ("IGLOO_TOKEN", TOKEN),
+        ("IGLOO_INSTANCE", s.instance.url.as_str()),
+    ];
+    s.run_with(publish, &env, "").await.good();
     assert_eq!(s.instance.versions("usbr"), 1);
     let file = s.world.dir.path().join("config");
     assert!(!file.exists() || fs::read_dir(file).unwrap().count() == 0);
     let all = s.world.network.records.lock().unwrap().len();
     assert_eq!(all, 3, "instance, dataset, version");
     assert_eq!(HANDLE, "maya.test");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_and_locations() {
+    let s = Setup::new().await;
+    s.login().await;
+    s.run("publish data --as maya.test/usbr --title Old --tag water")
+        .await
+        .good();
+    fs::write(s.file("README.md"), "# New\n").unwrap();
+    let edit = "edit maya.test/usbr --title New --readme README.md";
+    s.run(edit).await.good();
+    let info = s.run("info maya.test/usbr --json").await.json();
+    assert_eq!(info["dataset"]["title"], "New");
+    assert_eq!(info["dataset"]["readme"], "# New\n");
+    assert_eq!(info["dataset"]["tags"], json!(["water"]));
+    assert_eq!(info["version"]["version"], 1);
+    // `run` splits at spaces, so this is an empty tag.
+    let edited = s.run("edit maya.test/usbr --json --tag ").await.json();
+    assert_eq!(edited["dataset"].get("tags"), None);
+    assert_eq!(edited["dataset"]["title"], "New");
+    let error = s.run("edit maya.test/usbr --tag Not_a_tag").await.bad();
+    assert!(error.contains("bad tag"), "{error}");
+    assert!(
+        s.run("edit maya.test/nope --title x")
+            .await
+            .bad()
+            .contains("no such dataset")
+    );
+
+    let own = &s.instance.url;
+    let out = s.run("locations maya.test/usbr").await.good();
+    assert_eq!(out, format!("{own} (gives out links)\n"));
+    let line = "locations maya.test/usbr --add https://pub.example.com/a/ --json";
+    let found = s.run(line).await.json();
+    let mirror = json!({ "type": "https", "url": "https://pub.example.com/a" });
+    assert_eq!(found["locations"][1], mirror);
+    let line = "locations maya.test/usbr --type gate --add https://a.com/path";
+    assert!(s.run(line).await.bad().contains("an origin without a path"));
+    let line = format!("locations maya.test/usbr --remove {own}");
+    assert!(s.run(&line).await.bad().contains("always stays"));
+    let error = s.run("locations maya.test/usbr --remove https://b.com");
+    assert!(error.await.bad().contains("has no location https://b.com"));
+    let line = "locations maya.test/usbr --remove https://pub.example.com/a --json";
+    let left = s.run(line).await.json();
+    assert_eq!(left["locations"].as_array().unwrap().len(), 1);
+
+    // An instance from before all this.
+    s.instance.old.store(true, SeqCst);
+    assert!(s.run(edit).await.bad().contains("update it"));
+    fs::write(s.file("data/x"), "x").unwrap();
+    s.run("publish data --as maya.test/usbr").await.good();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp() {
+    let s = Setup::new().await;
+    s.login().await;
+    let messages = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "test", "version": "0" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+    ];
+    let mut command = self::Command::new(env!("CARGO_BIN_EXE_igloo"));
+    let env = s.command(&[]);
+    command.arg("mcp").env_clear();
+    command.envs(env.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+    for message in messages {
+        writeln!(input, "{message}").unwrap();
+    }
+    let _: String = lines.next().unwrap().unwrap();
+    let tools: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for name in [
+        "describe", "download", "preview", "publish", "search", "share", "unshare",
+    ] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
 }

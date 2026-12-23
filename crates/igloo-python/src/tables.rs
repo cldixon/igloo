@@ -2,103 +2,19 @@
 //!
 //! Anything that reads `__arrow_c_stream__` takes these: pyarrow, Polars, DuckDB, pandas.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use arrow_array::{
-    Array, RecordBatch, RecordBatchIterator, RecordBatchOptions, RecordBatchReader, StructArray,
+    Array, RecordBatch, RecordBatchIterator, RecordBatchReader, StructArray,
     ffi::{FFI_ArrowArray, FFI_ArrowSchema},
     ffi_stream::FFI_ArrowArrayStream,
 };
-use arrow_schema::{ArrowError, Field, Schema, SchemaRef};
-use futures::{FutureExt, StreamExt, TryStreamExt, stream::BoxStream};
-use igloo_core::{
-    DatasetFile, Error, Format, Result,
-    arrow::{Scan, ScanOptions},
-};
+use arrow_schema::{ArrowError, Schema, SchemaRef};
+use futures::TryStreamExt;
+use igloo_core::arrow::Scan;
 use pyo3::{prelude::*, types::PyCapsule};
 
 use crate::{errors::IglooError, runtime::Runtime};
-
-type BatchStream = BoxStream<'static, Result<RecordBatch>>;
-
-pub fn is_table(file: &DatasetFile) -> bool {
-    matches!(
-        file.format(),
-        Some(Format::Parquet | Format::Csv | Format::Tsv | Format::Jsonl | Format::Arrow)
-    )
-}
-
-/// Read files one after the other as one table. They must have the same columns.
-pub async fn open(
-    files: Vec<DatasetFile>,
-    options: ScanOptions,
-) -> Result<(SchemaRef, BatchStream)> {
-    let paths: Vec<_> = files.iter().map(|file| file.entry().path.clone()).collect();
-    let limit = options.limit;
-    let scans: Vec<Scan> = futures::stream::iter(files)
-        .map(|file| {
-            let options = options.clone();
-            async move { file.scan(options).await }.boxed()
-        })
-        .buffered(8)
-        .try_collect()
-        .await?;
-    let schema = common_schema(&paths, &scans)?;
-    let batches = futures::stream::iter(scans).flatten();
-    let target = schema.clone();
-    let batches = batches.map(move |batch| {
-        let batch = batch?;
-        let rows = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
-        let columns = batch.columns().to_vec();
-        Ok(RecordBatch::try_new_with_options(
-            target.clone(),
-            columns,
-            &rows,
-        )?)
-    });
-    let Some(limit) = limit else {
-        return Ok((schema, batches.boxed()));
-    };
-    let batches = batches.scan(limit, |left, batch: Result<RecordBatch>| {
-        let next = (*left > 0).then(|| {
-            batch.map(|batch| {
-                let rows = batch.num_rows().min(*left);
-                *left -= rows;
-                batch.slice(0, rows)
-            })
-        });
-        std::future::ready(next)
-    });
-    Ok((schema, batches.boxed()))
-}
-
-fn common_schema(paths: &[String], scans: &[Scan]) -> Result<SchemaRef> {
-    let schemas: Vec<_> = scans.iter().map(Scan::schema).collect();
-    let [first, rest @ ..] = &schemas[..] else {
-        return Err(Error::Unsupported("there is no file to read".into()));
-    };
-    let mut fields: Vec<Field> = first.fields().iter().map(|f| (**f).clone()).collect();
-    for (path, schema) in paths[1..].iter().zip(rest) {
-        let same = schema.fields().len() == fields.len()
-            && fields
-                .iter()
-                .zip(schema.fields())
-                .all(|(a, b)| a.name() == b.name() && a.data_type() == b.data_type());
-        if !same {
-            return Err(Error::Unsupported(format!(
-                "{path:?} does not have the same columns as {:?}, so they cannot be read as one \
-                 table; pick files that belong together with files=[…]",
-                paths[0]
-            )));
-        }
-        for (field, other) in fields.iter_mut().zip(schema.fields()) {
-            let nullable = field.is_nullable() || other.is_nullable();
-            field.set_nullable(nullable);
-        }
-    }
-    let metadata = first.metadata().clone();
-    Ok(Arc::new(Schema::new_with_metadata(fields, metadata)))
-}
 
 fn arrow_error(error: ArrowError) -> PyErr {
     crate::errors::raise(error.into())
@@ -121,21 +37,21 @@ fn schema_capsule<'py>(py: Python<'py>, schema: &Schema) -> PyResult<Bound<'py, 
 #[pyclass(module = "igloo._igloo", frozen)]
 pub struct Reader {
     schema: SchemaRef,
-    batches: Mutex<Option<BatchStream>>,
+    batches: Mutex<Option<Scan>>,
     runtime: Runtime,
 }
 
 impl Reader {
-    pub fn new(schema: SchemaRef, batches: BatchStream, runtime: Runtime) -> Self {
+    pub fn new(batches: Scan, runtime: Runtime) -> Self {
         Self {
-            schema,
+            schema: batches.schema(),
             batches: Mutex::new(Some(batches)),
             runtime,
         }
     }
 
     /// Whoever takes the batches must put them back if there may be more.
-    fn take(&self) -> PyResult<BatchStream> {
+    fn take(&self) -> PyResult<Scan> {
         let mut batches = self.batches.lock().unwrap_or_else(PoisonError::into_inner);
         batches.take().ok_or_else(|| {
             IglooError::new_err("this reader was already used up, closed, or is in use")
@@ -155,7 +71,7 @@ impl Reader {
 
     /// Read the rest into memory.
     fn collect(&self, py: Python<'_>) -> PyResult<Batches> {
-        let batches = self.runtime.wait(py, self.take()?.try_collect())?;
+        let batches = self.runtime.wait(py, self.take()?.collect())?;
         Ok(Batches {
             schema: self.schema.clone(),
             batches,

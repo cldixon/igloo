@@ -1,12 +1,12 @@
 //! A local MCP server for Igloo datasets, on stdin and stdout.
 //!
 //! Tools: `search`, `describe`, `preview`, `query` and `download`, and with the `publish` feature
-//! and a `Publisher`, also `publish`, `share` and `unshare`. Everything runs on this machine;
+//! for a user who can publish, also `publish`, `share` and `unshare`. Everything runs on this machine;
 //! only `search` asks the main site.
 //!
 //! ```no_run
 //! # async fn example() -> igloo_core::Result<()> {
-//! igloo_mcp::serve_stdio(igloo_mcp::Config::from_env()?).await
+//! igloo_mcp::serve_stdio(igloo_mcp::Config::from_env().await?).await
 //! # }
 //! ```
 //!
@@ -14,7 +14,6 @@
 //! [`untrusted`].
 
 mod server;
-mod site;
 #[cfg(feature = "sql")]
 mod sql;
 mod table;
@@ -24,18 +23,17 @@ pub mod untrusted;
 mod publish;
 
 #[cfg(feature = "publish")]
-pub use publish::{PublishRequest, Published, Publisher};
+pub use publish::{InstancePublisher, Members, PublishRequest, Published, Publisher};
 pub use server::IglooServer;
 
-use igloo_core::{Client, Error, Result};
+use igloo_core::{Client, Error, Result, auth::Auth, site::DEFAULT_MAIN_SITE};
 use rmcp::ServiceExt;
-
-const DEFAULT_MAIN_SITE: &str = "https://igloo.cldixon.dev";
 
 /// What the server works with.
 #[derive(Clone)]
 pub struct Config {
     client: Client,
+    auth: Option<Auth>,
     main_site: String,
     #[cfg(feature = "publish")]
     publisher: Option<std::sync::Arc<dyn Publisher>>,
@@ -50,15 +48,33 @@ impl Config {
             .unwrap_or_else(|| DEFAULT_MAIN_SITE.into());
         Self {
             client,
+            auth: None,
             main_site,
             #[cfg(feature = "publish")]
             publisher: None,
         }
     }
 
-    /// A default client, which is configured by the `IGLOO_*` variables.
-    pub fn from_env() -> Result<Self> {
-        Ok(Self::new(Client::builder().build()?))
+    /// A default client, which is configured by the `IGLOO_*` variables, and the user's saved
+    /// sign-ins. With a publishing token, saved or in `IGLOO_TOKEN`, it can publish too.
+    pub async fn from_env() -> Result<Self> {
+        let auth = Auth::from_env()?;
+        #[allow(unused_mut)]
+        let mut config = Self::new(Client::builder().build()?);
+        #[cfg(feature = "publish")]
+        if std::env::var_os("IGLOO_TOKEN").is_some_and(|token| !token.is_empty())
+            || !auth.store().instances().await?.is_empty()
+        {
+            let publisher = InstancePublisher::new(auth.clone(), config.client.clone());
+            config = config.publisher(std::sync::Arc::new(publisher));
+        }
+        Ok(config.auth(auth))
+    }
+
+    /// Read private datasets as whoever is signed in here at the time.
+    pub fn auth(mut self, auth: Auth) -> Self {
+        self.auth = Some(auth);
+        self
     }
 
     /// The origin `search` asks.
@@ -68,8 +84,6 @@ impl Config {
     }
 
     /// Offer the `publish`, `share` and `unshare` tools, which act through this.
-    // TODO(core-publish): once igloo-core can publish, implement `Publisher` on its client, here
-    // or in the CLI, and set it by default when the user is signed in to an instance.
     #[cfg(feature = "publish")]
     pub fn publisher(mut self, publisher: std::sync::Arc<dyn Publisher>) -> Self {
         self.publisher = Some(publisher);

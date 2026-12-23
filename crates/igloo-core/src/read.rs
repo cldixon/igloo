@@ -20,7 +20,7 @@ use crate::error::{Error, LocationProblem, ProblemKind, Result};
 use crate::hash::{Blake3, Sha256, Sha256Hasher, VerifiedOutboard, blocking};
 use crate::http::Http;
 use crate::location::{Part, Source};
-use crate::manifest::{FileEntry, Manifest};
+use crate::manifest::{FileEntry, Manifest, manifest_key, object_url};
 use crate::name::{Did, Handle, Name, Slug};
 use crate::progress::{Progress, Stage};
 use crate::record::{DatasetRecord, Location, ManifestRef, VersionRecord};
@@ -343,6 +343,17 @@ pub struct LocationReport {
 }
 
 impl Dataset {
+    /// Check that a public location has this version's manifest, whether or not the record lists
+    /// it. For a look before announcing a mirror.
+    pub async fn check_public_copy(&self, url: &str) -> Result<()> {
+        let http = &self.0.ctx.http;
+        http.follow(url)?;
+        let ManifestRef { sha256, size } = self.manifest_ref();
+        let url = object_url(url, &manifest_key(&sha256))?;
+        let bytes = http.get(&url, size).await?;
+        Manifest::parse_verified(&bytes, sha256, Some(size)).map(drop)
+    }
+
     /// Download everything from every location and compare it with the manifest. Keeps nothing.
     /// Locations that had to be skipped are in [`problems`](Self::problems) only.
     pub async fn check_locations(

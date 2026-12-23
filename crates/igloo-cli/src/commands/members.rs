@@ -3,25 +3,18 @@
 use anyhow::Result;
 use chrono::{Duration, Local};
 use igloo_core::{
-    Client, Name,
-    publish::{InstanceClient, Member, MemberLimits, MembersRequest},
+    Name,
+    publish::{Member, MemberLimits, MembersRequest},
 };
 use serde_json::json;
 
-use crate::cli::{InstanceArgs, Members, Share};
-use crate::context::{Context, check_owner, no_version};
+use crate::cli::{Members, Share};
+use crate::context::Context;
 use crate::output::{count, print, print_json};
 
-async fn instance(ctx: &Context, name: &Name, args: &InstanceArgs) -> Result<InstanceClient> {
-    no_version(name)?;
-    let client: Client = ctx.client().await?;
-    let instance = ctx.instance(&client, &name.authority, args).await?;
-    check_owner(&client, name, &instance.whoami().await?).await?;
-    Ok(instance)
-}
-
 pub async fn list(ctx: &Context, args: Members) -> Result<()> {
-    let instance = instance(ctx, &args.name, &args.instance).await?;
+    let client = ctx.client().await?;
+    let (instance, _) = ctx.instance_of(&client, &args.name, &args.instance).await?;
     let members = instance.members(&args.name.dataset).await?;
     if ctx.json {
         return print_json(&json!({ "members": members }));
@@ -59,7 +52,8 @@ pub async fn unshare(ctx: &Context, args: Share) -> Result<()> {
 }
 
 async fn change(ctx: &Context, args: Share, add: bool) -> Result<()> {
-    let instance = instance(ctx, &args.name, &args.instance).await?;
+    let client = ctx.client().await?;
+    let (instance, _) = ctx.instance_of(&client, &args.name, &args.instance).await?;
     let people: Vec<_> = args.people.iter().map(ToString::to_string).collect();
     let mut request = MembersRequest {
         dataset: args.name.dataset.clone(),

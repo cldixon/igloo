@@ -8,23 +8,21 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["sql"]
+default = ["publish", "sql"]
 # The `query` tool, on DataFusion. By far the heaviest dependency: turn it off for quick builds.
 sql = ["dep:datafusion", "dep:object_store", "dep:url"]
-# The `publish`, `share` and `unshare` tools, for programs that provide a `Publisher`.
-publish = ["dep:async-trait"]
+# The `publish`, `share` and `unshare` tools.
+publish = ["dep:async-trait", "igloo-core/publish"]
 
 [dependencies]
 arrow-array.workspace = true
 arrow-cast.workspace = true
 arrow-schema.workspace = true
 futures.workspace = true
-igloo-core = { workspace = true, features = ["arrow"] }
-reqwest.workspace = true
+igloo-core = { workspace = true, features = ["arrow", "sign-in"] }
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 async-trait = { workspace = true, optional = true }
@@ -45,6 +43,7 @@ object_store = { workspace = true, optional = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 chrono.workspace = true
 parquet.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 async-trait.workspace = true
 url.workspace = true

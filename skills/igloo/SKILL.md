@@ -28,48 +28,55 @@ If you have the Igloo MCP tools, prefer them for finding and reading. Otherwise 
 4. **Keep private data private.** Do not put the contents of a private dataset anywhere the user did
    not ask for.
 5. "Not found, or you do not have access" is one answer on purpose. Do not guess which it is. Check
-   the spelling, and suggest `igloo login` if the dataset may be private.
+   the spelling, and suggest `igloo login <handle>` if the dataset may be private.
 
 ## MCP tools
 
-| Tool                                     | Use                                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `search(query, column?, type?)`          | Public datasets by words, column name or DuckDB type.                                            |
-| `describe(name)`                         | Files, columns, versions, licence. Start here.                                                   |
-| `preview(name, path?, columns?, limit?)` | The first rows, at most 100.                                                                     |
-| `query(name, sql)`                       | One `SELECT`. `data` is all tables together; one file is `"its/path.parquet"`, in double quotes. |
-| `download(name, dir, files?)`            | Only when the files themselves are needed.                                                       |
-| `publish`, `share`, `unshare`            | Only there if publishing is set up.                                                              |
+| Tool                                     | Use                                                                                                                                                   |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search(query, column?, type?)`          | Public datasets by words, column name or DuckDB type.                                                                                                 |
+| `describe(name)`                         | Files, columns, versions, licence. Start here.                                                                                                        |
+| `preview(name, path?, columns?, limit?)` | The first rows, at most 100.                                                                                                                          |
+| `query(name, sql)`                       | One `SELECT`. `data` is all tables together; one file is `"its/path.parquet"`, in double quotes. Only in the `igloo-mcp` program, not in `igloo mcp`. |
+| `download(name, dir, files?)`            | Only when the files themselves are needed.                                                                                                            |
+| `publish(dir, as, private, note?)`       | A new version from a folder. Only there if the user is logged in to an instance.                                                                      |
+| `share(name, handles)`, `unshare(…)`     | Who can read a private dataset. As above.                                                                                                             |
 
 `query` fetches only the columns it needs and returns at most 200 rows, so let SQL do the filtering
 and adding up. Column names are case-sensitive.
 
 ## Commands
 
-Flags may have changed since this was written: verify flags with `igloo <command> --help`.
+`igloo <command> --help` has all flags, and `--json` works everywhere.
 
 ```bash
-igloo search "reservoir storage" --column site --type DOUBLE
+igloo search "reservoir storage" --column site --type DOUBLE   # --private: only the user's own list
 igloo info cldixon.com/usbr                      # description, licence, columns, pinned name
 igloo ls cldixon.com/usbr                        # its files
 igloo log cldixon.com/usbr                       # its versions
-igloo cat cldixon.com/usbr flows.csv --head 20   # look before downloading
+igloo cat cldixon.com/usbr flows.csv --head 20 --columns site,flow   # look before downloading
 igloo get cldixon.com/usbr@3 -o data             # download; --file PATH for one file
-igloo verify cldixon.com/usbr                    # check the stored files against their hashes
+igloo verify data                                # check the downloaded copy, offline
+igloo verify cldixon.com/usbr --remote           # check every stored copy; downloads all of it
 
-igloo login                                      # needed for private datasets
+igloo login sam.example.com                      # opens a browser; needed for private datasets
+igloo whoami                                     # who is signed in, and to which instances
+igloo publish ./out --as cldixon.com/usbr --dry-run            # what would be sent
 igloo publish ./out --as cldixon.com/usbr --note "Adds 2026"   # a new version; also s3://…
 igloo publish ./out --as cldixon.com/drafts --private
-igloo share cldixon.com/drafts sam.example.com   # who may read it; unshare to stop
-igloo cache clear
+igloo edit cldixon.com/usbr --title "Reservoir storage" --tag water   # no new version
+igloo share cldixon.com/drafts sam.example.com   # who may read it; `unshare` to stop, `members` to list
+igloo locations cldixon.com/usbr                 # where it is stored; --add URL, --remove URL
+igloo cache clear --private
 ```
 
 In Python, `igloo.load("cldixon.com/usbr", columns=[…])` from the `igloo-data` package gives a
-pyarrow Table.
+pyarrow Table, private datasets included once the user has signed in with `igloo login`.
 
 ## Answering a question from a dataset
 
 1. `search` if the user gave no name.
 2. `describe` (or `igloo info`): check the columns, licence and date before relying on it.
-3. `query`, or `preview` / `igloo cat --head` to see the values.
+3. `query` if there is one, else `preview` / `igloo cat --head` to see the values, or load the data in
+   Python.
 4. Answer with the pinned name and version.

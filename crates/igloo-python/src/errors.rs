@@ -24,7 +24,7 @@ create_exception!(
 
 pub fn raise(error: Error) -> PyErr {
     let message = error.to_string();
-    match root(&error) {
+    match error.root() {
         Error::NotFound(_)
         | Error::FileNotFound(_)
         | Error::VersionNotFound { .. }
@@ -40,25 +40,9 @@ pub fn raise(error: Error) -> PyErr {
         Error::Io(io) if io.raw_os_error().is_some() => {
             std::io::Error::from_raw_os_error(io.raw_os_error().unwrap_or_default()).into()
         }
+        Error::DifferentColumns { .. } => IglooError::new_err(format!(
+            "{message}; pick files that belong together with files=[…]"
+        )),
         _ => IglooError::new_err(message),
     }
-}
-
-/// The error that a table reader was given and wrapped.
-// TODO: this belongs in igloo-core, as `Error::root`.
-fn root(error: &Error) -> &Error {
-    let mut found = error;
-    let mut next: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(error) = next {
-        if let Some(error) = error.downcast_ref::<Error>() {
-            found = error;
-        }
-        // `source` of these skips the wrapped error itself when it has no source of its own.
-        next = match error.downcast_ref::<Error>() {
-            Some(Error::Parquet(inner)) => Some(inner),
-            Some(Error::Arrow(inner)) => Some(inner),
-            _ => error.source(),
-        };
-    }
-    found
 }

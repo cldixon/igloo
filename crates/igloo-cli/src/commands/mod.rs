@@ -7,6 +7,7 @@ use crate::output::{line, note};
 pub mod account;
 pub mod cache;
 pub mod cat;
+pub mod edit;
 pub mod get;
 pub mod info;
 pub mod mcp;
