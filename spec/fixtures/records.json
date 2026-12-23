@@ -8,10 +8,7 @@
         "title": "Reservoir flows",
         "description": "Daily flows.",
         "license": "CC-BY-4.0",
-        "tags": [
-          "water",
-          "time-series"
-        ],
+        "tags": ["water", "time-series"],
         "readme": "# Flows\n",
         "locations": [
           {
@@ -55,10 +52,7 @@
         "title": "Reservoir flows",
         "description": "Daily flows.",
         "license": "CC-BY-4.0",
-        "tags": [
-          "water",
-          "time-series"
-        ],
+        "tags": ["water", "time-series"],
         "readme": "# Flows\n",
         "locations": [
           {
@@ -90,10 +84,7 @@
         "title": "\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48\ud800\udf48",
         "description": "Daily flows.",
         "license": "CC-BY-4.0",
-        "tags": [
-          "water",
-          "time-series"
-        ],
+        "tags": ["water", "time-series"],
         "readme": "# Flows\n",
         "locations": [
           {
@@ -122,10 +113,7 @@
         "title": "Reservoir flows",
         "description": "Daily flows.",
         "license": "CC-BY-4.0",
-        "tags": [
-          "water",
-          "time-series"
-        ],
+        "tags": ["water", "time-series"],
         "readme": "# Flows\n",
         "locations": [
           {
@@ -158,10 +146,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -193,10 +178,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -228,10 +210,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [],
           "latest": {
@@ -254,10 +233,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "latest": {
             "version": 1,
@@ -279,10 +255,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -310,10 +283,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -341,10 +311,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -372,10 +339,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -467,9 +431,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "Water"
-          ],
+          "tags": ["Water"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -555,10 +517,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -590,10 +549,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -625,10 +581,7 @@
           "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -660,10 +613,7 @@
           "title": "Reservoir flows",
           "description": "Daily flows.",
           "license": "CC-BY-4.0",
-          "tags": [
-            "water",
-            "time-series"
-          ],
+          "tags": ["water", "time-series"],
           "readme": "# Flows\n",
           "locations": [
             {
@@ -703,9 +653,7 @@
         "files": 1,
         "bytes": 43,
         "rows": 2,
-        "formats": [
-          "csv"
-        ],
+        "formats": ["csv"],
         "columns": [
           {
             "name": "site",
@@ -746,9 +694,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -776,9 +722,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -802,9 +746,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -832,9 +774,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -862,9 +802,7 @@
           "files": 1,
           "bytes": -1,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -892,9 +830,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "c0",
@@ -1718,9 +1654,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -1748,9 +1682,7 @@
           "files": 1,
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",
@@ -1822,9 +1754,7 @@
           },
           "bytes": 43,
           "rows": 2,
-          "formats": [
-            "csv"
-          ],
+          "formats": ["csv"],
           "columns": [
             {
               "name": "site",

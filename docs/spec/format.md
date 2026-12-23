@@ -32,11 +32,11 @@ Namespace: `dev.cldixon.igloo` until the final one is chosen. It is one constant
 (`NAMESPACE` in `packages/lexicon/src/nsid.ts`, `NAMESPACE` in `igloo-core`); nothing else may
 spell it out.
 
-| Collection       | rkey                  | Changes?                     |
-| ---------------- | --------------------- | ---------------------------- |
-| `<ns>.dataset`   | the dataset slug      | yes                          |
-| `<ns>.version`   | `<slug>:<number>`     | never edited once written    |
-| `<ns>.instance`  | the instance's host   | yes                          |
+| Collection      | rkey                | Changes?                  |
+| --------------- | ------------------- | ------------------------- |
+| `<ns>.dataset`  | the dataset slug    | yes                       |
+| `<ns>.version`  | `<slug>:<number>`   | never edited once written |
+| `<ns>.instance` | the instance's host | yes                       |
 
 `<ns>.notifyRecord` is an XRPC procedure on the main site, input `{ "uri": "at://…" }`.
 The old `<ns>.dataDir` record is retired; nothing reads or writes it.
@@ -48,23 +48,25 @@ Readers ignore unknown fields. All times are RFC 3339 with an offset.
 ```jsonc
 {
   "$type": "dev.cldixon.igloo.dataset",
-  "name": "usbr",                       // required, equals the rkey
-  "title": "Reservoir storage",        // optional, <= 200 chars
-  "description": "…",                   // optional, <= 3000 chars
-  "license": "CC-BY-4.0",               // optional, SPDX id where one exists, <= 100 chars
-  "tags": ["water", "time-series"],     // optional, <= 20, each ^[a-z0-9]+(?:-[a-z0-9]+)*$ and <= 40
-  "readme": "# Markdown…",              // optional, <= 50,000 bytes of UTF-8 Markdown
-  "locations": [                        // required, 1 to 16, in order of preference
+  "name": "usbr", // required, equals the rkey
+  "title": "Reservoir storage", // optional, <= 200 chars
+  "description": "…", // optional, <= 3000 chars
+  "license": "CC-BY-4.0", // optional, SPDX id where one exists, <= 100 chars
+  "tags": ["water", "time-series"], // optional, <= 20, each ^[a-z0-9]+(?:-[a-z0-9]+)*$ and <= 40
+  "readme": "# Markdown…", // optional, <= 50,000 bytes of UTF-8 Markdown
+  "locations": [
+    // required, 1 to 16, in order of preference
     { "type": "https", "url": "https://pub.example.com/water" },
-    { "type": "gate", "url": "https://data.example.com" }
+    { "type": "gate", "url": "https://data.example.com" },
   ],
-  "latest": {                           // optional until the first version exists
+  "latest": {
+    // optional until the first version exists
     "version": 3,
     "manifest": { "sha256": "<64 hex>", "size": 1234 },
-    "createdAt": "2026-12-23T18:12:00Z"
+    "createdAt": "2026-12-23T18:12:00Z",
   },
-  "createdAt": "2026-10-02T18:12:00Z",  // required
-  "updatedAt": "2026-12-23T18:12:00Z"   // optional
+  "createdAt": "2026-10-02T18:12:00Z", // required
+  "updatedAt": "2026-12-23T18:12:00Z", // optional
 }
 ```
 
@@ -73,16 +75,16 @@ Readers ignore unknown fields. All times are RFC 3339 with an offset.
 ```jsonc
 {
   "$type": "dev.cldixon.igloo.version",
-  "dataset": "usbr",                    // required
-  "version": 3,                         // required, integer >= 1; rkey is "usbr:3"
-  "manifest": { "sha256": "<64 hex>", "size": 1234 },   // required
-  "files": 4,                           // required, count
-  "bytes": 617000,                      // required, sum of file sizes
-  "rows": 120000,                       // optional, sum over files that report rows
-  "formats": ["csv"],                   // optional, distinct file formats, <= 16
-  "columns": [{ "name": "site", "type": "VARCHAR" }],   // optional summary, <= 200
-  "note": "Adds 2026",                  // optional, <= 1000 chars
-  "createdAt": "2026-12-23T18:12:00Z"   // required
+  "dataset": "usbr", // required
+  "version": 3, // required, integer >= 1; rkey is "usbr:3"
+  "manifest": { "sha256": "<64 hex>", "size": 1234 }, // required
+  "files": 4, // required, count
+  "bytes": 617000, // required, sum of file sizes
+  "rows": 120000, // optional, sum over files that report rows
+  "formats": ["csv"], // optional, distinct file formats, <= 16
+  "columns": [{ "name": "site", "type": "VARCHAR" }], // optional summary, <= 200
+  "note": "Adds 2026", // optional, <= 1000 chars
+  "createdAt": "2026-12-23T18:12:00Z", // required
 }
 ```
 
@@ -94,10 +96,10 @@ type names (`BIGINT`, `VARCHAR`, `DOUBLE`, `TIMESTAMP`…), measured from the fi
 ```jsonc
 {
   "$type": "dev.cldixon.igloo.instance",
-  "url": "https://data.example.com",    // https origin, no path (http allowed for localhost / 127.0.0.1)
+  "url": "https://data.example.com", // https origin, no path (http allowed for localhost / 127.0.0.1)
   "name": "Maya's data",
-  "description": "…",                   // optional
-  "createdAt": "…"
+  "description": "…", // optional
+  "createdAt": "…",
 }
 ```
 
@@ -129,26 +131,27 @@ two-space indentation is not required.
 
 ```jsonc
 {
-  "igloo": 1,                           // format version, required
-  "owner": "did:plc:…",                 // required
-  "dataset": "usbr",                    // required
-  "version": 3,                         // required
-  "createdAt": "2026-12-23T18:12:00Z",  // required
-  "files": [                            // required, 1 to 100,000, sorted by path, paths unique
+  "igloo": 1, // format version, required
+  "owner": "did:plc:…", // required
+  "dataset": "usbr", // required
+  "version": 3, // required
+  "createdAt": "2026-12-23T18:12:00Z", // required
+  "files": [
+    // required, 1 to 100,000, sorted by path, paths unique
     {
-      "path": "2026/water.parquet",     // required: what people see. Relative, "/"-separated,
-                                        // no empty, "." or ".." segments, no backslash or control
-                                        // characters, <= 1024 bytes
+      "path": "2026/water.parquet", // required: what people see. Relative, "/"-separated,
+      // no empty, "." or ".." segments, no backslash or control
+      // characters, <= 1024 bytes
       "key": "igloo/v1/blobs/9f/9f2c…", // required: object key relative to a location's root
-      "size": 851443712,                // required, bytes
-      "sha256": "<64 hex>",             // required, of the whole file
-      "blake3": "<64 hex>",             // optional, BLAKE3 root hash of the whole file
-      "outboard": { "key": "igloo/v1/outboards/<blake3>.obao", "size": 831488 },   // optional
-      "format": "parquet",              // optional: parquet csv tsv json jsonl arrow, or absent
-      "rows": 120000,                   // optional
-      "schema": [{ "name": "site", "type": "VARCHAR" }]   // optional, <= 2000 columns
-    }
-  ]
+      "size": 851443712, // required, bytes
+      "sha256": "<64 hex>", // required, of the whole file
+      "blake3": "<64 hex>", // optional, BLAKE3 root hash of the whole file
+      "outboard": { "key": "igloo/v1/outboards/<blake3>.obao", "size": 831424 }, // optional
+      "format": "parquet", // optional: parquet csv tsv json jsonl arrow, or absent
+      "rows": 120000, // optional
+      "schema": [{ "name": "site", "type": "VARCHAR" }], // optional, <= 2000 columns
+    },
+  ],
 }
 ```
 
@@ -290,15 +293,15 @@ list of actions from `publish`, `share`, `read`. The owner creates and revokes t
 console. Only its sha256 is stored. `read` lets a token list and read the owner's private datasets
 (used by the owner's own tools; it does not replace Spaces for other people).
 
-| Route | Action | What it does |
-| ----- | ------ | ------------ |
-| `GET /whoami` | any | `{ "owner": did, "handle": …, "token": { name, datasets, actions, expiresAt }, "readOnly": bool, "locations": [ … ] }` |
-| `POST /uploads` | publish | Ask for signed PUT links. Body `{ "dataset", "objects": [ { "kind": "blob"\|"outboard"\|"manifest", "sha256"?, "blake3"?, "size" } ] }`. Answer `{ "objects": [ { "key", "exists": bool, "url"?: signed PUT, "parts"?: … } ] }`. Objects that already exist return no link. Refused with `409 ReadOnly` when the bucket key is read-only. Large objects (over 64 MiB) use multipart: the answer has `"upload": { "id", "partSize", "parts": [ { "n", "url" } ] }` and the tool then calls `POST /uploads/complete` with `{ "key", "id", "parts": [ { "n", "etag" } ] }`. |
-| `POST /publish` | publish | Body `{ "dataset", "private": bool, "manifest": { "sha256", "size" }, "meta"?: { title, description, license, tags, readme }, "note"? }`. The manifest must already be at `igloo/v1/manifests/<sha256>.json` in the instance's bucket (put there through `/uploads` or by the pipeline's own credentials). The instance reads it, checks the hash, validates it, checks that every `key` exists with the stated size, assigns the next version number when the manifest's `version` matches it (else `409 VersionConflict` with `"expected": n`), writes the `version` record, then the `dataset` record, and for a public dataset notifies the main site. Answer `{ "name": "handle/slug", "pinned": "did…/slug@sha256:…", "version": n, "uri": "at://…" }`. A dataset's visibility is fixed when it is first published; changing it is a console action. |
-| `GET /next-version?dataset=` | publish | `{ "version": n, "previous"?: { "manifest": { sha256, size } } }` so a tool can build the next manifest and skip unchanged files. |
-| `GET /datasets` | read | The owner's datasets, public and private, with `private: bool`. |
-| `GET /members?dataset=` | share | `{ "members": [ { "did", "handle" } ] }` |
-| `POST /members` | share | Body `{ "dataset", "add": [ handle or did ], "remove": [ … ] }`. Answer lists members and repeats the limits: new links stop at once, links already issued last up to `IGLOO_LINK_SECONDS`, records stay readable for up to 10 minutes. |
+| Route                        | Action  | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /whoami`                | any     | `{ "owner": did, "handle": …, "token": { name, datasets, actions, expiresAt }, "readOnly": bool, "locations": [ … ] }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `POST /uploads`              | publish | Ask for signed PUT links. Body `{ "dataset", "objects": [ { "kind": "blob"\|"outboard"\|"manifest", "sha256"?, "blake3"?, "size" } ] }`. Answer `{ "objects": [ { "key", "exists": bool, "url"?: signed PUT, "parts"?: … } ] }`. Objects that already exist return no link. Refused with `409 ReadOnly` when the bucket key is read-only. Large objects (over 64 MiB) use multipart: the answer has `"upload": { "id", "partSize", "parts": [ { "n", "url" } ] }` and the tool then calls `POST /uploads/complete` with `{ "key", "id", "parts": [ { "n", "etag" } ] }`.                                                                                                                                                                                                                                                                                   |
+| `POST /publish`              | publish | Body `{ "dataset", "private": bool, "manifest": { "sha256", "size" }, "meta"?: { title, description, license, tags, readme }, "note"? }`. The manifest must already be at `igloo/v1/manifests/<sha256>.json` in the instance's bucket (put there through `/uploads` or by the pipeline's own credentials). The instance reads it, checks the hash, validates it, checks that every `key` exists with the stated size, assigns the next version number when the manifest's `version` matches it (else `409 VersionConflict` with `"expected": n`), writes the `version` record, then the `dataset` record, and for a public dataset notifies the main site. Answer `{ "name": "handle/slug", "pinned": "did…/slug@sha256:…", "version": n, "uri": "at://…" }`. A dataset's visibility is fixed when it is first published; changing it is a console action. |
+| `GET /next-version?dataset=` | publish | `{ "version": n, "previous"?: { "manifest": { sha256, size } } }` so a tool can build the next manifest and skip unchanged files.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `GET /datasets`              | read    | The owner's datasets, public and private, with `private: bool`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `GET /members?dataset=`      | share   | `{ "members": [ { "did", "handle" } ] }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `POST /members`              | share   | Body `{ "dataset", "add": [ handle or did ], "remove": [ … ] }`. Answer lists members and repeats the limits: new links stop at once, links already issued last up to `IGLOO_LINK_SECONDS`, records stay readable for up to 10 minutes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 Everything the console's browser pages use is separate, under `/api`, behind the owner's session
 cookie, and is not part of this contract.
@@ -307,11 +310,11 @@ cookie, and is not part of this contract.
 
 Public, read-only, JSON, CORS open, under `/api/v1`.
 
-| Route | Answer |
-| ----- | ------ |
+| Route                                                             | Answer                                                                                                               |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `GET /search?q=&column=&type=&format=&tag=&owner=&limit=&cursor=` | `{ "datasets": [ DatasetSummary ], "cursor"? }`. `column` matches column names, `type` a DuckDB type of some column. |
-| `GET /datasets/<handle or did>/<slug>` | `{ "dataset": DatasetSummary, "record": {…}, "versions": [ {…} ] }` |
-| `GET /owners/<handle or did>` | `{ "owner": { did, handle, displayName?, avatar? }, "datasets": [ DatasetSummary ] }` |
+| `GET /datasets/<handle or did>/<slug>`                            | `{ "dataset": DatasetSummary, "record": {…}, "versions": [ {…} ] }`                                                  |
+| `GET /owners/<handle or did>`                                     | `{ "owner": { did, handle, displayName?, avatar? }, "datasets": [ DatasetSummary ] }`                                |
 
 ```jsonc
 // DatasetSummary
@@ -341,24 +344,24 @@ Both containers are configured only by environment variables.
 
 ### Instance
 
-| Variable | Meaning |
-| -------- | ------- |
-| `IGLOO_PUBLIC_URL` | The instance's own https origin. Required. |
-| `IGLOO_SECRET` | At least 32 random characters. Encrypts the AT Protocol session and signing key at rest and signs cookies. Required. |
-| `IGLOO_SETUP_CODE` | One-time code that claims a fresh instance. If unset, one is generated and printed once in the log. |
-| `IGLOO_DATA_DIR` | Directory on the attached disk for the SQLite file. Default `/data`. |
-| `PORT` | Default `8080`. |
-| `IGLOO_S3_ENDPOINT`, `IGLOO_S3_REGION`, `IGLOO_S3_BUCKET`, `IGLOO_S3_ACCESS_KEY_ID`, `IGLOO_S3_SECRET_ACCESS_KEY` | The bucket. With no key, the AWS default credential chain is used (roles). |
-| `IGLOO_S3_PREFIX` | Optional folder inside the bucket that is the location root. |
-| `IGLOO_S3_FORCE_PATH_STYLE` | `1` for providers that need it. |
-| `IGLOO_S3_PUBLIC_URL` | If the root is publicly readable at this URL, public datasets also get an `https` location, listed first. |
-| `IGLOO_S3_READ_ONLY` | `1` hides and refuses uploads. |
-| `IGLOO_LINK_SECONDS` | Signed link lifetime. Default 300. |
-| `IGLOO_STREAM` | `1` streams files through the container instead of redirecting. |
-| `IGLOO_MAIN_SITE` | Main site origin to notify. Default `https://igloo.cldixon.dev`. Empty disables notifying. |
-| `IGLOO_MODE` | `single` (default) or `multi` (many accounts). |
-| `IGLOO_UPLOADS` | In `multi` mode: `off` (default) or `on`. While off the server refuses every upload and publish from accounts other than `IGLOO_ADMIN_DIDS`, and no page offers them. |
-| `IGLOO_AI_KEY` | Optional model key for prose drafts. Hidden without one. |
+| Variable                                                                                                          | Meaning                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IGLOO_PUBLIC_URL`                                                                                                | The instance's own https origin. Required.                                                                                                                            |
+| `IGLOO_SECRET`                                                                                                    | At least 32 random characters. Encrypts the AT Protocol session and signing key at rest and signs cookies. Required.                                                  |
+| `IGLOO_SETUP_CODE`                                                                                                | One-time code that claims a fresh instance. If unset, one is generated and printed once in the log.                                                                   |
+| `IGLOO_DATA_DIR`                                                                                                  | Directory on the attached disk for the SQLite file. Default `/data`.                                                                                                  |
+| `PORT`                                                                                                            | Default `8080`.                                                                                                                                                       |
+| `IGLOO_S3_ENDPOINT`, `IGLOO_S3_REGION`, `IGLOO_S3_BUCKET`, `IGLOO_S3_ACCESS_KEY_ID`, `IGLOO_S3_SECRET_ACCESS_KEY` | The bucket. With no key, the AWS default credential chain is used (roles).                                                                                            |
+| `IGLOO_S3_PREFIX`                                                                                                 | Optional folder inside the bucket that is the location root.                                                                                                          |
+| `IGLOO_S3_FORCE_PATH_STYLE`                                                                                       | `1` for providers that need it.                                                                                                                                       |
+| `IGLOO_S3_PUBLIC_URL`                                                                                             | If the root is publicly readable at this URL, public datasets also get an `https` location, listed first.                                                             |
+| `IGLOO_S3_READ_ONLY`                                                                                              | `1` hides and refuses uploads.                                                                                                                                        |
+| `IGLOO_LINK_SECONDS`                                                                                              | Signed link lifetime. Default 300.                                                                                                                                    |
+| `IGLOO_STREAM`                                                                                                    | `1` streams files through the container instead of redirecting.                                                                                                       |
+| `IGLOO_MAIN_SITE`                                                                                                 | Main site origin to notify. Default `https://igloo.cldixon.dev`. Empty disables notifying.                                                                            |
+| `IGLOO_MODE`                                                                                                      | `single` (default) or `multi` (many accounts).                                                                                                                        |
+| `IGLOO_UPLOADS`                                                                                                   | In `multi` mode: `off` (default) or `on`. While off the server refuses every upload and publish from accounts other than `IGLOO_ADMIN_DIDS`, and no page offers them. |
+| `IGLOO_AI_KEY`                                                                                                    | Optional model key for prose drafts. Hidden without one.                                                                                                              |
 
 ### Main site
 
@@ -387,5 +390,88 @@ spec/fixtures/         shared test files
 Both servers run on Bun. The database is one SQLite file (`bun:sqlite`) behind the same small
 `prepare/bind/first/all/run/batch` interface the code already uses. Storage is S3 only. The
 Cloudflare Worker builds are gone on this branch.
+
+## 9. Details settled after the first build
+
+These override anything above that reads differently. Both languages must match them.
+
+**Text and numbers**
+
+- Length limits in "chars" count Unicode code points. Integers are at most 2^53 − 1.
+- A missing value is absent, never `null`. Readers reject an explicit `null`.
+- Handles are case-insensitive and are lowercased when parsed. A version ref has no leading zeros
+  (`@03` is invalid).
+
+**Records and manifests**
+
+- `key` follows the same rules as `path` (relative, no empty, `.` or `..` segments, no backslash or
+  control characters, at most 1024 bytes).
+- A file's `format` is any lowercase string of 1 to 32 characters `[a-z0-9]`. The ones Igloo can
+  measure and scan are parquet, csv, tsv, json, jsonl and arrow; a reader treats any other value as
+  "just a file" and must not reject the manifest. The same goes for `formats` on a version record,
+  which writers emit distinct and in first-seen order; readers do not reject duplicates.
+- `columns` on a version record is the union **by column name** in first-seen order; when a name
+  appears with two types, the first type wins. Cut at 200.
+- Readers skip locations whose `type` they do not know. A dataset record is invalid only if it has
+  no location of a known type. Location URLs have no query, fragment or credentials.
+- A client follows an `http://localhost` or `http://127.0.0.1` location only when the user has
+  turned on local development (`IGLOO_ALLOW_LOOPBACK=1`). Records may contain them; a stranger's
+  record must not be able to make a client call services on the reader's machine.
+- `outboard` without `blake3` is ignored. An outboard whose stated size is not `(n − 1) × 64` is
+  ignored too, and the file is treated as having none.
+
+**The outboard, exactly.** The bao-tree pre-order outboard with 64 KiB chunk groups and no length
+prefix. For a file of `n = max(1, ceil(size / 65536))` groups it is exactly `(n − 1) × 64` bytes:
+one node per inner node of the BLAKE3 tree above group level, each the 32-byte left chaining value
+followed by the 32-byte right one. Nodes are in pre-order: a node, then its whole left subtree,
+then its right. A left subtree covers the largest power of two of groups strictly smaller than the
+node's own count. The root node hashes to `blake3` with the ROOT flag. A file of one group has an
+empty outboard, and the manifest leaves `outboard` out.
+
+**Spaces**
+
+- The Space of a private dataset is `at:space/<owner did>/<ns>.dataset/<slug>`. The value the PDS
+  returns when the Space is created is authoritative.
+- OAuth scopes, always alongside `atproto`. A collection must be named even for read-only, or
+  sign-in fails with `invalid_scope`.
+  - Owner (the instance): `space:<ns>.dataset?collection=<ns>.dataset&collection=<ns>.version&manage=create&manage=update&manage=delete`
+    plus the repo scopes for the three public collections.
+  - Reader (the client): `space:<ns>.dataset?authority=*&collection=<ns>.dataset&action=read`
+- App passwords cannot call Space methods. Full password sessions and OAuth sessions can.
+- Gate rule 3, more exactly: a yes is a 200 from `authorizeSpaceSync` whose body carries a
+  credential for that Space. Every other answer, including `SpaceDeleted`, becomes the standard 404.
+- If a dataset's Space already exists with looser rules than a member list, the instance refuses to
+  publish into it and says why.
+
+**Gate `POST /links`**
+
+- Optional `"version": n` selects a version by number (`manifest` wins if both are sent).
+- The body limit is 2 MiB. With `"files": "*"` on a dataset of more than 10,000 files the answer
+  has the first 10,000 by path and `"truncated": true`; the client asks for the rest by path.
+
+**Instance tool API**
+
+- `POST /uploads` answers in request order. Each object has `key` and `exists`, and when it must be
+  uploaded exactly one of `url` (single signed PUT) or `upload` (multipart). A single PUT also has
+  `"headers": { … }` which the tool must send unchanged; they include the object's sha256 so the
+  bucket rejects wrong bytes. `POST /publish` still checks every key's existence and size.
+- `POST /uploads/complete` body is `{ "dataset", "key", "id", "parts" }` and answers `{ "key" }`.
+- `GET /datasets` answers `{ "datasets": [ { "dataset": <record>, "private": bool } ] }`.
+- `POST /members` answers `{ "members": [ … ], "limits": { "linkSeconds", "recordSeconds" } }`.
+- `POST /publish` answers with `uri` naming the dataset record (`at://…`, or the Space form for a
+  private dataset).
+
+**Settings**
+
+- `IGLOO_S3_REGION` falls back to `AWS_REGION`, `AWS_DEFAULT_REGION`, then `auto` when an endpoint
+  is set.
+- Signed links made from an AWS role stop working when the role's session ends, which can be
+  sooner than `IGLOO_LINK_SECONDS`.
+- Main site Jetstream consumer: it subscribes with `wantedCollections` set to Igloo's own
+  collections and **refuses to start if that list is empty**. There is exactly one consumer per
+  deployment, switched on only by `IGLOO_JETSTREAM=on` (default off, so test and preview copies
+  never connect). It keeps a saved cursor, replays at most 24 hours, reconnects with capped
+  exponential backoff, stores no raw events, bounds its in-memory queue, and logs event and byte
+  counts every few minutes.
 
 [plan]: https://claude.ai/artifact/D4s5ruQxbE9MLnu56pnwYc
