@@ -8,6 +8,10 @@ const checks: Record<string, () => Promise<unknown>> = {
     await file.write("hello igloo");
     return { range: await file.slice(6, 11).text() };
   },
+  "/public": async () => {
+    const url = `https://${Bun.env.RAILWAY_PUBLIC_DOMAIN}/health`;
+    return { status: (await fetch(url)).status };
+  },
   "/jetstream": () =>
     new Promise((resolve, reject) => {
       const ws = new WebSocket(
