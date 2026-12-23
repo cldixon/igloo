@@ -1,0 +1,391 @@
+# Igloo format and interfaces, v1
+
+This is the contract every part of Igloo builds against: the Rust client (`crates/`), the instance
+(`instance/`), the main site (`appview/`) and the shared TypeScript packages. The
+[architecture and build plan][plan] says why; this file says exactly what. Where code and this file
+disagree, fix one of them in the same change. `spec/fixtures/` holds test files that both the Rust
+and TypeScript suites must pass.
+
+Words: **owner** is the AT Protocol account a dataset belongs to. **Instance** is the owner's
+container (console plus gate). **Main site** is Igloo's index and website. **Reader** is anyone
+loading data.
+
+## 1. Names
+
+```
+<authority>/<dataset>[@<ref>]
+```
+
+- `authority` is a handle (`cldixon.com`) or a DID (`did:plc:…`, `did:web:…`).
+- `dataset` is a slug: `^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$`.
+- `ref` is one of: `latest` (the default), a version number (`3`), or `sha256:<64 hex>` (a manifest
+  hash).
+- A **pinned** name uses a DID and a manifest hash: `did:plc:abc…/usbr@sha256:9f2c…`. It never
+  changes meaning. Tools print the pinned form after every load and publish.
+
+Handles are resolved with DNS TXT `_atproto.<handle>` or `https://<handle>/.well-known/atproto-did`,
+then checked against the DID document's `alsoKnownAs`. The DID document gives the PDS.
+
+## 2. Records
+
+Namespace: `dev.cldixon.igloo` until the final one is chosen. It is one constant per language
+(`NAMESPACE` in `packages/lexicon/src/nsid.ts`, `NAMESPACE` in `igloo-core`); nothing else may
+spell it out.
+
+| Collection       | rkey                  | Changes?                     |
+| ---------------- | --------------------- | ---------------------------- |
+| `<ns>.dataset`   | the dataset slug      | yes                          |
+| `<ns>.version`   | `<slug>:<number>`     | never edited once written    |
+| `<ns>.instance`  | the instance's host   | yes                          |
+
+`<ns>.notifyRecord` is an XRPC procedure on the main site, input `{ "uri": "at://…" }`.
+The old `<ns>.dataDir` record is retired; nothing reads or writes it.
+
+Readers ignore unknown fields. All times are RFC 3339 with an offset.
+
+### dataset
+
+```jsonc
+{
+  "$type": "dev.cldixon.igloo.dataset",
+  "name": "usbr",                       // required, equals the rkey
+  "title": "Reservoir storage",        // optional, <= 200 chars
+  "description": "…",                   // optional, <= 3000 chars
+  "license": "CC-BY-4.0",               // optional, SPDX id where one exists, <= 100 chars
+  "tags": ["water", "time-series"],     // optional, <= 20, each ^[a-z0-9]+(?:-[a-z0-9]+)*$ and <= 40
+  "readme": "# Markdown…",              // optional, <= 50,000 bytes of UTF-8 Markdown
+  "locations": [                        // required, 1 to 16, in order of preference
+    { "type": "https", "url": "https://pub.example.com/water" },
+    { "type": "gate", "url": "https://data.example.com" }
+  ],
+  "latest": {                           // optional until the first version exists
+    "version": 3,
+    "manifest": { "sha256": "<64 hex>", "size": 1234 },
+    "createdAt": "2026-12-23T18:12:00Z"
+  },
+  "createdAt": "2026-10-02T18:12:00Z",  // required
+  "updatedAt": "2026-12-23T18:12:00Z"   // optional
+}
+```
+
+### version
+
+```jsonc
+{
+  "$type": "dev.cldixon.igloo.version",
+  "dataset": "usbr",                    // required
+  "version": 3,                         // required, integer >= 1; rkey is "usbr:3"
+  "manifest": { "sha256": "<64 hex>", "size": 1234 },   // required
+  "files": 4,                           // required, count
+  "bytes": 617000,                      // required, sum of file sizes
+  "rows": 120000,                       // optional, sum over files that report rows
+  "formats": ["csv"],                   // optional, distinct file formats, <= 16
+  "columns": [{ "name": "site", "type": "VARCHAR" }],   // optional summary, <= 200
+  "note": "Adds 2026",                  // optional, <= 1000 chars
+  "createdAt": "2026-12-23T18:12:00Z"   // required
+}
+```
+
+`columns` is the union of the files' schemas in first-seen order, cut at 200. Types are DuckDB
+type names (`BIGINT`, `VARCHAR`, `DOUBLE`, `TIMESTAMP`…), measured from the files, never guessed.
+
+### instance
+
+```jsonc
+{
+  "$type": "dev.cldixon.igloo.instance",
+  "url": "https://data.example.com",    // https origin, no path (http allowed for localhost / 127.0.0.1)
+  "name": "Maya's data",
+  "description": "…",                   // optional
+  "createdAt": "…"
+}
+```
+
+This record is always public, including for owners who publish only private data. It is how a
+client finds an owner's gate from a handle alone.
+
+### Public and private
+
+A **public** dataset's records are in the owner's repo. A **private** dataset's `dataset` and
+`version` records, with the same shapes and rkeys, are in an AT Protocol Space instead:
+
+```
+space type:  <ns>.dataset
+space key:   the dataset slug
+```
+
+One Space per dataset. Its member list is who may read. Nothing about a private dataset is in the
+owner's public repo, and the main site never indexes it. Every service answers the same way for a
+private dataset and one that does not exist.
+
+Write order when publishing: files, then manifest, then the `version` record, then the `dataset`
+record with the new `latest`. A reader that sees `latest` can therefore always fetch it.
+
+## 3. Manifest
+
+One JSON document per version. Its identity is the sha256 of its exact bytes; nobody re-serialises
+it. Writers emit UTF-8, no BOM, keys in the order shown, files sorted by `path` (byte order), and
+two-space indentation is not required.
+
+```jsonc
+{
+  "igloo": 1,                           // format version, required
+  "owner": "did:plc:…",                 // required
+  "dataset": "usbr",                    // required
+  "version": 3,                         // required
+  "createdAt": "2026-12-23T18:12:00Z",  // required
+  "files": [                            // required, 1 to 100,000, sorted by path, paths unique
+    {
+      "path": "2026/water.parquet",     // required: what people see. Relative, "/"-separated,
+                                        // no empty, "." or ".." segments, no backslash or control
+                                        // characters, <= 1024 bytes
+      "key": "igloo/v1/blobs/9f/9f2c…", // required: object key relative to a location's root
+      "size": 851443712,                // required, bytes
+      "sha256": "<64 hex>",             // required, of the whole file
+      "blake3": "<64 hex>",             // optional, BLAKE3 root hash of the whole file
+      "outboard": { "key": "igloo/v1/outboards/<blake3>.obao", "size": 831488 },   // optional
+      "format": "parquet",              // optional: parquet csv tsv json jsonl arrow, or absent
+      "rows": 120000,                   // optional
+      "schema": [{ "name": "site", "type": "VARCHAR" }]   // optional, <= 2000 columns
+    }
+  ]
+}
+```
+
+A manifest is at most 64 MiB. `key` lets files already in a bucket be published without moving.
+
+### Where things sit under a location root
+
+```
+igloo/v1/manifests/<sha256>.json        every manifest, always here
+igloo/v1/blobs/<aa>/<sha256>            files uploaded through Igloo (aa = first two hex chars)
+igloo/v1/outboards/<blake3>.obao        partial-read side files
+<anything else>                         files a pipeline wrote, named by "key"
+```
+
+Content-addressed blobs mean a new version re-uses every unchanged file for free. A mirror copies
+the same keys to another root.
+
+### Hashes and partial reads
+
+- `sha256` is the file's identity and is always present.
+- `blake3` plus `outboard` allow checking part of a file. The outboard is the
+  [bao-tree](https://docs.rs/bao-tree) **pre-order outboard** with chunk groups of 64 KiB
+  (`BlockSize::from_chunk_log(6)`), without a length prefix; the length comes from `size`. Files of
+  64 KiB or less need no outboard: the single group's hash is the root.
+- The Rust client writes `blake3` and `outboard` on publish. The console writes `sha256` always and
+  the others when it can; they are optional.
+- A client reading part of a file with an outboard verifies every chunk group it uses against
+  `blake3`. Without an outboard it either fetches the whole file and checks `sha256` (the default up
+  to 256 MiB), or fails, unless the caller passed an explicit "unverified" option.
+- A whole-file read always checks `sha256`.
+
+## 4. Locations
+
+A location is a hint about where the bytes are. A file is identified by its hash, so a client may
+try locations in any order and must verify whatever it gets.
+
+### `https`
+
+A public root. No authentication, plain GET with `Range`.
+
+```
+manifest:  <url>/igloo/v1/manifests/<sha256>.json
+file:      <url>/<key>          (each path segment percent-encoded)
+```
+
+### `gate`
+
+An instance. `url` is its origin. All gate routes are under `/igloo/v1` and send
+`cache-control: no-store` and permissive CORS (`access-control-allow-origin: *`, no credentials).
+
+**`GET /igloo/v1/info`**
+
+```json
+{ "igloo": 1, "software": "0.2.0", "mode": "single", "owner": "did:plc:…", "uploads": false }
+```
+
+`owner` is absent in many-account mode.
+
+**`POST /igloo/v1/links`** turns permission into short signed links.
+
+```jsonc
+// request
+{
+  "owner": "did:plc:…",
+  "dataset": "usbr",
+  "manifest": "<sha256>",               // optional; default is the latest version
+  "files": ["2026/water.parquet"],      // paths, or "*" for all (at most 10,000 per request), or []
+  "outboards": true,                    // optional, also return outboard links
+  "delegationToken": "<jwt>"            // required for private datasets, ignored for public ones
+}
+// response 200
+{
+  "expiresAt": "2026-12-23T18:17:00Z",
+  "dataset": { … },                     // the dataset record
+  "version": { … },                     // the version record that names this manifest
+  "manifest": { "sha256": "…", "size": 1234, "url": "https://…signed…" },
+  "files": [
+    { "path": "2026/water.parquet", "sha256": "…", "size": 851443712,
+      "url": "https://…signed…", "outboardUrl": "https://…signed…" }
+  ]
+}
+```
+
+Rules, which the gate module's tests must show:
+
+1. Refuse by default. Every refusal is `404 {"error":"NotFound"}` with an identical body, whether
+   the owner, dataset, version, file or permission is the thing missing. The reason goes to the
+   gate's own log only. Malformed JSON and oversized bodies (over 256 KiB) get the same answer.
+2. Serve only files named in a manifest that a published version of that dataset points to. The
+   gate checks the manifest's bytes against its hash before using it. It never lists a bucket.
+3. For a private dataset, the reader's client first gets a one-time token from the **reader's**
+   PDS (`com.atproto.space.getDelegationToken?space=<space>`). The gate sends it to the **owner's**
+   PDS (`com.atproto.space.authorizeSpaceSync` with a fresh throwaway key). A success means yes; the
+   credential that comes back is dropped. The gate asks every time and caches nothing, so removing
+   a member stops new links at once.
+4. The gate accepts permission only for a connection's own owner. In single mode that is the one
+   owner. Every lookup is by `(owner, dataset)`; there is no code path with an implied owner.
+5. Links are for GET, cover one object and expire in 5 minutes (`IGLOO_LINK_SECONDS`, at most 3600).
+6. The gate logs who asked (the token's issuer) and for what. It never logs a token, a link's
+   signature or a bucket key.
+
+Private reads in v1: the client takes the `dataset` and `version` records from this response. Reading
+them straight from the owner's PDS with a Space credential is a later addition behind the client's
+AT Protocol wrapper; the format does not change.
+
+**`GET` or `HEAD /igloo/v1/files/<owner did>/<dataset>/<ref>/<path…>`** serves one file of a
+**public** dataset, for browsers and tools that want a plain URL. `ref` is `latest`, a version
+number or `sha256:<manifest>`. `HEAD` is answered by the gate from the manifest (`content-length`,
+`accept-ranges: bytes`, `etag: "<sha256>"`). `GET` redirects (302) to a signed link, or streams the
+bytes with `Range` support when `IGLOO_STREAM=1` or the request has `?stream=1`. Private datasets
+get the standard 404.
+
+**`GET /igloo/v1/manifests/<owner did>/<dataset>/<ref>`** returns the manifest bytes of a public
+dataset (streamed, `content-type: application/json`, `etag` the sha256).
+
+**`GET /igloo/v1/datasets/<owner did>/<dataset>`** returns `{ "dataset": {…}, "versions": [ {…} ] }`
+for a public dataset, newest version first. It is a convenience; the PDS is the truth.
+
+### How a client loads `handle/dataset`
+
+1. Resolve the handle to a DID and PDS.
+2. `com.atproto.repo.getRecord` for `<ns>.dataset/<slug>` at the PDS. If found, the dataset is
+   public: pick the version (`latest`, or `<ns>.version/<slug>:<n>`), then for each location in
+   order fetch and verify the manifest, then the files. On failure, try the next location.
+3. If not found and the reader is signed in: list the owner's `<ns>.instance` records, and for each
+   instance ask its gate (`POST /links` with a fresh delegation token for space
+   `<ns>.dataset`/`<slug>`). If every gate answers 404, report "not found, or you do not have
+   access", in those words.
+4. Cache by hash. Private data is cached in a separate directory that one command clears.
+
+## 5. Instance API for tools
+
+Used by the Rust CLI, the local MCP server and CI. Everything is under `/igloo/v1`. Authentication
+is `authorization: Bearer igloo_pat_<token>`. Errors are `{ "error": "<Code>", "message": "…" }` with
+an ordinary status code; these routes may be specific, because the caller already holds a token.
+
+A **publishing token** has a name, an optional expiry, a list of dataset slugs or `["*"]`, and a
+list of actions from `publish`, `share`, `read`. The owner creates and revokes tokens in the
+console. Only its sha256 is stored. `read` lets a token list and read the owner's private datasets
+(used by the owner's own tools; it does not replace Spaces for other people).
+
+| Route | Action | What it does |
+| ----- | ------ | ------------ |
+| `GET /whoami` | any | `{ "owner": did, "handle": …, "token": { name, datasets, actions, expiresAt }, "readOnly": bool, "locations": [ … ] }` |
+| `POST /uploads` | publish | Ask for signed PUT links. Body `{ "dataset", "objects": [ { "kind": "blob"\|"outboard"\|"manifest", "sha256"?, "blake3"?, "size" } ] }`. Answer `{ "objects": [ { "key", "exists": bool, "url"?: signed PUT, "parts"?: … } ] }`. Objects that already exist return no link. Refused with `409 ReadOnly` when the bucket key is read-only. Large objects (over 64 MiB) use multipart: the answer has `"upload": { "id", "partSize", "parts": [ { "n", "url" } ] }` and the tool then calls `POST /uploads/complete` with `{ "key", "id", "parts": [ { "n", "etag" } ] }`. |
+| `POST /publish` | publish | Body `{ "dataset", "private": bool, "manifest": { "sha256", "size" }, "meta"?: { title, description, license, tags, readme }, "note"? }`. The manifest must already be at `igloo/v1/manifests/<sha256>.json` in the instance's bucket (put there through `/uploads` or by the pipeline's own credentials). The instance reads it, checks the hash, validates it, checks that every `key` exists with the stated size, assigns the next version number when the manifest's `version` matches it (else `409 VersionConflict` with `"expected": n`), writes the `version` record, then the `dataset` record, and for a public dataset notifies the main site. Answer `{ "name": "handle/slug", "pinned": "did…/slug@sha256:…", "version": n, "uri": "at://…" }`. A dataset's visibility is fixed when it is first published; changing it is a console action. |
+| `GET /next-version?dataset=` | publish | `{ "version": n, "previous"?: { "manifest": { sha256, size } } }` so a tool can build the next manifest and skip unchanged files. |
+| `GET /datasets` | read | The owner's datasets, public and private, with `private: bool`. |
+| `GET /members?dataset=` | share | `{ "members": [ { "did", "handle" } ] }` |
+| `POST /members` | share | Body `{ "dataset", "add": [ handle or did ], "remove": [ … ] }`. Answer lists members and repeats the limits: new links stop at once, links already issued last up to `IGLOO_LINK_SECONDS`, records stay readable for up to 10 minutes. |
+
+Everything the console's browser pages use is separate, under `/api`, behind the owner's session
+cookie, and is not part of this contract.
+
+## 6. Main site API
+
+Public, read-only, JSON, CORS open, under `/api/v1`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /search?q=&column=&type=&format=&tag=&owner=&limit=&cursor=` | `{ "datasets": [ DatasetSummary ], "cursor"? }`. `column` matches column names, `type` a DuckDB type of some column. |
+| `GET /datasets/<handle or did>/<slug>` | `{ "dataset": DatasetSummary, "record": {…}, "versions": [ {…} ] }` |
+| `GET /owners/<handle or did>` | `{ "owner": { did, handle, displayName?, avatar? }, "datasets": [ DatasetSummary ] }` |
+
+```jsonc
+// DatasetSummary
+{
+  "name": "cldixon.com/usbr", "did": "did:plc:…", "handle": "cldixon.com", "slug": "usbr",
+  "pinned": "did:plc:…/usbr@sha256:…",
+  "title": "…", "description": "…", "license": "…", "tags": [ … ],
+  "latest": { "version": 3, "files": 4, "bytes": 617000, "rows": 120000, "formats": ["csv"],
+              "columns": [ { "name", "type" } ], "createdAt": "…" },
+  "locations": [ … ], "updatedAt": "…"
+}
+```
+
+Only datasets from approved publishers that are not hidden appear anywhere. Text fields come from
+strangers: every consumer treats them as untrusted, and both MCP servers wrap them in a marked
+block.
+
+`POST /xrpc/<ns>.notifyRecord` and Jetstream events are hints only. The site re-fetches the record
+from the owner's PDS before indexing anything.
+
+The read-only MCP endpoint is `POST /mcp` (streamable HTTP) with tools `search`, `describe` and
+`locate` (the pinned name, locations and a load snippet).
+
+## 7. Settings
+
+Both containers are configured only by environment variables.
+
+### Instance
+
+| Variable | Meaning |
+| -------- | ------- |
+| `IGLOO_PUBLIC_URL` | The instance's own https origin. Required. |
+| `IGLOO_SECRET` | At least 32 random characters. Encrypts the AT Protocol session and signing key at rest and signs cookies. Required. |
+| `IGLOO_SETUP_CODE` | One-time code that claims a fresh instance. If unset, one is generated and printed once in the log. |
+| `IGLOO_DATA_DIR` | Directory on the attached disk for the SQLite file. Default `/data`. |
+| `PORT` | Default `8080`. |
+| `IGLOO_S3_ENDPOINT`, `IGLOO_S3_REGION`, `IGLOO_S3_BUCKET`, `IGLOO_S3_ACCESS_KEY_ID`, `IGLOO_S3_SECRET_ACCESS_KEY` | The bucket. With no key, the AWS default credential chain is used (roles). |
+| `IGLOO_S3_PREFIX` | Optional folder inside the bucket that is the location root. |
+| `IGLOO_S3_FORCE_PATH_STYLE` | `1` for providers that need it. |
+| `IGLOO_S3_PUBLIC_URL` | If the root is publicly readable at this URL, public datasets also get an `https` location, listed first. |
+| `IGLOO_S3_READ_ONLY` | `1` hides and refuses uploads. |
+| `IGLOO_LINK_SECONDS` | Signed link lifetime. Default 300. |
+| `IGLOO_STREAM` | `1` streams files through the container instead of redirecting. |
+| `IGLOO_MAIN_SITE` | Main site origin to notify. Default `https://igloo.cldixon.dev`. Empty disables notifying. |
+| `IGLOO_MODE` | `single` (default) or `multi` (many accounts). |
+| `IGLOO_UPLOADS` | In `multi` mode: `off` (default) or `on`. While off the server refuses every upload and publish from accounts other than `IGLOO_ADMIN_DIDS`, and no page offers them. |
+| `IGLOO_AI_KEY` | Optional model key for prose drafts. Hidden without one. |
+
+### Main site
+
+`IGLOO_PUBLIC_URL`, `IGLOO_SECRET`, `IGLOO_DATA_DIR`, `PORT`, `IGLOO_ADMIN_DIDS` (comma-separated,
+who may approve publishers and hide things), `IGLOO_JETSTREAM_URL` (default
+`wss://jetstream2.us-east.bsky.network/subscribe`), `IGLOO_REPORT_EMAIL`.
+
+## 8. Code layout
+
+```
+crates/igloo-core      names, records, manifests, resolve, read, verify, cache, publish client
+crates/igloo-cli       the `igloo` binary (commands and the Ratatui interface)
+crates/igloo-mcp       local MCP server (also `igloo mcp`)
+crates/igloo-python    PyPI `igloo-data`, `import igloo`
+packages/lexicon       records, names, manifest and API shapes as zod schemas; Lexicon JSON
+packages/storage       S3 client built around owners and connections
+packages/spaces        every call to AT Protocol Spaces from TypeScript
+packages/platform      SQLite adapter, migrations, identity, XRPC, OAuth, sessions, secrets
+packages/ui, query     design system and in-browser queries (unchanged role)
+instance/              the instance server (Bun + Hono); the gate is instance/src/gate/
+appview/               the main site server (Bun + Hono + SvelteKit pages)
+deploy/                Dockerfiles, Railway and Docker Compose recipes
+spec/fixtures/         shared test files
+```
+
+Both servers run on Bun. The database is one SQLite file (`bun:sqlite`) behind the same small
+`prepare/bind/first/all/run/batch` interface the code already uses. Storage is S3 only. The
+Cloudflare Worker builds are gone on this branch.
+
+[plan]: https://claude.ai/artifact/D4s5ruQxbE9MLnu56pnwYc

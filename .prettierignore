@@ -15,3 +15,5 @@ cli/
 
 # Packed releases
 instance/dist/
+spec/fixtures/manifest.valid.json
+spec/fixtures/data/

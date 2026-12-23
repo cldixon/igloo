@@ -1,0 +1,64 @@
+{
+  "valid": [
+    {
+      "input": "cldixon.com/usbr",
+      "authority": "cldixon.com",
+      "dataset": "usbr",
+      "ref": {
+        "kind": "latest"
+      }
+    },
+    {
+      "input": "cldixon.com/usbr@latest",
+      "authority": "cldixon.com",
+      "dataset": "usbr",
+      "ref": {
+        "kind": "latest"
+      }
+    },
+    {
+      "input": "lab.edu/water.2026_v-1@3",
+      "authority": "lab.edu",
+      "dataset": "water.2026_v-1",
+      "ref": {
+        "kind": "version",
+        "version": 3
+      }
+    },
+    {
+      "input": "did:plc:ewvi7nxzyoun6zhxrhs64oiz/usbr@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "authority": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      "dataset": "usbr",
+      "ref": {
+        "kind": "manifest",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "input": "did:web:example.com/a",
+      "authority": "did:web:example.com",
+      "dataset": "a",
+      "ref": {
+        "kind": "latest"
+      }
+    }
+  ],
+  "invalid": [
+    "usbr",
+    "cldixon.com/",
+    "/usbr",
+    "cldixon.com/Usbr",
+    "cldixon.com/usbr-",
+    "cldixon.com/-usbr",
+    "cldixon.com/usbr@0",
+    "cldixon.com/usbr@-1",
+    "cldixon.com/usbr@v3",
+    "cldixon.com/usbr@sha256:abc",
+    "cldixon.com/usbr@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "cldixon.com/a/b",
+    "cldixon/usbr",
+    "did:plc:short/usbr",
+    "cldixon.com/usbr@",
+    "cldixon.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+}
