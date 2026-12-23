@@ -85,6 +85,7 @@ export default defineRailway(() => {
       IGLOO_S3_BUCKET: "${{Bucket.BUCKET}}",
       IGLOO_S3_ACCESS_KEY_ID: "${{Bucket.ACCESS_KEY_ID}}",
       IGLOO_S3_SECRET_ACCESS_KEY: "${{Bucket.SECRET_ACCESS_KEY}}",
+      // Leave this line out to be listed on Igloo's own site.
       IGLOO_MAIN_SITE: "https://${{main-site.RAILWAY_PUBLIC_DOMAIN}}",
     },
   });
