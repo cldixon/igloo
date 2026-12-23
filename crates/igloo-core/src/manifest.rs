@@ -3,7 +3,12 @@
 //! A manifest's identity is the sha256 of its exact bytes. Keep the bytes you received; do not
 //! write a parsed manifest back and expect the same hash.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    str::FromStr,
+    sync::{Mutex, PoisonError},
+};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -91,9 +96,10 @@ pub struct Column {
     pub column_type: String,
 }
 
-/// File formats Igloo knows how to read.
+/// A file's format. Igloo can measure and scan the named ones; any other is just a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String", into = "String")]
+#[non_exhaustive]
 pub enum Format {
     Parquet,
     Csv,
@@ -101,6 +107,68 @@ pub enum Format {
     Json,
     Jsonl,
     Arrow,
+    /// A format this version does not know. Parse a string to make one.
+    Other(OtherFormat),
+}
+
+/// The name of a format this version does not know: 1 to 32 of `a-z 0-9`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OtherFormat(&'static str);
+
+impl OtherFormat {
+    /// Names are kept for the life of the program, so that a [`Format`] stays a small copyable
+    /// value. There are few in practice; past a limit, more are all called `other`, so that hostile
+    /// manifests cannot use up memory.
+    fn new(name: &str) -> Self {
+        static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+        let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        Self(match names.get(name) {
+            Some(known) => known,
+            None if names.len() >= 4096 => "other",
+            None => {
+                let name: &'static str = Box::leak(name.into());
+                names.insert(name);
+                name
+            }
+        })
+    }
+}
+
+impl FromStr for Format {
+    type Err = Error;
+    fn from_str(name: &str) -> Result<Self> {
+        let valid = (1..=32).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        if !valid {
+            return Err(Error::InvalidManifest(format!(
+                "{name:?} is not a format name: 1 to 32 of a-z 0-9"
+            )));
+        }
+        Ok(match name {
+            "parquet" => Self::Parquet,
+            "csv" => Self::Csv,
+            "tsv" => Self::Tsv,
+            "json" => Self::Json,
+            "jsonl" => Self::Jsonl,
+            "arrow" => Self::Arrow,
+            other => Self::Other(OtherFormat::new(other)),
+        })
+    }
+}
+
+impl TryFrom<String> for Format {
+    type Error = Error;
+    fn try_from(name: String) -> Result<Self> {
+        name.parse()
+    }
+}
+
+impl From<Format> for String {
+    fn from(format: Format) -> String {
+        format.as_str().into()
+    }
 }
 
 impl Format {
@@ -112,6 +180,7 @@ impl Format {
             Self::Json => "json",
             Self::Jsonl => "jsonl",
             Self::Arrow => "arrow",
+            Self::Other(OtherFormat(name)) => name,
         }
     }
 
@@ -309,7 +378,7 @@ impl FileEntry {
 
 /// The rules for paths. Keys follow them too: a `..` in a key would climb out of a location's
 /// root once it is part of a URL.
-fn check_path(path: &str) -> Result<(), &'static str> {
+pub(crate) fn check_path(path: &str) -> Result<(), &'static str> {
     if path.is_empty() {
         return Err("is empty");
     }
@@ -410,6 +479,62 @@ mod tests {
                 "{}",
                 case["why"]
             );
+        }
+    }
+
+    #[test]
+    fn lenient_fixtures() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../spec/fixtures/manifest.lenient.json"))
+                .unwrap();
+        for case in cases {
+            let bytes = serde_json::to_vec(&case["manifest"]).unwrap();
+            let manifest =
+                Manifest::parse(&bytes).unwrap_or_else(|e| panic!("{}: {e}", case["why"]));
+            assert_eq!(
+                manifest.files[0].partial().is_some(),
+                case["usableOutboard"],
+                "{}",
+                case["why"]
+            );
+        }
+    }
+
+    #[test]
+    fn serialize_fixtures() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../spec/fixtures/manifest.serialize.json"
+        ))
+        .unwrap();
+        for case in cases {
+            // Out of order on purpose, so not `Manifest::parse`.
+            let manifest: Manifest = serde_json::from_value(case["manifest"].clone()).unwrap();
+            let bytes = manifest.to_bytes().unwrap();
+            assert_eq!(std::str::from_utf8(&bytes).unwrap(), case["json"]);
+            let reference = manifest_ref(&bytes);
+            assert_eq!(reference.sha256.to_string(), case["sha256"]);
+            assert_eq!(reference.size, case["size"]);
+            let summary = Manifest::parse(&bytes).unwrap().summarize();
+            let expected = &case["summary"];
+            assert_eq!(summary.files, expected["files"]);
+            assert_eq!(summary.bytes, expected["bytes"]);
+            assert_eq!(summary.rows, expected["rows"].as_u64());
+            let or_empty = |name: &str| match &expected[name] {
+                serde_json::Value::Null => serde_json::json!([]),
+                list => list.clone(),
+            };
+            assert_eq!(serde_json::json!(summary.formats), or_empty("formats"));
+            assert_eq!(serde_json::json!(summary.columns), or_empty("columns"));
+        }
+    }
+
+    #[test]
+    fn formats_are_open() {
+        let zarr: Format = "zarr".parse().unwrap();
+        assert_eq!((zarr, zarr.as_str()), ("zarr".parse().unwrap(), "zarr"));
+        assert_eq!("csv".parse::<Format>().unwrap(), Format::Csv);
+        for bad in ["", "CSV", "a-b", &"a".repeat(33)] {
+            assert!(bad.parse::<Format>().is_err(), "{bad:?}");
         }
     }
 

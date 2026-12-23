@@ -1,0 +1,43 @@
+[package]
+name = "igloo-cli"
+description = "The igloo command: find, download, verify, publish and share datasets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "igloo"
+path = "src/main.rs"
+
+[features]
+default = ["tui"]
+# `igloo tui`, a browser for datasets in the terminal.
+tui = ["dep:ratatui"]
+
+[dependencies]
+anyhow.workspace = true
+arrow-array.workspace = true
+arrow-cast.workspace = true
+arrow-json.workspace = true
+arrow-schema.workspace = true
+chrono.workspace = true
+clap.workspace = true
+futures.workspace = true
+igloo-core = { workspace = true, features = ["arrow", "publish", "s3", "sign-in"] }
+indicatif.workspace = true
+open.workspace = true
+ratatui = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+terminal_size.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+unicode-width.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { workspace = true, features = ["net"] }

@@ -15,8 +15,12 @@ igloo-core = { path = "crates/igloo-core", default-features = false }
 
 async-trait = "0.1"
 bytes = "1"
+base64 = "0.22"
+csv = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ignore = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+http = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
@@ -29,6 +33,23 @@ url = "2"
 # no response decompression (bytes must arrive exactly as stored).
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream", "system-proxy"] }
 
+# AT Protocol sign-in. See docs/spec/rust-atproto.md; these stay inside igloo-core.
+atrium-api = { version = "0.27", default-features = false, features = ["agent"] }
+atrium-common = { version = "0.1", default-features = false }
+atrium-identity = { version = "0.3", default-features = false }
+atrium-oauth = { version = "0.3", default-features = false }
+# Each platform's own keychain. On Linux, the Secret Service over D-Bus, without linking libdbus.
+keyring = { version = "3", default-features = false, features = ["apple-native", "async-secret-service", "crypto-rust", "tokio", "windows-native"] }
+
+# The command line.
+anyhow = "1"
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+indicatif = { version = "0.18", default-features = false }
+open = "5"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+terminal_size = "0.4"
+unicode-width = "0.2"
+
 # Hashing. The three BLAKE3 crates must agree on versions.
 bao-tree = { version = "0.17", default-features = false }
 blake3 = "1.8"
@@ -37,8 +58,9 @@ sha2 = "0.11"
 
 # Arrow. Keep these on one major version, and object_store on the one parquet uses.
 arrow-array = { version = "60", default-features = false }
+arrow-cast = { version = "60", default-features = false }
 arrow-csv = { version = "60", default-features = false }
-arrow-ipc = { version = "60", default-features = false }
+arrow-ipc = { version = "60", default-features = false, features = ["lz4", "zstd"] }
 arrow-json = { version = "60", default-features = false }
 arrow-schema = { version = "60", default-features = false }
 object_store = { version = "0.14", default-features = false }

@@ -3,22 +3,24 @@
 use std::{path::PathBuf, sync::Arc};
 
 use bytes::Bytes;
-use futures::future::join;
+use futures::{StreamExt, TryStreamExt, future::join, stream};
 use url::Url;
 
 use crate::cache::{Cache, CacheKey, Visibility};
 use crate::error::{Error, Result};
 use crate::hash::{Sha256, blocking};
-use crate::http::{Http, RetryPolicy, Transfer};
+use crate::http::{Http, RetryPolicy, Transfer, loopback_from_env};
 use crate::identity::{AtProto, DidDocument, HttpAtProto, IdentityConfig, Session, resolve_handle};
+use crate::index::PrivateIndex;
 use crate::location::{FileSelection, GateClient, LinksRequest, Source};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
-use crate::name::{Authority, Did, Handle, Name, Ref};
+use crate::name::{Authority, Did, Handle, Name, Ref, Slug};
 use crate::read::{Attempts, Dataset, Inner, Problems, ReadContext, store};
 use crate::record::{
     DATASET_COLLECTION, DatasetRecord, INSTANCE_COLLECTION, InstanceRecord, Location, ManifestRef,
     Record, VERSION_COLLECTION, VersionRecord, version_rkey,
 };
+use crate::site::DatasetSummary;
 
 /// Configures a [`Client`]. Everything has a default.
 pub struct ClientBuilder {
@@ -29,6 +31,7 @@ pub struct ClientBuilder {
     cache: bool,
     cache_downloads: bool,
     retry: RetryPolicy,
+    allow_loopback: bool,
     concurrency: usize,
     whole_file_limit: u64,
 }
@@ -43,6 +46,7 @@ impl Default for ClientBuilder {
             cache: true,
             cache_downloads: true,
             retry: RetryPolicy::default(),
+            allow_loopback: loopback_from_env(),
             concurrency: 8,
             whole_file_limit: 256 * 1024 * 1024,
         }
@@ -106,8 +110,16 @@ impl ClientBuilder {
         self
     }
 
+    /// Follow locations and PDS addresses on this computer (`http://localhost`), for local
+    /// development. Default: only with `IGLOO_ALLOW_LOOPBACK=1`, because a stranger's record could
+    /// otherwise make this client call services that only this computer can reach.
+    pub fn allow_loopback(mut self, allow: bool) -> Self {
+        self.allow_loopback = allow;
+        self
+    }
+
     pub fn build(self) -> Result<Client> {
-        let http = Http::new(self.retry, self.concurrency)?;
+        let http = Http::new(self.retry, self.concurrency, self.allow_loopback)?;
         let atproto = match self.atproto {
             Some(atproto) => atproto,
             None => Arc::new(HttpAtProto::with_http(&self.identity, http.clone())?),
@@ -156,6 +168,21 @@ struct Owner {
     document: DidDocument,
 }
 
+impl Owner {
+    fn pds(&self) -> Result<Url> {
+        self.document
+            .pds()
+            .ok_or_else(|| Error::NoPds(self.did.clone()))
+    }
+}
+
+/// A verified manifest.
+struct FoundManifest {
+    reference: ManifestRef,
+    manifest: Manifest,
+    bytes: Bytes,
+}
+
 /// A dataset whose record is known, on the way to its manifest.
 struct Found<'a> {
     did: &'a Did,
@@ -184,15 +211,8 @@ impl Client {
         self.ctx.http.transfer()
     }
 
-    /// Find a dataset by name, such as `cldixon.com/usbr` or `cldixon.com/usbr@3`, and fetch its
-    /// manifest.
-    pub async fn resolve(&self, name: &str) -> Result<Dataset> {
-        self.resolve_name(&name.parse()?).await
-    }
-
-    /// [`resolve`](Self::resolve) for a name that is already parsed.
-    pub async fn resolve_name(&self, name: &Name) -> Result<Dataset> {
-        let owner = match &name.authority {
+    async fn owner(&self, authority: &Authority) -> Result<Owner> {
+        Ok(match authority {
             Authority::Handle(handle) => {
                 let (did, document) = resolve_handle(&*self.atproto, handle).await?;
                 Owner {
@@ -209,11 +229,77 @@ impl Client {
                     document,
                 }
             }
+        })
+    }
+
+    /// The DID behind a handle (checked in both directions) or DID.
+    pub async fn identify(&self, authority: &Authority) -> Result<Did> {
+        match authority {
+            Authority::Did(did) => Ok(did.clone()),
+            Authority::Handle(_) => self.owner(authority).await.map(|owner| owner.did),
+        }
+    }
+
+    /// Where an owner's instances are, from their public records. Records that make no sense are
+    /// left out.
+    pub async fn instances(&self, authority: &Authority) -> Result<Vec<InstanceRecord>> {
+        let owner = self.owner(authority).await?;
+        self.instance_records(&owner.did, &owner.pds()?).await
+    }
+
+    async fn instance_records(&self, did: &Did, pds: &Url) -> Result<Vec<InstanceRecord>> {
+        let entries = self
+            .atproto
+            .list_records(pds, did, INSTANCE_COLLECTION)
+            .await?;
+        let parse = |entry: crate::identity::RecordEntry| {
+            let rkey = entry.rkey().to_owned();
+            InstanceRecord::parse(entry.value, Some(&rkey))
+                .inspect_err(|error| tracing::debug!(%error, "skipping an instance record"))
+                .ok()
         };
-        let pds = owner
-            .document
-            .pds()
-            .ok_or_else(|| Error::NoPds(owner.did.clone()))?;
+        Ok(entries.into_iter().filter_map(parse).collect())
+    }
+
+    /// The records of a dataset's versions, newest first, at most `limit`. One request each.
+    pub async fn versions(&self, dataset: &Dataset, limit: usize) -> Result<Vec<VersionRecord>> {
+        let newest = match &dataset.record().latest {
+            Some(latest) => latest.version.max(dataset.version().version),
+            None => dataset.version().version,
+        };
+        let numbers = (1..=newest).rev().take(limit);
+        let records: Vec<_> = if dataset.is_private() {
+            let gate = dataset.0.sources.iter().find(|source| source.is_gate());
+            let Some(gate) = gate else {
+                return Ok(vec![dataset.version().clone()]);
+            };
+            let asks: Vec<_> = numbers.map(|number| gate.version(number)).collect();
+            stream::iter(asks).buffered(4).try_collect().await?
+        } else {
+            let pds = self
+                .atproto
+                .did_document(dataset.owner())
+                .await?
+                .pds()
+                .ok_or_else(|| Error::NoPds(dataset.owner().clone()))?;
+            let asks: Vec<_> = numbers
+                .map(|number| self.read_version(&pds, dataset.owner(), dataset.slug(), number))
+                .collect();
+            stream::iter(asks).buffered(8).try_collect().await?
+        };
+        Ok(records.into_iter().flatten().collect())
+    }
+
+    /// Find a dataset by name, such as `cldixon.com/usbr` or `cldixon.com/usbr@3`, and fetch its
+    /// manifest.
+    pub async fn resolve(&self, name: &str) -> Result<Dataset> {
+        self.resolve_name(&name.parse()?).await
+    }
+
+    /// [`resolve`](Self::resolve) for a name that is already parsed.
+    pub async fn resolve_name(&self, name: &Name) -> Result<Dataset> {
+        let owner = self.owner(&name.authority).await?;
+        let pds = owner.pds()?;
         let slug = name.dataset.as_str();
         let entry = self
             .atproto
@@ -235,8 +321,8 @@ impl Client {
         pds: &Url,
         record: DatasetRecord,
     ) -> Result<Dataset> {
-        let sources = self.sources(&record.locations, &owner.did, &record, None);
         let problems = Problems::default();
+        let sources = self.sources(&record.locations, &owner.did, &record, None, &problems);
         let found = Found {
             did: &owner.did,
             record: &record,
@@ -244,7 +330,7 @@ impl Client {
             problems: &problems,
         };
 
-        let (reference, manifest, version) = match name.reference {
+        let (found_manifest, version) = match name.reference {
             Ref::Version(number) => {
                 let version = self
                     .version_record(pds, &found, number)
@@ -253,7 +339,7 @@ impl Client {
                         name: format!("{}/{}", name.authority, name.dataset),
                         version: number,
                     })?;
-                let (reference, manifest) = self
+                let manifest = self
                     .manifest(
                         &found,
                         version.manifest.sha256,
@@ -261,7 +347,7 @@ impl Client {
                         false,
                     )
                     .await?;
-                (reference, manifest, Ok(Some(version)))
+                (manifest, Ok(Some(version)))
             }
             Ref::Latest => {
                 let latest = record
@@ -279,21 +365,23 @@ impl Client {
                     self.version_record(pds, &found, latest.version),
                 )
                 .await;
-                let (reference, manifest) = manifest?;
-                if manifest.version != latest.version {
+                let found = manifest?;
+                if found.manifest.version != latest.version {
                     return Err(Error::InvalidManifest(format!(
                         "it is version {}, but the dataset record says {}",
-                        manifest.version, latest.version
+                        found.manifest.version, latest.version
                     )));
                 }
-                (reference, manifest, version)
+                (found, version)
             }
             Ref::Manifest(sha256) => {
-                let (reference, manifest) = self.manifest(&found, sha256, None, false).await?;
-                let version = self.version_record(pds, &found, manifest.version).await;
-                (reference, manifest, version)
+                let manifest = self.manifest(&found, sha256, None, false).await?;
+                let number = manifest.manifest.version;
+                let version = self.version_record(pds, &found, number).await;
+                (manifest, version)
             }
         };
+        let (reference, manifest) = (found_manifest.reference, &found_manifest.manifest);
 
         // The manifest is what the hash vouches for. A version record that is missing or about
         // another manifest cannot change what is read, so describe the version from the manifest.
@@ -308,7 +396,7 @@ impl Client {
                 if let Err(error) = other {
                     tracing::warn!(%error, "could not read the version record");
                 }
-                VersionRecord::for_manifest(&manifest, reference, None)
+                VersionRecord::for_manifest(manifest, reference, None)
             }
         };
         if let Ref::Version(number) = name.reference
@@ -320,7 +408,13 @@ impl Client {
             )));
         }
         Ok(self.dataset(
-            owner, false, record, version, manifest, reference, sources, problems,
+            owner,
+            false,
+            record,
+            version,
+            found_manifest,
+            sources,
+            problems,
         ))
     }
 
@@ -335,26 +429,24 @@ impl Client {
                 Ref::Manifest(sha256) => Some(sha256),
                 _ => None,
             },
+            version: match name.reference {
+                Ref::Version(number) => Some(number),
+                _ => None,
+            },
             files: FileSelection::Paths(Vec::new()),
             outboards: false,
             delegation_token: None,
         };
 
-        let instances = self
-            .atproto
-            .list_records(pds, &owner.did, INSTANCE_COLLECTION)
-            .await?;
         let mut failure = None;
-        for entry in instances {
-            let rkey = entry.rkey().to_owned();
-            let instance = match InstanceRecord::parse(entry.value, Some(&rkey)) {
-                Ok(instance) => instance,
+        for instance in self.instance_records(&owner.did, pds).await? {
+            let gate = match GateClient::with_http(&instance.url, self.ctx.http.clone()) {
+                Ok(gate) => gate,
                 Err(error) => {
-                    tracing::debug!(%error, "skipping an instance record");
+                    failure = Some(error);
                     continue;
                 }
             };
-            let gate = GateClient::with_http(&instance.url, self.ctx.http.clone())?;
             match gate.links(&request, Some(&**session)).await {
                 Ok(answer) => {
                     return self.open_private(name, owner, &instance.url, answer).await;
@@ -363,6 +455,10 @@ impl Client {
                 // Another instance may still have it. If none does, this is what to report.
                 Err(error) => failure = Some(error),
             }
+        }
+        if failure.is_none() && name.reference == Ref::Latest {
+            // Also when access was taken away: do not go on listing it.
+            self.forget_private(&owner.did, &name.dataset).await;
         }
         Err(failure.unwrap_or_else(not_found))
     }
@@ -388,14 +484,7 @@ impl Client {
         let asked = match name.reference {
             Ref::Manifest(sha256) => sha256 == reference.sha256,
             Ref::Latest => true,
-            Ref::Version(number) if number == version.version => true,
-            Ref::Version(_) => {
-                return Err(Error::Unsupported(
-                    "an older version of a private dataset can only be opened by its manifest \
-                     hash (…@sha256:…), not by its number"
-                        .into(),
-                ));
-            }
+            Ref::Version(number) => number == version.version,
         };
         if !asked || answer.manifest.sha256 != reference.sha256 {
             return Err(invalid("the gate answered for another version"));
@@ -415,23 +504,65 @@ impl Client {
             .filter(|location| !same(location))
             .cloned();
         let locations: Vec<_> = std::iter::once(answered).chain(others).collect();
-        let sources = self.sources(&locations, &owner.did, &record, self.session.clone());
         let problems = Problems::default();
+        let session = self.session.clone();
+        let sources = self.sources(&locations, &owner.did, &record, session, &problems);
         let found = Found {
             did: &owner.did,
             record: &record,
             sources: &sources,
             problems: &problems,
         };
-        let (reference, manifest) = self
+        let found_manifest = self
             .manifest(&found, reference.sha256, Some(reference.size), true)
             .await?;
-        if manifest.version != version.version {
+        if found_manifest.manifest.version != version.version {
             return Err(invalid("the manifest is of another version"));
         }
+        self.remember_private(&owner, &record, &version, &locations)
+            .await;
         Ok(self.dataset(
-            owner, true, record, version, manifest, reference, sources, problems,
+            owner,
+            true,
+            record,
+            version,
+            found_manifest,
+            sources,
+            problems,
         ))
+    }
+
+    /// A verified manifest from the cache, public or private.
+    #[cfg(feature = "publish")]
+    pub(crate) async fn cached_manifest(&self, reference: ManifestRef) -> Option<Manifest> {
+        let cache = self.ctx.cache.clone()?;
+        let key = CacheKey::Manifest(reference.sha256);
+        let found = blocking(move || {
+            Ok([Visibility::Public, Visibility::Private]
+                .into_iter()
+                .filter_map(|visibility| cache.read(visibility, &key))
+                .find_map(|bytes| {
+                    Manifest::parse_verified(&bytes, reference.sha256, Some(reference.size)).ok()
+                }))
+        });
+        found.await.ok().flatten()
+    }
+
+    /// Keep the manifest of a version that was just published.
+    #[cfg(feature = "publish")]
+    pub(crate) async fn remember_manifest(
+        &self,
+        private: bool,
+        reference: ManifestRef,
+        bytes: Bytes,
+    ) {
+        let visibility = if private {
+            Visibility::Private
+        } else {
+            Visibility::Public
+        };
+        let key = CacheKey::Manifest(reference.sha256);
+        store(&self.ctx.cache, visibility, key, bytes).await;
     }
 
     fn sources(
@@ -440,15 +571,52 @@ impl Client {
         did: &Did,
         record: &DatasetRecord,
         session: Option<Arc<dyn Session>>,
+        problems: &Problems,
     ) -> Vec<Source> {
         locations
             .iter()
             .filter_map(|location| {
                 Source::new(location, &self.ctx.http, did, &record.name, session.clone())
-                    .inspect_err(|error| tracing::warn!(%error, "skipping a location"))
+                    .inspect_err(|error| problems.skipped(location.url(), error))
                     .ok()
             })
             .collect()
+    }
+
+    /// Add to the list of private datasets that searches on this computer look through.
+    async fn remember_private(
+        &self,
+        owner: &Owner,
+        record: &DatasetRecord,
+        version: &VersionRecord,
+        locations: &[Location],
+    ) {
+        let Some(index) = self.private_index() else {
+            return;
+        };
+        let version = record
+            .latest
+            .as_ref()
+            .is_none_or(|latest| latest.version == version.version)
+            .then_some(version);
+        let handle = owner.handle.clone();
+        let mut summary = DatasetSummary::new(&owner.did, handle, record, version);
+        summary.locations = locations.to_vec();
+        if let Err(error) = blocking(move || index.remember(vec![summary])).await {
+            tracing::debug!(%error, "could not add to the private index");
+        }
+    }
+
+    async fn forget_private(&self, did: &Did, slug: &Slug) {
+        let (did, slug) = (did.clone(), slug.clone());
+        if let Some(index) = self.private_index() {
+            let _ = blocking(move || index.forget(&did, &slug)).await;
+        }
+    }
+
+    /// The private datasets this computer has seen. `None` without a cache.
+    pub fn private_index(&self) -> Option<PrivateIndex> {
+        self.cache().map(PrivateIndex::of)
     }
 
     async fn version_record(
@@ -457,10 +625,21 @@ impl Client {
         found: &Found<'_>,
         version: u64,
     ) -> Result<Option<VersionRecord>> {
-        let rkey = version_rkey(&found.record.name, version);
+        self.read_version(pds, found.did, &found.record.name, version)
+            .await
+    }
+
+    async fn read_version(
+        &self,
+        pds: &Url,
+        did: &Did,
+        slug: &Slug,
+        version: u64,
+    ) -> Result<Option<VersionRecord>> {
+        let rkey = version_rkey(slug, version);
         let entry = self
             .atproto
-            .get_record(pds, found.did, VERSION_COLLECTION, &rkey)
+            .get_record(pds, did, VERSION_COLLECTION, &rkey)
             .await?;
         entry
             .map(|entry| VersionRecord::parse(entry.value, Some(&rkey)))
@@ -475,7 +654,7 @@ impl Client {
         sha256: Sha256,
         size: Option<u64>,
         private: bool,
-    ) -> Result<(ManifestRef, Manifest)> {
+    ) -> Result<FoundManifest> {
         let visibility = if private {
             Visibility::Private
         } else {
@@ -488,15 +667,14 @@ impl Client {
         };
         let cached = cached.and_then(|bytes| {
             let manifest = Manifest::parse_verified(&bytes, sha256, size).ok()?;
-            Some((bytes.len(), manifest))
+            Some((Bytes::from(bytes), manifest))
         });
-        let (length, manifest) = match cached {
+        let (bytes, manifest) = match cached {
             Some(cached) => cached,
             None => {
                 let (bytes, manifest) = self.fetch_manifest(found, sha256, size).await?;
-                let length = bytes.len();
-                store(&self.ctx.cache, visibility, key, bytes).await;
-                (length, manifest)
+                store(&self.ctx.cache, visibility, key, bytes.clone()).await;
+                (bytes, manifest)
             }
         };
         if manifest.owner != *found.did || manifest.dataset != found.record.name {
@@ -505,13 +683,14 @@ impl Client {
                 manifest.owner, manifest.dataset
             )));
         }
-        Ok((
-            ManifestRef {
+        Ok(FoundManifest {
+            reference: ManifestRef {
                 sha256,
-                size: length as u64,
+                size: bytes.len() as u64,
             },
             manifest,
-        ))
+            bytes,
+        })
     }
 
     async fn fetch_manifest(
@@ -542,8 +721,7 @@ impl Client {
         private: bool,
         record: DatasetRecord,
         version: VersionRecord,
-        manifest: Manifest,
-        manifest_ref: ManifestRef,
+        manifest: FoundManifest,
         sources: Vec<Source>,
         problems: Problems,
     ) -> Dataset {
@@ -554,8 +732,9 @@ impl Client {
             private,
             record,
             version,
-            manifest,
-            manifest_ref,
+            manifest: manifest.manifest,
+            manifest_bytes: manifest.bytes,
+            manifest_ref: manifest.reference,
             sources,
             problems,
         }))

@@ -123,6 +123,42 @@ pub enum Error {
         problems: Vec<LocationProblem>,
     },
 
+    /// The instance or PDS does not accept the token or session (401).
+    #[error("{url} did not accept the sign-in: {message}")]
+    Unauthorized { url: String, message: String },
+
+    /// The token is good but does not allow this (403).
+    #[error("{url} refused: {message}")]
+    Forbidden { url: String, message: String },
+
+    /// The instance's bucket key can only read, so files must already be in the bucket.
+    #[error(
+        "the instance's bucket is read-only, so it takes no uploads; put the files in the bucket \
+         yourself and publish them in place (igloo publish s3://bucket/prefix)"
+    )]
+    ReadOnly,
+
+    /// The instance does not take uploads from this account.
+    #[error("the instance has uploads turned off: {0}")]
+    UploadsOff(String),
+
+    /// Another version was published meanwhile.
+    #[error("another version was published meanwhile; the next version is {expected}")]
+    VersionConflict { expected: u64 },
+
+    /// Any other refusal of an instance's tool API.
+    #[error("{url} answered {status} {code}: {message}")]
+    Instance {
+        url: String,
+        status: u16,
+        code: String,
+        message: String,
+    },
+
+    /// There is no usable sign-in for what was asked.
+    #[error("{0}")]
+    SignIn(String),
+
     #[error("{0}")]
     Unsupported(String),
 
@@ -161,7 +197,9 @@ impl Error {
     pub fn is_transient(&self) -> bool {
         match self {
             Self::Network { .. } => true,
-            Self::Http { status, .. } => matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504),
+            Self::Http { status, .. } | Self::Instance { status, .. } => {
+                matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
+            }
             _ => false,
         }
     }

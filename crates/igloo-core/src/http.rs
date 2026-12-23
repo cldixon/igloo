@@ -1,5 +1,7 @@
 //! The one HTTP client: retries, size limits, URL redaction and transfer counts.
 
+#[cfg(feature = "publish")]
+use std::collections::BTreeMap;
 use std::{
     ops::Range,
     sync::{
@@ -16,7 +18,8 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 
 use crate::error::{Error, Result};
-use crate::record::is_allowed_scheme;
+use crate::manifest::MAX_MANIFEST_BYTES;
+use crate::record::{is_allowed_scheme, is_loopback};
 
 /// The largest JSON answer accepted from an identity or records service.
 pub(crate) const MAX_JSON: u64 = 8 * 1024 * 1024;
@@ -50,36 +53,80 @@ pub struct Transfer {
 #[derive(Clone)]
 pub(crate) struct Http {
     client: reqwest::Client,
+    /// For requests that send much or wait long: no limit on the silence before an answer, and no
+    /// redirects. Every request through it sets its own time limit.
+    patient: reqwest::Client,
     retry: RetryPolicy,
     /// Bounds the requests for file data in flight.
     data: Arc<Semaphore>,
     counts: Arc<(AtomicU64, AtomicU64)>,
+    /// Whether records may send this client to services on this very machine.
+    allow_loopback: bool,
+}
+
+/// `IGLOO_ALLOW_LOOPBACK=1`, for local development.
+pub(crate) fn loopback_from_env() -> bool {
+    std::env::var("IGLOO_ALLOW_LOOPBACK").is_ok_and(|value| matches!(&*value, "1" | "true"))
 }
 
 impl Http {
-    pub fn new(retry: RetryPolicy, concurrency: usize) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("igloo/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
+    pub fn new(retry: RetryPolicy, concurrency: usize, allow_loopback: bool) -> Result<Self> {
+        let failed = |e| Error::Unsupported(format!("could not set up HTTP: {e}"));
+        let builder = || {
+            reqwest::Client::builder()
+                .user_agent(concat!("igloo/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+        };
+        let patient = builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(failed)?;
+        let client = builder()
             // Between reads, so a slow but moving download is fine.
             .read_timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                // A service on this machine may send us to another one; a stranger's may not.
+                let local = allow_loopback || attempt.previous().first().is_some_and(is_loopback);
                 if attempt.previous().len() > 5 {
                     attempt.error("too many redirects")
                 } else if !is_allowed_scheme(attempt.url()) {
                     attempt.error("redirected to a URL that is not https")
+                } else if !local && is_loopback(attempt.url()) {
+                    attempt.error("redirected to this computer")
                 } else {
                     attempt.follow()
                 }
             }))
             .build()
-            .map_err(|e| Error::Unsupported(format!("could not set up HTTP: {e}")))?;
+            .map_err(failed)?;
         Ok(Self {
             client,
+            patient,
             retry,
             data: Arc::new(Semaphore::new(concurrency.max(1))),
             counts: Arc::default(),
+            allow_loopback,
         })
+    }
+
+    /// Check a URL that came from a record or a service rather than from this machine's user.
+    /// Someone else's data must not make this client call services on the user's computer.
+    pub fn check(&self, url: &Url) -> Result<()> {
+        if !self.allow_loopback && is_loopback(url) {
+            return Err(Error::Unsupported(format!(
+                "{} is on this computer; set IGLOO_ALLOW_LOOPBACK=1 to follow such links while \
+                 developing",
+                redact(url)
+            )));
+        }
+        Ok(())
+    }
+
+    /// [`fetchable`] and [`check`](Self::check).
+    pub fn follow(&self, url: &str) -> Result<Url> {
+        let url = fetchable(url)?;
+        self.check(&url)?;
+        Ok(url)
     }
 
     pub fn transfer(&self) -> Transfer {
@@ -132,6 +179,120 @@ impl Http {
             url: redact(url),
             status: status.as_u16(),
             message,
+        })
+    }
+
+    /// Call a JSON API as its user. An answer that is not a success is the inner error.
+    pub async fn api<T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+        authorization: Option<&str>,
+        body: Option<&(impl serde::Serialize + Sync)>,
+    ) -> Result<Result<T, Refusal>> {
+        let mut request = self
+            .patient
+            .request(method, url.clone())
+            .timeout(Duration::from_secs(15 * 60))
+            .header(header::ACCEPT, "application/json");
+        if let Some(authorization) = authorization {
+            request = request.header(header::AUTHORIZATION, authorization);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        self.counts.0.fetch_add(1, Ordering::Relaxed);
+        let response = request.send().await.map_err(|e| network(url, e))?;
+        let status = response.status();
+        let body = self
+            .read_body(response, url, MAX_MANIFEST_BYTES * 4)
+            .await?;
+        if status.is_success() {
+            return parse_json(url, &body).map(Ok);
+        }
+        Ok(Err(Refusal {
+            status: status.as_u16(),
+            error: serde_json::from_slice(&body).ok(),
+        }))
+    }
+
+    /// POST without a body to a service that answers nothing worth reading.
+    #[cfg(feature = "sign-in")]
+    pub async fn post_empty(&self, url: &Url, authorization: &str) -> Result<()> {
+        let request = self
+            .patient
+            .post(url.clone())
+            .timeout(Duration::from_secs(10))
+            .header(header::AUTHORIZATION, authorization);
+        self.send(request, url).await.map(drop)
+    }
+
+    /// Send a request that another library built, and hand it any answer. Follows no redirects.
+    #[cfg(feature = "sign-in")]
+    pub async fn raw(&self, request: http::Request<Vec<u8>>) -> Result<http::Response<Vec<u8>>> {
+        let url = self.follow(&request.uri().to_string())?;
+        let mut request = reqwest::Request::try_from(request).map_err(|e| network(&url, e))?;
+        *request.timeout_mut() = Some(Duration::from_secs(60));
+        self.counts.0.fetch_add(1, Ordering::Relaxed);
+        let response = self
+            .patient
+            .execute(request)
+            .await
+            .map_err(|e| network(&url, e))?;
+        let mut answer = http::Response::builder().status(response.status());
+        for (name, value) in response.headers() {
+            answer = answer.header(name, value);
+        }
+        let body = self.read_body(response, &url, MAX_JSON).await?;
+        answer
+            .body(body.into())
+            .map_err(|e| Error::InvalidResponse {
+                url: redact(&url),
+                reason: e.to_string(),
+            })
+    }
+
+    /// PUT `length` bytes to a signed link and return the ETag. One try.
+    #[cfg(feature = "publish")]
+    pub async fn put(
+        &self,
+        url: &Url,
+        headers: &BTreeMap<String, String>,
+        length: u64,
+        body: reqwest::Body,
+    ) -> Result<Option<String>> {
+        self.counts.0.fetch_add(1, Ordering::Relaxed);
+        // Give up below 50 kB/s, after five minutes at least.
+        let limit = Duration::from_secs(300 + length / 50_000);
+        let mut request = self
+            .patient
+            .put(url.clone())
+            .timeout(limit)
+            .header(header::CONTENT_LENGTH, length);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| network(url, e))?;
+        let status = response.status();
+        if status.is_success() {
+            let etag = response.headers().get(header::ETAG);
+            return Ok(etag.and_then(|v| v.to_str().ok()).map(str::to_owned));
+        }
+        // S3 answers in XML. Only the code is safe to show: the rest can quote the signature.
+        let body = self.read_body(response, url, 64 * 1024).await;
+        let body = String::from_utf8_lossy(&body.unwrap_or_default()).into_owned();
+        let code = body
+            .split_once("<Code>")
+            .and_then(|(_, rest)| rest.split_once("</Code>"))
+            .map(|(code, _)| code.chars().take(100).collect());
+        Err(Error::Http {
+            url: redact(url),
+            status: status.as_u16(),
+            message: code,
         })
     }
 
@@ -270,6 +431,13 @@ impl Download<'_> {
     }
 }
 
+/// How an API said no.
+pub(crate) struct Refusal {
+    pub status: u16,
+    /// Absent when the answer was not in the API's format.
+    pub error: Option<crate::publish::ApiError>,
+}
+
 #[derive(serde::Deserialize)]
 struct ErrorBody {
     error: String,
@@ -294,7 +462,7 @@ fn parse_json<T: DeserializeOwned>(url: &Url, body: &[u8]) -> Result<T> {
 }
 
 /// A URL without its query, which is where signed links keep their signature.
-fn redact(url: &Url) -> String {
+pub(crate) fn redact(url: &Url) -> String {
     let mut url = url.clone();
     url.set_query(None);
     url.set_fragment(None);
@@ -330,10 +498,11 @@ fn jitter(delay: Duration) -> Duration {
     delay.mul_f64(0.5 + f64::from(nanos % 1000) / 2000.0)
 }
 
-/// Parse a URL this client may fetch: https, or http on this machine.
+/// Parse a URL the user chose: https, or http on this machine. For any other, see [`Http::follow`].
 pub(crate) fn fetchable(url: &str) -> Result<Url> {
     let invalid = |reason: &str| Error::InvalidUrl {
-        url: url.into(),
+        // It may be a signed link.
+        url: url.split(['?', '#']).next().unwrap_or_default().into(),
         reason: reason.into(),
     };
     let url = Url::parse(url).map_err(|e| invalid(&e.to_string()))?;

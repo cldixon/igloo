@@ -4,7 +4,10 @@ use std::{
     fs::File,
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicI64, Ordering::Relaxed},
+    },
 };
 
 use bytes::{Bytes, BytesMut};
@@ -13,13 +16,14 @@ use positioned_io::{ReadAt, WriteAt};
 use tokio::sync::{OnceCell, RwLock};
 
 use crate::cache::{Cache, CacheKey, Visibility};
-use crate::error::{Error, LocationProblem, Result};
+use crate::error::{Error, LocationProblem, ProblemKind, Result};
 use crate::hash::{Blake3, Sha256, Sha256Hasher, VerifiedOutboard, blocking};
 use crate::http::Http;
 use crate::location::{Part, Source};
 use crate::manifest::{FileEntry, Manifest};
 use crate::name::{Did, Handle, Name, Slug};
-use crate::record::{DatasetRecord, ManifestRef, VersionRecord};
+use crate::progress::{Progress, Stage};
+use crate::record::{DatasetRecord, Location, ManifestRef, VersionRecord};
 
 /// Files from this size on are downloaded in parallel pieces.
 const PARALLEL_FROM: u64 = 16 * 1024 * 1024;
@@ -56,6 +60,7 @@ pub(crate) struct Inner {
     pub record: DatasetRecord,
     pub version: VersionRecord,
     pub manifest: Manifest,
+    pub manifest_bytes: Bytes,
     pub manifest_ref: ManifestRef,
     pub sources: Vec<Source>,
     pub problems: Problems,
@@ -84,6 +89,18 @@ impl Problems {
             }
         }
         problem
+    }
+
+    /// Remember a location that cannot be used at all.
+    pub fn skipped(&self, location: &str, error: &Error) {
+        tracing::warn!(%error, "skipping a location");
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(LocationProblem {
+            location: location.into(),
+            what: "every file".into(),
+            kind: ProblemKind::Unavailable,
+            message: error.to_string(),
+        });
     }
 
     fn list(&self) -> Vec<LocationProblem> {
@@ -134,9 +151,15 @@ impl<'a> Attempts<'a> {
 
     /// The error to report once there are no sources left.
     pub fn exhausted(self) -> Error {
+        let problems = if self.failed.is_empty() {
+            // Nothing to try: say why each location was skipped.
+            self.problems.list()
+        } else {
+            self.failed
+        };
         Error::AllLocationsFailed {
             what: self.what,
-            problems: self.failed,
+            problems,
         }
     }
 }
@@ -203,6 +226,11 @@ impl Dataset {
         &self.0.manifest
     }
 
+    /// The manifest exactly as published. These bytes hash to [`manifest_ref`](Self::manifest_ref).
+    pub fn manifest_bytes(&self) -> &Bytes {
+        &self.0.manifest_bytes
+    }
+
     pub fn manifest_ref(&self) -> ManifestRef {
         self.0.manifest_ref
     }
@@ -237,6 +265,7 @@ impl Dataset {
             options,
             outboard: Arc::default(),
             whole: Arc::default(),
+            progress: Arc::new(()),
         }
     }
 
@@ -246,9 +275,35 @@ impl Dataset {
     /// Files that are already there with the right contents are kept, so an interrupted download
     /// can be continued by calling this again.
     pub async fn fetch_all(&self, dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
-        let dir = dir.as_ref();
+        let all = (0..self.files().len()).collect();
+        self.fetch_indices(all, dir.as_ref(), Arc::new(())).await
+    }
+
+    /// [`fetch_all`](Self::fetch_all) for some files, by their paths, with progress.
+    pub async fn fetch(
+        &self,
+        paths: &[&str],
+        dir: impl AsRef<Path>,
+        progress: Arc<dyn Progress>,
+    ) -> Result<Vec<PathBuf>> {
+        let indices = paths
+            .iter()
+            .map(|path| self.open(path).map(|file| file.index))
+            .collect::<Result<_>>()?;
+        self.fetch_indices(indices, dir.as_ref(), progress).await
+    }
+
+    async fn fetch_indices(
+        &self,
+        indices: Vec<usize>,
+        dir: &Path,
+        progress: Arc<dyn Progress>,
+    ) -> Result<Vec<PathBuf>> {
+        let total = indices.iter().map(|index| self.files()[*index].size).sum();
+        progress.start(Stage::Downloading, total);
         let first = Attempts::new(&self.0.sources, &self.0.problems, "links").next();
-        if let Some(first) = first
+        if indices.len() > 1
+            && let Some(first) = first
             && let Err(error) = first
                 .prepare(&self.0.manifest_ref.sha256, self.files())
                 .await
@@ -256,30 +311,127 @@ impl Dataset {
             // Each file asks again and falls back to other locations by itself.
             tracing::debug!(%error, "could not get links ahead of time");
         }
-        let targets: Vec<_> = self
-            .files()
+        let targets: Vec<_> = indices
             .iter()
-            .map(|file| local_path(dir, &file.path))
+            .map(|index| local_path(dir, &self.files()[*index].path))
             .collect::<Result<_>>()?;
         // Made one at a time: a dataset may have 100,000 files.
         let downloads = targets
             .clone()
             .into_iter()
-            .enumerate()
-            .map(|(index, target)| {
+            .zip(indices)
+            .map(|(target, index)| {
                 let file = self.file_at(index, ReadOptions::default());
-                download(file, target)
+                download(file, target, progress.clone())
             });
-        stream::iter(downloads)
+        let result = stream::iter(downloads)
             .buffered(FILES_AT_ONCE)
             .try_collect::<()>()
-            .await?;
-        Ok(targets)
+            .await;
+        progress.finish();
+        result.map(|()| targets)
     }
 }
 
-async fn download(file: DatasetFile, target: PathBuf) -> Result<()> {
-    file.download_to(target).await
+/// What one location really serves. See [`Dataset::check_locations`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocationReport {
+    pub location: Location,
+    /// Files that arrived whole with the right contents.
+    pub good_files: u64,
+    pub problems: Vec<LocationProblem>,
+}
+
+impl Dataset {
+    /// Download everything from every location and compare it with the manifest. Keeps nothing.
+    /// Locations that had to be skipped are in [`problems`](Self::problems) only.
+    pub async fn check_locations(
+        &self,
+        progress: Arc<dyn Progress>,
+    ) -> Result<Vec<LocationReport>> {
+        let inner = &self.0;
+        let each: u64 = self.files().iter().map(|file| file.size).sum();
+        progress.start(Stage::Downloading, each * inner.sources.len() as u64);
+        let mut reports = Vec::new();
+        for source in &inner.sources {
+            let mut problems = Vec::new();
+            let mut problem = |what: &str, error: &Error| {
+                problems.push(LocationProblem {
+                    location: source.location.url().into(),
+                    what: what.into(),
+                    kind: error.problem_kind(),
+                    message: error.to_string(),
+                });
+            };
+            let ManifestRef { sha256, size } = inner.manifest_ref;
+            let manifest = source.manifest(&inner.ctx.http, &sha256, size).await;
+            if let Err(error) =
+                manifest.and_then(|bytes| Manifest::parse_verified(&bytes, sha256, Some(size)))
+            {
+                problem("manifest", &error);
+            }
+            if let Err(error) = source.prepare(&sha256, self.files()).await {
+                tracing::debug!(%error, "could not get links ahead of time");
+            }
+            let checks: Vec<_> = (0..self.files().len())
+                .map(|index| {
+                    let file = self.file_at(index, ReadOptions::default());
+                    async move {
+                        let result = file.check_at(source).await;
+                        (index, result)
+                    }
+                })
+                .collect();
+            let mut checks = stream::iter(checks).buffered(FILES_AT_ONCE);
+            let mut good_files = 0;
+            while let Some((index, result)) = checks.next().await {
+                let file = &self.files()[index];
+                progress.advance(file.size as i64);
+                match result {
+                    Ok(()) => good_files += 1,
+                    Err(error @ Error::Io(_)) => return Err(error),
+                    Err(error) => problem(&file.path, &error),
+                }
+            }
+            reports.push(LocationReport {
+                location: source.location.clone(),
+                good_files,
+                problems,
+            });
+        }
+        progress.finish();
+        Ok(reports)
+    }
+}
+
+async fn download(
+    mut file: DatasetFile,
+    target: PathBuf,
+    progress: Arc<dyn Progress>,
+) -> Result<()> {
+    let counter = Arc::new(Counter {
+        progress,
+        seen: AtomicI64::new(0),
+    });
+    file.progress = counter.clone();
+    file.download_to(target).await?;
+    // Nothing was fetched if it was there already, and too much if a location failed halfway.
+    let seen = counter.seen.load(Relaxed);
+    counter.advance(file.size() as i64 - seen);
+    Ok(())
+}
+
+/// Passes on progress and remembers how much there was.
+struct Counter {
+    progress: Arc<dyn Progress>,
+    seen: AtomicI64,
+}
+
+impl Progress for Counter {
+    fn advance(&self, bytes: i64) {
+        self.seen.fetch_add(bytes, Relaxed);
+        self.progress.advance(bytes);
+    }
 }
 
 /// Where a file of a dataset goes below `dir`. Manifest paths are already free of `..`, but not of
@@ -303,6 +455,7 @@ pub struct DatasetFile {
     options: ReadOptions,
     outboard: Arc<OnceCell<Arc<VerifiedOutboard>>>,
     whole: Arc<OnceCell<Arc<File>>>,
+    progress: Arc<dyn Progress>,
 }
 
 impl std::fmt::Debug for DatasetFile {
@@ -531,7 +684,7 @@ impl DatasetFile {
 
     /// Fill `target`, which must be empty, with the whole file and check its sha256.
     async fn fetch_whole(&self, target: Arc<File>) -> Result<()> {
-        let target = Target::new(target);
+        let target = Target::new(target, self.progress.clone());
         let (size, expected) = (self.size(), self.entry().sha256);
         let mismatch =
             || Error::verification(&self.entry().path, "its sha256 does not match the manifest");
@@ -572,6 +725,29 @@ impl DatasetFile {
             }
         }
         Err(attempts.exhausted())
+    }
+
+    /// Whether a location serves this file, and its outboard, as the manifest says.
+    async fn check_at(&self, source: &Source) -> Result<()> {
+        let file = blocking(|| Ok(tempfile::tempfile()?)).await?;
+        let target = Target::new(Arc::new(file), self.progress.clone());
+        if self.size() == 0 {
+            // Nothing to range over, but it has to be there.
+            self.stream_from(source, &target).await?;
+        } else if self.fetch_whole_from(source, &target).await? != self.entry().sha256 {
+            return Err(Error::verification(
+                &self.entry().path,
+                "its sha256 does not match the manifest",
+            ));
+        }
+        if let Some((root, reference)) = self.entry().partial() {
+            let get = Get::Whole {
+                limit: reference.size,
+            };
+            let bytes = self.fetch(source, Part::Outboard, get).await?;
+            VerifiedOutboard::new(root, self.size(), &bytes)?;
+        }
+        Ok(())
     }
 
     async fn copy_segment(
@@ -876,18 +1052,21 @@ async fn read_local(file: Arc<File>, ranges: Vec<Range<u64>>) -> Result<Vec<Byte
 struct Target {
     file: Arc<File>,
     writing: Arc<RwLock<()>>,
+    progress: Arc<dyn Progress>,
 }
 
 impl Target {
-    fn new(file: Arc<File>) -> Self {
+    fn new(file: Arc<File>, progress: Arc<dyn Progress>) -> Self {
         Self {
             file,
             writing: Arc::default(),
+            progress,
         }
     }
 
     async fn write(&self, offset: u64, bytes: Bytes) -> Result<()> {
         let guard = self.writing.clone().read_owned().await;
+        self.progress.advance(bytes.len() as i64);
         let file = self.file.clone();
         blocking(move || {
             let _guard = guard;

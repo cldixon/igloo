@@ -248,6 +248,47 @@ pub fn hash_reader(mut reader: impl Read, size: u64) -> io::Result<FileHashes> {
     })
 }
 
+/// Read once and hand everything read to two readers: `main` decides how far to read, and `side`
+/// runs on its own thread and may stop early. `None` if `side` panicked.
+#[cfg(feature = "publish")]
+pub(crate) fn tee<R: Read, A, B: Send>(
+    reader: R,
+    main: impl FnOnce(Tee<R>) -> io::Result<A>,
+    side: impl FnOnce(&mut dyn Read) -> B + Send,
+) -> io::Result<(A, Option<B>)> {
+    std::thread::scope(|scope| {
+        let (send, receive) = mpsc::sync_channel::<Arc<[u8]>>(4);
+        let side = scope.spawn(move || side(&mut BlockReader::new(receive)));
+        // The channel closes when `main` drops its reader.
+        let result = main(Tee {
+            reader,
+            side: Some(send),
+        });
+        let side = side.join().ok();
+        Ok((result?, side))
+    })
+}
+
+#[cfg(feature = "publish")]
+pub(crate) struct Tee<R> {
+    reader: R,
+    side: Option<mpsc::SyncSender<Arc<[u8]>>>,
+}
+
+#[cfg(feature = "publish")]
+impl<R: Read> Read for Tee<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let n = self.reader.read(buffer)?;
+        if n > 0
+            && let Some(side) = &self.side
+            && side.send(buffer[..n].into()).is_err()
+        {
+            self.side = None;
+        }
+        Ok(n)
+    }
+}
+
 fn blake3_outboard(data: impl Read, size: u64) -> io::Result<(Blake3, Vec<u8>)> {
     let tree = BaoTree::new(size, BLOCK_SIZE);
     let bytes = usize::try_from(tree.outboard_size()).map_err(io::Error::other)?;

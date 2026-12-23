@@ -19,15 +19,39 @@ arrow = [
   "dep:object_store",
   "dep:parquet",
 ]
+# Publishing: walk, hash and measure files, then upload them through an instance.
+publish = ["arrow", "dep:csv", "dep:ignore"]
+# Work on a bucket with the caller's own credentials: publish files in place, and mirror.
+s3 = ["publish", "object_store/aws"]
+# Saved sign-ins, to read private datasets.
+sign-in = [
+  "dep:atrium-api",
+  "dep:atrium-common",
+  "dep:atrium-identity",
+  "dep:atrium-oauth",
+  "dep:base64",
+  "dep:http",
+  "dep:keyring",
+  "tokio/net",
+]
 
 [dependencies]
 async-trait.workspace = true
+atrium-api = { workspace = true, optional = true }
+atrium-common = { workspace = true, optional = true }
+atrium-identity = { workspace = true, optional = true }
+atrium-oauth = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 bao-tree.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+csv = { workspace = true, optional = true }
 dirs = "6"
+ignore = { workspace = true, optional = true }
 futures.workspace = true
+http = { workspace = true, optional = true }
+keyring = { workspace = true, optional = true }
 positioned-io.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -50,3 +74,11 @@ parquet = { workspace = true, optional = true }
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+
+[[test]]
+name = "publishing"
+required-features = ["s3"]
+
+[[test]]
+name = "signing_in"
+required-features = ["publish", "sign-in"]

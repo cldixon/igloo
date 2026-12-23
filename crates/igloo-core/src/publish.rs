@@ -1,13 +1,40 @@
-//! Request and response shapes of the instance API for tools (spec section 5).
+//! Publishing: the instance API for tools (spec section 5), and everything around it.
 //!
-//! Only the shapes for now; the client that hashes, uploads and publishes comes next.
+//! - The request and response shapes, and [`InstanceClient`], which speaks them with a publishing
+//!   token.
+//! - With the cargo feature `publish`: [`plan`] finds, hashes and measures local files, and
+//!   [`InstanceClient::publish_plan`] uploads what is new and publishes a version.
+//! - With `s3`: [`crate::bucket`] does the same for files that are already in the bucket.
+
+#[cfg(feature = "publish")]
+pub mod measure;
+#[cfg(feature = "publish")]
+pub mod planning;
+
+mod instance;
+#[cfg(feature = "publish")]
+mod run;
+#[cfg(feature = "publish")]
+mod upload;
+
+pub use instance::{InstanceClient, TOKEN_PREFIX};
+#[cfg(feature = "publish")]
+pub use planning::{
+    IGNORE_FILE, LOCAL_MANIFEST, Plan, PlanOptions, PlanSummary, PlannedFile, Skipped, plan,
+};
+#[cfg(feature = "publish")]
+pub use run::{Details, Published, Target};
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::hash::{Blake3, Sha256};
 use crate::name::{Did, Handle, Name, Slug};
-use crate::record::{Location, ManifestRef, Timestamp, check_meta};
+use crate::record::{
+    DatasetRecord, Location, ManifestRef, Timestamp, check_meta, known_locations, present,
+};
 
 /// What a publishing token may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -23,10 +50,15 @@ pub enum Action {
 #[serde(rename_all = "camelCase")]
 pub struct WhoAmI {
     pub owner: Did,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub handle: Option<Handle>,
     pub token: TokenInfo,
     pub read_only: bool,
+    #[serde(deserialize_with = "known_locations")]
     pub locations: Vec<Location>,
 }
 
@@ -37,7 +69,11 @@ pub struct TokenInfo {
     /// Dataset names, or `["*"]`.
     pub datasets: Vec<String>,
     pub actions: Vec<Action>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub expires_at: Option<Timestamp>,
 }
 
@@ -69,10 +105,21 @@ pub struct UploadTarget {
     /// Already in the bucket; nothing to upload.
     pub exists: bool,
     /// Signed PUT link for the whole object.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub url: Option<String>,
+    /// Goes with `url`: headers the PUT must send unchanged.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
     /// Instead of `url`, for objects over 64 MiB.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub upload: Option<MultipartUpload>,
 }
 
@@ -93,6 +140,7 @@ pub struct PartTarget {
 /// `POST /uploads/complete`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompleteUpload {
+    pub dataset: Slug,
     pub key: String,
     pub id: String,
     pub parts: Vec<CompletedPart>,
@@ -107,15 +155,35 @@ pub struct CompletedPart {
 /// The descriptive fields of a dataset record.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Meta {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub license: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub readme: Option<String>,
 }
 
@@ -142,9 +210,17 @@ pub struct PublishRequest {
     pub dataset: Slug,
     pub private: bool,
     pub manifest: ManifestRef,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub meta: Option<Meta>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub note: Option<String>,
 }
 
@@ -166,7 +242,11 @@ impl PublishResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NextVersion {
     pub version: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub previous: Option<PreviousVersion>,
 }
 
@@ -175,7 +255,42 @@ pub struct PreviousVersion {
     pub manifest: ManifestRef,
 }
 
-/// `GET /members`, and the answer of `POST /members`.
+/// `GET /datasets`: everything the owner has, public and private.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnedDatasets {
+    pub datasets: Vec<OwnedDataset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnedDataset {
+    pub dataset: DatasetRecord,
+    pub private: bool,
+}
+
+/// Answer of `POST /uploads/complete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletedUpload {
+    pub key: String,
+}
+
+/// Answer of `POST /members`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembersUpdate {
+    pub members: Vec<Member>,
+    pub limits: MemberLimits,
+}
+
+/// How long someone just removed can still use what they already have. New links stop at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberLimits {
+    /// Signed links already handed out.
+    pub link_seconds: u64,
+    /// The dataset's records.
+    pub record_seconds: u64,
+}
+
+/// `GET /members`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Members {
     pub members: Vec<Member>,
@@ -184,7 +299,11 @@ pub struct Members {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     pub did: Did,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub handle: Option<Handle>,
 }
 
@@ -206,7 +325,11 @@ pub struct ApiError {
     #[serde(default)]
     pub message: String,
     /// The version number to use instead, with `VersionConflict`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub expected: Option<u64>,
 }
 
@@ -228,7 +351,7 @@ mod tests {
 
         let targets = json!({ "objects": [
             { "key": "k", "exists": true },
-            { "key": "k", "exists": false, "url": "https://a.com" },
+            { "key": "k", "exists": false, "url": "https://a.com", "headers": { "a": "b" } },
             { "key": "k", "exists": false, "upload":
                 { "id": "i", "partSize": 5, "parts": [{ "n": 1, "url": "https://a.com" }] } },
         ]});

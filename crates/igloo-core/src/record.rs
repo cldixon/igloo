@@ -3,7 +3,7 @@
 //! Parse untrusted JSON with [`Record::parse`]; it checks everything the spec says. Unknown fields
 //! are ignored. Times are kept as written.
 
-use std::{collections::HashSet, fmt, marker::PhantomData, str::FromStr};
+use std::{fmt, marker::PhantomData, str::FromStr};
 
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -30,6 +30,15 @@ pub const VERSION_COLLECTION: &str = concat!(namespace!(), ".version");
 pub const INSTANCE_COLLECTION: &str = concat!(namespace!(), ".instance");
 /// The main site's "look at this record again" XRPC procedure.
 pub const NOTIFY_RECORD: &str = concat!(namespace!(), ".notifyRecord");
+
+/// The OAuth scope that lets a client ask for access to datasets others shared with its user.
+pub const READER_SCOPE: &str = concat!(
+    "space:",
+    namespace!(),
+    ".dataset?authority=*&collection=",
+    namespace!(),
+    ".dataset&action=read"
+);
 
 /// A record of one of Igloo's collections.
 pub trait Record: Serialize + de::DeserializeOwned {
@@ -171,6 +180,37 @@ pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
+/// Reads a list of locations, leaving out those of a type this version does not know. One of a
+/// known type that is wrong is still an error.
+pub(crate) fn known_locations<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Location>, D::Error> {
+    #[derive(Deserialize)]
+    struct Head {
+        r#type: String,
+    }
+    let all = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    if all.len() > MAX_LOCATIONS {
+        return Err(de::Error::custom(format!(
+            "it has {} locations, at most {MAX_LOCATIONS}",
+            all.len()
+        )));
+    }
+    let mut known = Vec::with_capacity(all.len());
+    for value in all {
+        let head = Head::deserialize(&value).map_err(de::Error::custom)?;
+        if matches!(head.r#type.as_str(), "https" | "gate") {
+            let location: Location = serde_json::from_value(value).map_err(de::Error::custom)?;
+            location.check().map_err(de::Error::custom)?;
+            known.push(location);
+        }
+    }
+    Ok(known)
+}
+
+/// The most locations a dataset record may have, counting those of an unknown type.
+const MAX_LOCATIONS: usize = 16;
+
 /// A place that may have a dataset's bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -227,6 +267,23 @@ pub(crate) fn is_allowed_scheme(url: &Url) -> bool {
     }
 }
 
+/// Whether a URL points at this very machine, over any scheme.
+pub(crate) fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+        }
+        None => false,
+    }
+}
+
 /// Names a manifest by its hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ManifestRef {
@@ -277,7 +334,8 @@ pub struct DatasetRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub readme: Option<String>,
-    /// In order of preference.
+    /// In order of preference. Those of a type this version does not know are left out.
+    #[serde(deserialize_with = "known_locations")]
     pub locations: Vec<Location>,
     #[serde(
         default,
@@ -309,12 +367,10 @@ impl Record for DatasetRecord {
             &self.tags,
             self.readme.as_deref(),
         )?;
-        if !(1..=16).contains(&self.locations.len()) {
-            return Err(format!(
-                "it has {} locations, expected 1 to 16",
-                self.locations.len()
-            ));
+        if self.locations.is_empty() {
+            return Err("it has no location of a type this software knows".into());
         }
+        check_count("locations", self.locations.len(), MAX_LOCATIONS)?;
         self.locations.iter().try_for_each(Location::check)?;
         if let Some(latest) = &self.latest {
             check_version(latest.version)?;
@@ -395,9 +451,6 @@ impl Record for VersionRecord {
         check_integer("bytes", self.bytes)?;
         check_integer("rows", self.rows.unwrap_or(0))?;
         check_count("formats", self.formats.len(), 16)?;
-        if self.formats.iter().collect::<HashSet<_>>().len() != self.formats.len() {
-            return Err("formats has duplicates".into());
-        }
         check_count("columns", self.columns.len(), 200)?;
         check_chars("note", self.note.as_deref(), 1000)
     }
@@ -543,6 +596,12 @@ mod tests {
             // What we write is what was read, minus fields we do not know.
             let mut known = value.clone();
             known.as_object_mut().unwrap().remove("futureField");
+            if let Some(locations) = known["locations"].as_array_mut() {
+                locations.retain(|l| l["type"] == "https" || l["type"] == "gate");
+            }
+            if known["locations"].is_null() {
+                known.as_object_mut().unwrap().remove("locations");
+            }
             assert_eq!(serde_json::to_value(&record).unwrap(), known);
             assert!(R::parse(value.clone(), Some("other")).is_err());
         }
@@ -568,6 +627,9 @@ mod tests {
             serde_json::from_str(include_str!("../../../spec/fixtures/records.json")).unwrap();
         cases::<DatasetRecord>(&fixtures["dataset"]);
         cases::<VersionRecord>(&fixtures["version"]);
+        if !fixtures["instance"].is_null() {
+            cases::<InstanceRecord>(&fixtures["instance"]);
+        }
     }
 
     #[test]
@@ -612,6 +674,24 @@ mod tests {
         assert!(dataset(json!({ "title": "é".repeat(200) })).is_ok());
         assert!(dataset(json!({ "readme": "é".repeat(25_001) })).is_err());
         assert!(dataset(json!({ "createdAt": "2026-10-02 18:12:00Z" })).is_err());
+    }
+
+    #[test]
+    fn loopback() {
+        for (url, expected) in [
+            ("http://localhost:3000", true),
+            ("https://localhost", true),
+            ("https://a.localhost.", true),
+            ("http://127.0.0.1", true),
+            ("https://127.8.8.8/x", true),
+            ("https://0.0.0.0", true),
+            ("https://[::1]", true),
+            ("https://[::ffff:127.0.0.1]", true),
+            ("https://localhost.example.com", false),
+            ("https://1.1.1.1", false),
+        ] {
+            assert_eq!(is_loopback(&Url::parse(url).unwrap()), expected, "{url}");
+        }
     }
 
     #[test]

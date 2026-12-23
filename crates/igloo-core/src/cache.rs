@@ -29,7 +29,7 @@ pub enum Visibility {
 }
 
 impl Visibility {
-    fn directory(self) -> &'static str {
+    pub(crate) fn directory(self) -> &'static str {
         match self {
             Self::Public => "public",
             Self::Private => "private",

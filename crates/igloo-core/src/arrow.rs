@@ -168,7 +168,7 @@ impl DatasetFile {
             Some(Format::Tsv) => self.scan_csv(b'\t', options).await,
             Some(Format::Jsonl) => self.scan_jsonl(options).await,
             Some(Format::Arrow) => self.scan_ipc(options).await,
-            Some(Format::Json) | None => Err(Error::Unsupported(format!(
+            Some(_) | None => Err(Error::Unsupported(format!(
                 "{} cannot be read as a table: only parquet, csv, tsv, jsonl and arrow can",
                 self.entry().path
             ))),
