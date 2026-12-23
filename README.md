@@ -25,17 +25,17 @@ Identity is your AT Protocol account (Bluesky or any PDS), so there are no igloo
 
 ## Run your own
 
-You need [Bun](https://bun.sh) and a [Cloudflare](https://cloudflare.com) account (the free plan works).
+An instance is one server and one private S3-compatible bucket (Cloudflare R2, AWS S3, Railway, MinIO and others). It is set up with environment variables only; [docs/spec/format.md](docs/spec/format.md), section 7, lists them. Its database is one SQLite file under `IGLOO_DATA_DIR`, and everything published can be rebuilt from your account and your bucket if it is lost.
 
 ```bash
-bun create igloo my-igloo
+bun install
+bun run --cwd instance build    # the pages
+IGLOO_PUBLIC_URL=https://data.example.com IGLOO_SECRET=... IGLOO_S3_BUCKET=... bun instance/src/server.ts
 ```
 
-That signs you in to Cloudflare, asks for a Worker name, an R2 bucket, a title and an optional custom domain, and deploys. Open `/admin` on your instance and sign in with your AT Protocol handle and the setup code it printed. That account becomes the owner.
+Open `/admin`, sign in with your AT Protocol handle and enter the setup code from the server's log. That account becomes the owner.
 
-`my-igloo` is your instance: its settings (`igloo.config.json`) plus a dependency on [`@igloo-data/instance`](https://www.npmjs.com/package/@igloo-data/instance). Keep it as a git repo. To update igloo, run `bun update @igloo-data/instance && bun run deploy`. **Example:** [cldixon/cldixon-igloo](https://github.com/cldixon/cldixon-igloo) deploys [data.cldixon.dev](https://data.cldixon.dev).
-
-Then, in the admin panel: create a data dir, add files, write a README, pick a license, and **Publish**. It shows up on the [feed](https://igloo.cldixon.dev) within seconds.
+To try it with a bucket and accounts on your own machine: `bun run --cwd instance dev --local`.
 
 ## Status
 
@@ -43,12 +43,12 @@ This is a working prototype. Records use the `dev.cldixon.igloo.*` namespace and
 
 ## This repo
 
-| Path                    | What                                                                                |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `instance/`             | The instance Worker and its UI, released as `@igloo-data/instance`                  |
-| `appview/`              | The AppView Worker                                                                  |
-| `packages/`             | The lexicon, shared Worker plumbing, the in-browser query panel, and `create-igloo` |
-| `cli/`, `skills/igloo/` | A Go CLI and an agent skill                                                         |
+| Path                    | What                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `instance/`             | The instance server and its pages ([API](instance/docs/console-api.md), [gate](instance/src/gate/README.md)) |
+| `appview/`              | The AppView Worker                                                                                           |
+| `packages/`             | The lexicon, storage, Spaces, shared server plumbing and the in-browser query panel                          |
+| `cli/`, `skills/igloo/` | A Go CLI and an agent skill                                                                                  |
 
 ```bash
 bun install && bun run check   # everything CI runs
