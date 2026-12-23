@@ -9,6 +9,7 @@ const schemas: Record<string, z.ZodType> = {
   "gate.links.request": api.linksRequest,
   "gate.links.all.request": api.linksRequest,
   "gate.links.response": api.linksResponse,
+  "gate.links.truncated.response": api.linksResponse,
   "gate.error.response": api.gateError,
   "gate.dataset.response": api.gateDatasetResponse,
   "tools.whoami.response": api.whoamiResponse,
@@ -57,6 +58,14 @@ test("links request: a path list, or * for everything", () => {
   expect(ok({ owner: "cldixon.com" })).toBe(false);
 });
 
+test("handles come out lowercase", () => {
+  const did = "did:plc:ewvi7nxzyoun6zhxrhs64oiz";
+  expect(api.member.parse({ did, handle: "Maya.Example.COM" }).handle).toBe("maya.example.com");
+  const change = api.updateMembersRequest.parse({ dataset: "usbr", add: ["Lab.EDU", did] });
+  expect(change.add).toEqual(["lab.edu", did]);
+  expect(api.searchQuery.parse({ owner: "Lab.EDU" }).owner).toBe("lab.edu");
+});
+
 test("token datasets are slugs, or only *", () => {
   const ok = (datasets: unknown) => api.tokenDatasets.safeParse(datasets).success;
   expect(ok(["*"])).toBe(true);
@@ -76,6 +85,8 @@ test("an upload target has a link exactly when the object is missing", () => {
   expect(ok({ exists: true, url })).toBe(false);
   expect(ok({ exists: false })).toBe(false);
   expect(ok({ exists: false, url })).toBe(true);
+  expect(ok({ exists: false, url, headers: { a: "b" } })).toBe(true);
+  expect(ok({ exists: true, headers: { a: "b" } })).toBe(false);
 });
 
 test("search query strings", () => {
@@ -87,7 +98,7 @@ test("search query strings", () => {
     owner: "cldixon.com",
   });
   expect(parse("").data).toEqual({});
-  for (const bad of ["limit=0", "limit=101", "limit=x", "format=xls", "owner=someone"]) {
+  for (const bad of ["limit=0", "limit=101", "limit=x", "format=x-l", "owner=someone"]) {
     expect(parse(bad).success).toBe(false);
   }
 });

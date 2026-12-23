@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import invalid from "../../../spec/fixtures/manifest.invalid.json";
+import lenient from "../../../spec/fixtures/manifest.lenient.json";
 import serialize from "../../../spec/fixtures/manifest.serialize.json";
 import records from "../../../spec/fixtures/records.json";
 import {
@@ -12,9 +13,11 @@ import {
   manifestSha256,
   manifestUrl,
   outboardKey,
+  outboardSize,
   parseManifest,
   serializeManifest,
   summarizeVersion,
+  usableOutboard,
   validateManifest,
   type Manifest,
 } from "./manifest.ts";
@@ -58,6 +61,20 @@ test.each(invalid.map(({ why, manifest }) => [why, manifest] as const))("rejects
   expect(parseManifest(new TextEncoder().encode(JSON.stringify(m))).ok).toBe(false);
 });
 
+test.each(lenient.map((c) => [c.why, c] as const))("accepts: %s", (_, c) => {
+  const result = validateManifest(c.manifest);
+  if (!result.ok) throw new Error(result.errors.join());
+  const [file] = result.value.files;
+  expect(usableOutboard(file!)).toEqual(
+    c.usableOutboard ? { ...file!.outboard!, blake3: file!.blake3! } : null,
+  );
+});
+
+test("outboardSize", () => {
+  const sizes = [0, 1, 65_536, 65_537, 131_072, 131_073].map(outboardSize);
+  expect(sizes).toEqual([0, 0, 0, 64, 64, 128]);
+});
+
 describe.each(serialize.map((c) => [c.why, c] as const))("writes: %s", (_, expected) => {
   const manifest = expected.manifest as Manifest;
   const written = serializeManifest(manifest);
@@ -94,6 +111,15 @@ describe("limits and malformed input", () => {
     expect(change({ schema: schema(2001) }).ok).toBe(false);
     const wide = change({ schema: schema(2000) });
     expect(wide.ok && summarizeVersion(wide.value).columns).toEqual(schema(200));
+  });
+
+  test("a summary keeps 16 formats, so its record stays valid", () => {
+    const manifest = parsed();
+    const files = Array.from({ length: 17 }, (_, i) => ({
+      ...manifest.files[0]!,
+      format: `f${i}`,
+    }));
+    expect(summarizeVersion({ ...manifest, files }).formats).toHaveLength(16);
   });
 
   test("100,000 files at most", () => {

@@ -7,7 +7,7 @@ export type Ref =
   { kind: "latest" } | { kind: "version"; version: number } | { kind: "manifest"; sha256: string };
 
 export type DatasetName = {
-  /** A handle or a DID. */
+  /** A handle, always lowercase once parsed, or a DID. */
   authority: string;
   dataset: string;
   ref: Ref;
@@ -18,6 +18,12 @@ const HANDLE_PATTERN =
 
 export function isHandle(value: string): boolean {
   return value.length <= 253 && HANDLE_PATTERN.test(value);
+}
+
+/** A DID as it is, or a handle in lowercase (handles are case-insensitive). Null for neither. */
+export function parseAuthority(value: string): string | null {
+  if (isDid(value)) return value;
+  return isHandle(value) ? value.toLowerCase() : null;
 }
 
 /** Parse `latest`, a version number or `sha256:<hex>`. Returns null for anything else. */
@@ -47,14 +53,12 @@ export function validateName(input: string): ValidationResult<DatasetName> {
   const fail = (error: string) => ({ ok: false as const, errors: [error] });
   const slash = input.indexOf("/");
   if (slash === -1) return fail("name: expected <handle or DID>/<dataset>");
-  const authority = input.slice(0, slash);
+  const authority = parseAuthority(input.slice(0, slash));
   const rest = input.slice(slash + 1);
   const at = rest.indexOf("@");
   const dataset = at === -1 ? rest : rest.slice(0, at);
   const ref = at === -1 ? { kind: "latest" as const } : parseRef(rest.slice(at + 1));
-  if (!isDid(authority) && !isHandle(authority)) {
-    return fail("authority: expected a handle or a DID");
-  }
+  if (authority === null) return fail("authority: expected a handle or a DID");
   if (!isSlug(dataset)) return fail("dataset: expected a dataset slug");
   if (!ref) return fail("ref: expected latest, a version number or sha256:<64 hex>");
   return { ok: true, value: { authority, dataset, ref } };
@@ -66,7 +70,7 @@ export function parseName(input: string): DatasetName | null {
   return result.ok ? result.value : null;
 }
 
-/** The inverse of parseName. `latest` is the default, so it is left out. */
+/** Write a name. `latest` is the default, so it is left out. */
 export function formatName({ authority, dataset, ref }: DatasetName): string {
   const base = `${authority}/${dataset}`;
   return ref.kind === "latest" ? base : `${base}@${formatRef(ref)}`;

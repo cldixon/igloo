@@ -43,7 +43,7 @@
           "formats": {
             "type": "array",
             "maxLength": 16,
-            "description": "The distinct file formats.",
+            "description": "The distinct file formats, in first-seen order. Each is 1 to 32 lowercase letters and digits; one a reader does not know is just a file.",
             "items": {
               "type": "string",
               "maxLength": 32,
@@ -53,7 +53,7 @@
           "columns": {
             "type": "array",
             "maxLength": 200,
-            "description": "The files' measured columns, in first-seen order, cut at 200.",
+            "description": "The files' measured columns, one per name in first-seen order, cut at 200. When files disagree on a column's type, the first one wins.",
             "items": {
               "type": "ref",
               "ref": "#column"

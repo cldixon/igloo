@@ -52,7 +52,7 @@
           "format": "parquet",
           "outboard": {
             "key": "igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao",
-            "size": 831488
+            "size": 831424
           },
           "blake3": "abababababababababababababababababababababababababababababababab",
           "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
@@ -73,8 +73,8 @@
       "owner": "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
       "igloo": 1
     },
-    "json": "{\"igloo\":1,\"owner\":\"did:plc:ewvi7nxzyoun6zhxrhs64oiz\",\"dataset\":\"usbr\",\"version\":2,\"createdAt\":\"2026-12-23T18:12:00Z\",\"files\":[{\"path\":\"2026/water.parquet\",\"key\":\"exports/date=2026-01-01/water file.parquet\",\"size\":851443712,\"sha256\":\"9f2c000000000000000000000000000000000000000000000000000000000000\",\"blake3\":\"abababababababababababababababababababababababababababababababab\",\"outboard\":{\"key\":\"igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao\",\"size\":831488},\"format\":\"parquet\",\"rows\":120000,\"schema\":[{\"name\":\"site\",\"type\":\"VARCHAR\"},{\"name\":\"flow\",\"type\":\"DOUBLE\"},{\"name\":\"at\",\"type\":\"TIMESTAMP\"}]},{\"path\":\"README\",\"key\":\"c\",\"size\":7,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\"},{\"path\":\"flows.csv\",\"key\":\"igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\",\"size\":43,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\",\"format\":\"csv\",\"rows\":2,\"schema\":[{\"name\":\"site\",\"type\":\"VARCHAR\"},{\"name\":\"flow\",\"type\":\"BIGINT\"}]},{\"path\":\"～.csv\",\"key\":\"a\",\"size\":0,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\"},{\"path\":\"🧊/café \\\"q\\\".txt\",\"key\":\"b\",\"size\":5,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\"}]}",
-    "sha256": "0d1524406350a31e8dbf7182e631f5b0511bad9205cfabe03fb010782382de8f",
+    "json": "{\"igloo\":1,\"owner\":\"did:plc:ewvi7nxzyoun6zhxrhs64oiz\",\"dataset\":\"usbr\",\"version\":2,\"createdAt\":\"2026-12-23T18:12:00Z\",\"files\":[{\"path\":\"2026/water.parquet\",\"key\":\"exports/date=2026-01-01/water file.parquet\",\"size\":851443712,\"sha256\":\"9f2c000000000000000000000000000000000000000000000000000000000000\",\"blake3\":\"abababababababababababababababababababababababababababababababab\",\"outboard\":{\"key\":\"igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao\",\"size\":831424},\"format\":\"parquet\",\"rows\":120000,\"schema\":[{\"name\":\"site\",\"type\":\"VARCHAR\"},{\"name\":\"flow\",\"type\":\"DOUBLE\"},{\"name\":\"at\",\"type\":\"TIMESTAMP\"}]},{\"path\":\"README\",\"key\":\"c\",\"size\":7,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\"},{\"path\":\"flows.csv\",\"key\":\"igloo/v1/blobs/e3/e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\",\"size\":43,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\",\"format\":\"csv\",\"rows\":2,\"schema\":[{\"name\":\"site\",\"type\":\"VARCHAR\"},{\"name\":\"flow\",\"type\":\"BIGINT\"}]},{\"path\":\"～.csv\",\"key\":\"a\",\"size\":0,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\"},{\"path\":\"🧊/café \\\"q\\\".txt\",\"key\":\"b\",\"size\":5,\"sha256\":\"e3e73d564c354aaa75e011413297c2c9bcb5f8fcd1abfbd64a58c9d564e3fb89\"}]}",
+    "sha256": "7250ce583234c713c882bac5014b618ff8014123ab08e893d06ed8d5a11886de",
     "size": 1296,
     "summary": {
       "files": 5,
@@ -93,10 +93,6 @@
         {
           "name": "at",
           "type": "TIMESTAMP"
-        },
-        {
-          "name": "flow",
-          "type": "BIGINT"
         }
       ]
     }

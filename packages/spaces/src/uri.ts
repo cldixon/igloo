@@ -1,12 +1,10 @@
-import { SPACE_TYPE } from "./nsid.ts";
-
-const SLUG = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
+import { isDid, isSlug, spaceUri as formatSpaceUri } from "@igloo/lexicon";
 
 /** The address of a private dataset's Space. Anyone can build it from the owner and the slug. */
 export function spaceUri(ownerDid: string, slug: string): string {
-  if (!ownerDid.startsWith("did:")) throw new TypeError(`Not a DID: ${ownerDid}`);
-  if (!SLUG.test(slug)) throw new TypeError(`Not a dataset slug: ${slug}`);
-  return `at:space/${ownerDid}/${SPACE_TYPE}/${slug}`;
+  if (!isDid(ownerDid)) throw new TypeError(`Not a DID: ${ownerDid}`);
+  if (!isSlug(slug)) throw new TypeError(`Not a dataset slug: ${slug}`);
+  return formatSpaceUri(ownerDid, slug);
 }
 
 /** The DID that owns a Space, from its address. */

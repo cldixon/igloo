@@ -6,41 +6,46 @@
  * Fields that may be missing are absent, never null.
  */
 import { z } from "zod";
-import { isHandle, parseName, isPinned } from "./names.ts";
+import { formatName, isHandle, isPinned, parseAuthority, parseName } from "./names.ts";
 import {
   datasetMeta,
   datasetRecord,
-  location,
+  locations,
   manifestRef,
   versionNote,
   versionRecord,
   versionSummary,
 } from "./records.ts";
 import {
-  FILE_FORMATS,
   blake3Hex,
   count,
   datetime,
   did,
+  fileFormat,
   relativePath,
   sha256Hex,
   slug,
   tag,
   versionNumber,
 } from "./scalars.ts";
-import { isDid } from "./uri.ts";
 
 export { notifyRecordInput, type NotifyRecordInput } from "./records.ts";
 
-const handle = z.string().refine(isHandle, "expected a handle");
+// Handles come out lowercase, whatever case they were sent in.
+const handle = z
+  .string()
+  .refine(isHandle, "expected a handle")
+  .transform((value) => value.toLowerCase());
 const handleOrDid = z
   .string()
-  .refine((value) => isHandle(value) || isDid(value), "expected a handle or a DID");
+  .refine((value) => parseAuthority(value) !== null, "expected a handle or a DID")
+  .transform((value) => parseAuthority(value)!);
 /** Links are usually https, but a bucket on the owner's own machine may not be. */
 const linkUrl = z.url({ protocol: /^https?$/ });
 const datasetName = z
   .string()
-  .refine((value) => parseName(value)?.ref.kind === "latest", "expected <handle or DID>/<dataset>");
+  .refine((value) => parseName(value)?.ref.kind === "latest", "expected <handle or DID>/<dataset>")
+  .transform((value) => formatName(parseName(value)!));
 const pinned = z.string().refine((value) => {
   const name = parseName(value);
   return name !== null && isPinned(name);
@@ -49,7 +54,7 @@ const pinned = z.string().refine((value) => {
 // --- The gate (section 4) ---
 
 /** Larger request bodies get the standard refusal. */
-export const MAX_LINKS_BODY_BYTES = 256 * 1024;
+export const MAX_LINKS_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_LINKED_FILES = 10_000;
 
 /** `GET /igloo/v1/info` */
@@ -68,7 +73,9 @@ export const linksRequest = z.object({
   dataset: slug,
   /** Default: the latest version. */
   manifest: sha256Hex.optional(),
-  /** Paths, or "*" for every file. */
+  /** Another way to choose a version. `manifest` wins if both are sent. */
+  version: versionNumber.optional(),
+  /** Paths, or "*" for every file (the first MAX_LINKED_FILES of them). */
   files: z.union([z.literal("*"), z.array(relativePath).max(MAX_LINKED_FILES)]),
   outboards: z.boolean().optional(),
   /** Required for a private dataset, ignored for a public one. */
@@ -89,6 +96,8 @@ export const linksResponse = z.object({
   version: versionRecord,
   manifest: manifestRef.extend({ url: linkUrl }),
   files: z.array(linkedFile).max(MAX_LINKED_FILES),
+  /** True when "*" matched more files than one answer holds; ask for the rest by path. */
+  truncated: z.boolean().optional(),
 });
 
 /** Every refusal the gate gives, whatever the reason: a 404 with exactly this body. */
@@ -133,7 +142,7 @@ export const whoamiResponse = z.object({
   token: publishingToken,
   /** The bucket key can't write, so uploads are refused. */
   readOnly: z.boolean(),
-  locations: z.array(location),
+  locations,
 });
 
 /** An object to upload. Its key is made from its hash: sha256, or blake3 for an outboard. */
@@ -183,18 +192,22 @@ export const uploadTarget = z
     exists: z.boolean(),
     /** A signed PUT link, for an object uploaded in one go. */
     url: linkUrl.optional(),
+    /** Goes with `url`: headers the PUT must send unchanged. */
+    headers: z.record(z.string(), z.string()).optional(),
     /** For an object uploaded in parts. */
     upload: multipartUpload.optional(),
   })
   .refine(
     ({ exists, url, upload }) => Number(!!url) + Number(!!upload) === (exists ? 0 : 1),
     "expected one of url or upload, and neither when the object exists",
-  );
+  )
+  .refine(({ url, headers }) => !headers || !!url, "headers only go with url");
 
 export const uploadsResponse = z.object({ objects: z.array(uploadTarget) });
 
 /** `POST /igloo/v1/uploads/complete` */
 export const completeUploadRequest = z.object({
+  dataset: slug,
   key: relativePath,
   id: z.string().min(1),
   parts: z.array(z.object({ n: partNumber, etag: z.string().min(1) })).min(1),
@@ -268,7 +281,7 @@ export const datasetSummary = z.object({
   license: datasetMeta.shape.license,
   tags: datasetMeta.shape.tags,
   latest: versionSummary.extend({ version: versionNumber, createdAt: datetime }).optional(),
-  locations: z.array(location),
+  locations,
   /** The record's `updatedAt`, or its `createdAt` if it was never updated. */
   updatedAt: datetime,
 });
@@ -284,7 +297,7 @@ export const searchQuery = z.object({
   column: param(z.string()),
   /** The DuckDB type of some column. */
   type: param(z.string()),
-  format: param(z.enum(FILE_FORMATS)),
+  format: param(fileFormat),
   tag: param(tag),
   owner: param(handleOrDid),
   limit: param(z.coerce.number().int().min(1).max(100)),

@@ -25,12 +25,18 @@
     {
       "key": "igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao",
       "exists": false,
-      "url": "https://bucket.example.com/igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao?X-Amz-Expires=300&X-Amz-Signature=abc123"
+      "url": "https://bucket.example.com/igloo/v1/outboards/abababababababababababababababababababababababababababababababab.obao?X-Amz-Expires=300&X-Amz-Signature=abc123",
+      "headers": {
+        "x-amz-checksum-sha256": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="
+      }
     },
     {
       "key": "igloo/v1/manifests/d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659.json",
       "exists": false,
-      "url": "https://bucket.example.com/igloo/v1/manifests/d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659.json?X-Amz-Expires=300&X-Amz-Signature=abc123"
+      "url": "https://bucket.example.com/igloo/v1/manifests/d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659.json?X-Amz-Expires=300&X-Amz-Signature=abc123",
+      "headers": {
+        "x-amz-checksum-sha256": "1UwqvNw0ZmViVD2tFIdW4cU9IQnhg1RJTkn2DiBrxlk="
+      }
     }
   ]
 }

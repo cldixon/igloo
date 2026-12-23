@@ -50,7 +50,7 @@
             "type": "array",
             "minLength": 1,
             "maxLength": 16,
-            "description": "Where the files can be fetched, in order of preference.",
+            "description": "Where the files can be fetched, in order of preference. Readers skip types they do not know; at least one must be of a known type.",
             "items": {
               "type": "ref",
               "ref": "#location"
@@ -87,7 +87,7 @@
         "url": {
           "type": "string",
           "format": "uri",
-          "description": "An https URL. For a gate, an origin with no path."
+          "description": "An https URL with no query, fragment or credentials. For a gate, an origin with no path."
         }
       }
     },

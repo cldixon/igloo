@@ -85,9 +85,14 @@ export const instanceUrl = z
   .string()
   .refine((value) => parseRoot(value)?.pathname === "/", "expected an https origin with no path");
 
-/** File formats igloo knows how to describe and query. Others are just files. */
+/** File formats igloo can measure and scan. Any other format is just a file. */
 export const FILE_FORMATS = ["parquet", "csv", "tsv", "json", "jsonl", "arrow"] as const;
 export type FileFormat = (typeof FILE_FORMATS)[number];
+
+/** A file's format: any short name, so a format igloo learns later never hides a record. */
+export const fileFormat = z
+  .string()
+  .regex(/^[a-z0-9]{1,32}$/, "expected 1 to 32 lowercase letters and digits");
 
 /** One column, as measured (never guessed): its name and DuckDB type, e.g. BIGINT. */
 export const column = z.object({

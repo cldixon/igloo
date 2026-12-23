@@ -8,16 +8,17 @@ import {
   MAX_FILES,
   MAX_MANIFEST_BYTES,
   MAX_SUMMARY_COLUMNS,
+  MAX_SUMMARY_FORMATS,
   type HttpsLocation,
   type VersionSummary,
 } from "./records.ts";
 import {
-  FILE_FORMATS,
   blake3Hex,
   column,
   count,
   datetime,
   did,
+  fileFormat,
   relativePath,
   sha256Hex,
   slug,
@@ -39,8 +40,9 @@ export const manifestFile = z.object({
   size: count,
   sha256: sha256Hex,
   blake3: blake3Hex.optional(),
+  /** Not always usable: read it through usableOutboard. */
   outboard: z.object({ key: relativePath, size: count }).optional(),
-  format: z.enum(FILE_FORMATS).optional(),
+  format: fileFormat.optional(),
   rows: count.optional(),
   schema: z.array(column).max(2000).optional(),
 });
@@ -69,6 +71,33 @@ export const manifestSchema = z
 
 export type ManifestFile = z.infer<typeof manifestFile>;
 export type Manifest = z.infer<typeof manifestSchema>;
+
+/** Outboards cover a file in groups of this many bytes. */
+export const OUTBOARD_GROUP_BYTES = 64 * 1024;
+
+/** The exact size of the outboard of a file this big. Zero for a single group. */
+export function outboardSize(fileSize: number): number {
+  return (Math.max(1, Math.ceil(fileSize / OUTBOARD_GROUP_BYTES)) - 1) * 64;
+}
+
+/**
+ * The file's outboard with the root hash it is checked against, or null if the
+ * file is to be treated as having none: no outboard, no `blake3`, a size that
+ * can't be right, or a file of one group, which needs none.
+ */
+export function usableOutboard({
+  size,
+  blake3,
+  outboard,
+}: Pick<ManifestFile, "size" | "blake3" | "outboard">): {
+  key: string;
+  size: number;
+  blake3: string;
+} | null {
+  if (!blake3 || !outboard || outboard.size === 0) return null;
+  if (outboard.size !== outboardSize(size)) return null;
+  return { key: outboard.key, size: outboard.size, blake3 };
+}
 
 /** Compare two strings by their UTF-8 bytes (JavaScript's `<` compares UTF-16 units). */
 export function compareUtf8(a: string, b: string): number {
@@ -146,8 +175,8 @@ export async function manifestSha256(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * The summary fields of a version record. A column is a name and a type, so a
- * name measured with two types in two files is listed twice.
+ * The summary fields of a version record. Columns are the union by name in
+ * first-seen order; a name measured with two types keeps the first.
  */
 export function summarizeVersion(manifest: Manifest): VersionSummary {
   const formats = new Set<string>();
@@ -157,11 +186,10 @@ export function summarizeVersion(manifest: Manifest): VersionSummary {
   for (const file of manifest.files) {
     bytes += file.size;
     if (file.rows !== undefined) rows = (rows ?? 0) + file.rows;
-    if (file.format) formats.add(file.format);
+    if (file.format && formats.size < MAX_SUMMARY_FORMATS) formats.add(file.format);
     for (const { name, type } of file.schema ?? []) {
       if (columns.size === MAX_SUMMARY_COLUMNS) break;
-      const id = JSON.stringify([name, type]);
-      if (!columns.has(id)) columns.set(id, { name, type });
+      if (!columns.has(name)) columns.set(name, { name, type });
     }
   }
   return {

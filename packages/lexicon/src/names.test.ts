@@ -6,7 +6,9 @@ describe("name fixtures", () => {
   test.each(fixtures.valid.map((name) => [name.input, name] as const))("%s", (input, name) => {
     const { input: _, ...expected } = name;
     expect(parseName(input)).toEqual(expected as never);
-    expect(formatName(parseName(input)!)).toBe(input.replace(/@latest$/, ""));
+    // Written back the same, but for the default ref and the handle's case.
+    const rest = input.slice(name.authority.length).replace(/@latest$/, "");
+    expect(formatName(parseName(input)!)).toBe(name.authority + rest);
   });
 
   test.each(fixtures.invalid)("rejects %p", (input) => {

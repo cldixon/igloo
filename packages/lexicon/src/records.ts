@@ -11,6 +11,7 @@ import {
   column,
   count,
   datetime,
+  fileFormat,
   httpsRoot,
   instanceUrl,
   sha256Hex,
@@ -27,12 +28,30 @@ import { instanceRkey, parseAtUri, versionRkey } from "./uri.ts";
 export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 export const MAX_FILES = 100_000;
 export const MAX_SUMMARY_COLUMNS = 200;
+export const MAX_SUMMARY_FORMATS = 16;
+export const MAX_LOCATIONS = 16;
 
 export const httpsLocation = z.object({ type: z.literal("https"), url: httpsRoot });
 export const gateLocation = z.object({ type: z.literal("gate"), url: instanceUrl });
 
 /** A hint about where the bytes are: a public root, or an instance's gate. */
 export const location = z.discriminatedUnion("type", [httpsLocation, gateLocation]);
+
+const LOCATION_TYPES: ReadonlySet<string> = new Set(
+  location.options.map((option) => option.shape.type.value),
+);
+
+/**
+ * A list of locations as a reader sees it: entries of a type this igloo doesn't
+ * know are dropped, so the parsed value holds only locations it can use. A
+ * known type with a bad URL is still an error. Code that must pass a record on
+ * unchanged keeps the original JSON, not the parsed value.
+ */
+export const locations = z
+  .array(z.looseObject({ type: z.string() }))
+  .max(MAX_LOCATIONS)
+  .transform((list) => list.filter(({ type }) => LOCATION_TYPES.has(type)))
+  .pipe(z.array(location));
 
 /** Names a manifest by its hash. */
 export const manifestRef = z.object({
@@ -63,8 +82,8 @@ export const datasetRecord = z.object({
   $type: z.literal(NSID.dataset),
   name: slug,
   ...datasetMeta.shape,
-  /** In order of preference. */
-  locations: z.array(location).min(1).max(16),
+  /** In order of preference. Only the ones of a known type, and at least one of those. */
+  locations: locations.refine((list) => list.length > 0, "expected a location of a known type"),
   /** Absent until the first version exists. */
   latest: latestVersion.optional(),
   createdAt: datetime,
@@ -79,8 +98,8 @@ export const versionSummary = z.object({
   bytes: count,
   /** Summed over the files that report rows. */
   rows: count.optional(),
-  /** Any short name, not only today's: a newer format must not hide the record. */
-  formats: z.array(z.string().min(1).max(32)).max(16).optional(),
+  /** Written distinct, in first-seen order; duplicates are not an error. */
+  formats: z.array(fileFormat).max(MAX_SUMMARY_FORMATS).optional(),
   columns: z.array(column).max(MAX_SUMMARY_COLUMNS).optional(),
 });
 

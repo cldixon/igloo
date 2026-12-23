@@ -50,6 +50,24 @@
         "kind": "version",
         "version": 12
       }
+    },
+    {
+      "input": "CLDixon.COM/usbr@3",
+      "authority": "cldixon.com",
+      "dataset": "usbr",
+      "ref": {
+        "kind": "version",
+        "version": 3
+      }
+    },
+    {
+      "input": "Lab.edu/water@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "authority": "lab.edu",
+      "dataset": "water",
+      "ref": {
+        "kind": "manifest",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
     }
   ],
   "invalid": [
@@ -73,6 +91,8 @@
     "cldixon.com/usbr@sha256:",
     "cldixon.com/usbr@1.5",
     "cldixon.com/usbr@3@latest",
-    " cldixon.com/usbr"
+    " cldixon.com/usbr",
+    "cldixon.com/usbr@03",
+    "cldixon.com/usbr@9007199254740992"
   ]
 }

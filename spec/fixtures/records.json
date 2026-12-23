@@ -135,6 +135,30 @@
         },
         "createdAt": "2026-10-02T18:12:00Z",
         "updatedAt": "2026-12-23T18:12:00Z"
+      },
+      {
+        "$type": "dev.cldixon.igloo.dataset",
+        "name": "usbr",
+        "locations": [
+          {
+            "type": "ipfs",
+            "cid": "bafy",
+            "url": null
+          },
+          {
+            "type": "https",
+            "url": "https://pub.example.com/water"
+          },
+          {
+            "type": "s3",
+            "url": "s3://bucket/water"
+          },
+          {
+            "type": "gate",
+            "url": "https://data.example.com"
+          }
+        ],
+        "createdAt": "2026-10-02T18:12:00Z"
       }
     ],
     "invalid": [
@@ -636,6 +660,153 @@
           "createdAt": "2026-10-02T18:12Z",
           "updatedAt": "2026-12-23T18:12:00Z"
         }
+      },
+      {
+        "why": "only unknown location types",
+        "record": {
+          "$type": "dev.cldixon.igloo.dataset",
+          "name": "usbr",
+          "locations": [
+            {
+              "type": "ipfs",
+              "cid": "bafy",
+              "url": null
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            }
+          ],
+          "createdAt": "2026-10-02T18:12:00Z"
+        }
+      },
+      {
+        "why": "location without a type",
+        "record": {
+          "$type": "dev.cldixon.igloo.dataset",
+          "name": "usbr",
+          "locations": [
+            {
+              "type": "https",
+              "url": "https://pub.example.com/water"
+            },
+            {
+              "url": "https://data.example.com"
+            }
+          ],
+          "createdAt": "2026-10-02T18:12:00Z"
+        }
+      },
+      {
+        "why": "17 locations, counting unknown types",
+        "record": {
+          "$type": "dev.cldixon.igloo.dataset",
+          "name": "usbr",
+          "locations": [
+            {
+              "type": "https",
+              "url": "https://pub.example.com/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            },
+            {
+              "type": "s3",
+              "url": "s3://bucket/water"
+            }
+          ],
+          "createdAt": "2026-10-02T18:12:00Z"
+        }
+      },
+      {
+        "why": "location with a query",
+        "record": {
+          "$type": "dev.cldixon.igloo.dataset",
+          "name": "usbr",
+          "locations": [
+            {
+              "type": "https",
+              "url": "https://pub.example.com/water?sig=1"
+            }
+          ],
+          "createdAt": "2026-10-02T18:12:00Z"
+        }
+      },
+      {
+        "why": "null title",
+        "record": {
+          "$type": "dev.cldixon.igloo.dataset",
+          "name": "usbr",
+          "locations": [
+            {
+              "type": "https",
+              "url": "https://pub.example.com/water"
+            },
+            {
+              "type": "gate",
+              "url": "https://data.example.com"
+            }
+          ],
+          "createdAt": "2026-10-02T18:12:00Z",
+          "title": null
+        }
       }
     ]
   },
@@ -677,6 +848,31 @@
         },
         "files": 1,
         "bytes": 43,
+        "createdAt": "2026-12-23T18:12:00Z"
+      },
+      {
+        "$type": "dev.cldixon.igloo.version",
+        "dataset": "usbr",
+        "version": 1,
+        "manifest": {
+          "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+          "size": 426
+        },
+        "files": 1,
+        "bytes": 43,
+        "rows": 2,
+        "formats": ["zarr", "csv", "csv"],
+        "columns": [
+          {
+            "name": "site",
+            "type": "VARCHAR"
+          },
+          {
+            "name": "flow",
+            "type": "BIGINT"
+          }
+        ],
+        "note": "First",
         "createdAt": "2026-12-23T18:12:00Z"
       }
     ],
@@ -1768,10 +1964,122 @@
           "note": "First",
           "createdAt": "2026-12-23T18:12:00Z"
         }
+      },
+      {
+        "why": "uppercase format",
+        "record": {
+          "$type": "dev.cldixon.igloo.version",
+          "dataset": "usbr",
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "files": 1,
+          "bytes": 43,
+          "rows": 2,
+          "formats": ["CSV"],
+          "columns": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "note": "First",
+          "createdAt": "2026-12-23T18:12:00Z"
+        }
+      },
+      {
+        "why": "33-character format",
+        "record": {
+          "$type": "dev.cldixon.igloo.version",
+          "dataset": "usbr",
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "files": 1,
+          "bytes": 43,
+          "rows": 2,
+          "formats": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+          "columns": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "note": "First",
+          "createdAt": "2026-12-23T18:12:00Z"
+        }
+      },
+      {
+        "why": "null note",
+        "record": {
+          "$type": "dev.cldixon.igloo.version",
+          "dataset": "usbr",
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "files": 1,
+          "bytes": 43,
+          "rows": 2,
+          "formats": ["csv"],
+          "columns": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "note": null,
+          "createdAt": "2026-12-23T18:12:00Z"
+        }
+      },
+      {
+        "why": "bytes over 2^53 - 1",
+        "record": {
+          "$type": "dev.cldixon.igloo.version",
+          "dataset": "usbr",
+          "version": 1,
+          "manifest": {
+            "sha256": "d54c2abcdc34666562543dad148756e1c53d2109e18354494e49f60e206bc659",
+            "size": 426
+          },
+          "files": 1,
+          "bytes": 9007199254740992,
+          "rows": 2,
+          "formats": ["csv"],
+          "columns": [
+            {
+              "name": "site",
+              "type": "VARCHAR"
+            },
+            {
+              "name": "flow",
+              "type": "BIGINT"
+            }
+          ],
+          "note": "First",
+          "createdAt": "2026-12-23T18:12:00Z"
+        }
       }
     ]
   },
-  "notes": "http is allowed in a location only for localhost and 127.0.0.1. An https location may have a path; a gate location may not.",
+  "notes": "http is allowed in a location only for localhost and 127.0.0.1. An https location may have a path; a gate location may not. A valid dataset record may list locations of other types: a reader skips them, so the parsed record holds only the https and gate ones.",
   "instance": {
     "rkey": "data.example.com",
     "valid": [

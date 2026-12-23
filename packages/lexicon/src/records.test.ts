@@ -16,6 +16,9 @@ describe.each([
 ] as const)("%s fixtures", (_, validate, { rkey, valid, invalid }) => {
   test.each(valid.map((record, i) => [i, record] as const))("valid %d", (_, record) => {
     const { futureField, ...known } = record as Record<string, unknown>;
+    if (Array.isArray(known.locations)) {
+      known.locations = known.locations.filter(({ type }) => ["https", "gate"].includes(type));
+    }
     expect(validate(record, rkey)).toEqual({ ok: true, value: known } as never);
     expect(validate(record, "other").ok).toBe(false);
   });
