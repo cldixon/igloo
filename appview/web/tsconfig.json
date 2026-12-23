@@ -1,6 +1,6 @@
 {
   // svelte-kit sync generates .svelte-kit/tsconfig.json: route types, $lib,
-  // and $server for the Worker modules in ../src that pages read from.
+  // and $server for the server's types in ../src.
   "extends": "./.svelte-kit/tsconfig.json",
   "compilerOptions": {
     "strict": true,
@@ -18,8 +18,6 @@
     ".svelte-kit/types/**/$types.d.ts",
     "src/**/*.ts",
     "src/**/*.svelte",
-    "vite.config.ts",
-    // Env and the Workers runtime types, from `cf workers types` in ../
-    "../.cloudflare/types/index.d.ts"
+    "vite.config.ts"
   ]
 }

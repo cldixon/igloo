@@ -275,6 +275,22 @@ installWorkersRequestShim();
 
 export type FetchLike = (input: Request | string | URL, init?: RequestInit) => Promise<Response>;
 
+/** Resolves handles over DNS, then /.well-known/atproto-did, then by asking `handleService`. */
+export function createHandleResolver(
+  options: { fetch?: FetchLike; dohEndpoint?: string; handleService?: string } = {},
+): HandleResolver {
+  const doFetch = (options.fetch ?? ((input, init) => fetch(input, init))) as typeof fetch;
+  return new FallbackHandleResolver([
+    new AtprotoDohHandleResolver({
+      dohEndpoint: options.dohEndpoint ?? "https://cloudflare-dns.com/dns-query",
+      fetch: doFetch,
+    }),
+    new XrpcHandleResolver(options.handleService ?? "https://public.api.bsky.app", {
+      fetch: doFetch,
+    }),
+  ]);
+}
+
 export type CreateOAuthClientOptions = {
   db: SqlDatabase;
   metadata: OAuthClientMetadataInput;
@@ -302,15 +318,7 @@ export function createOAuthClient(options: CreateOAuthClientOptions): OAuthClien
     stateStore: sqlStateStore(options.db, options.sealer),
     sessionStore: sqlSessionStore(options.db, options.sealer),
     runtimeImplementation: oauthRuntime(options.db),
-    handleResolver: new FallbackHandleResolver([
-      new AtprotoDohHandleResolver({
-        dohEndpoint: options.dohEndpoint ?? "https://cloudflare-dns.com/dns-query",
-        fetch: doFetch,
-      }),
-      new XrpcHandleResolver(options.handleService ?? "https://public.api.bsky.app", {
-        fetch: doFetch,
-      }),
-    ]),
+    handleResolver: createHandleResolver({ ...options, fetch: doFetch }),
     plcDirectoryUrl: options.plcDirectoryUrl,
     fetch: doFetch,
   });
@@ -340,7 +348,10 @@ const clients = new WeakMap<SqlDatabase, Map<string, Promise<OAuthClient>>>();
 export function oauthClientFor(
   db: SqlDatabase,
   origin: string,
-  options: { scope: string; clientName: string; signingKeySecret?: string; sealer?: Sealer },
+  options: { scope: string; clientName: string; signingKeySecret?: string } & Pick<
+    CreateOAuthClientOptions,
+    "sealer" | "fetch" | "dohEndpoint" | "handleService" | "plcDirectoryUrl"
+  >,
 ): Promise<OAuthClient> {
   const cacheKey = `${origin} ${options.scope}`;
   const cached = clients.get(db) ?? new Map<string, Promise<OAuthClient>>();
@@ -354,7 +365,17 @@ export function oauthClientFor(
         : await signingKeyFromJwk(
             options.signingKeySecret ?? (await storedSigningJwk(db, options.sealer)),
           );
-      return createOAuthClient({ db, metadata, signingKey, sealer: options.sealer });
+      const { sealer, fetch, dohEndpoint, handleService, plcDirectoryUrl } = options;
+      return createOAuthClient({
+        db,
+        metadata,
+        signingKey,
+        sealer,
+        fetch,
+        dohEndpoint,
+        handleService,
+        plcDirectoryUrl,
+      });
     })();
     client.catch(() => cached.delete(cacheKey));
     cached.set(cacheKey, client);
