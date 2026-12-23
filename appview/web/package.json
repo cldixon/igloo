@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@igloo/lexicon": "workspace:*",
+    "@igloo/platform": "workspace:*",
     "@igloo/query": "workspace:*",
     "@igloo/ui": "workspace:*"
   },

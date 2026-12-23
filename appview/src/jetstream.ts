@@ -200,7 +200,8 @@ export class JetstreamConsumer {
       if (this.ws === ws) this.receive(event.data);
     };
     ws.onclose = (event) => {
-      if (this.ws === ws) this.reconnect(`closed (${event.code}${event.reason && ` ${event.reason}`})`);
+      if (this.ws === ws)
+        this.reconnect(`closed (${event.code}${event.reason && ` ${event.reason}`})`);
     };
     // An error is always followed by a close, except when connecting fails outright.
     ws.onerror = () => {
@@ -229,7 +230,8 @@ export class JetstreamConsumer {
   }
 
   private receive(data: unknown): void {
-    const bytes = typeof data === "string" ? Buffer.byteLength(data) : (data as ArrayBuffer).byteLength;
+    const bytes =
+      typeof data === "string" ? Buffer.byteLength(data) : (data as ArrayBuffer).byteLength;
     this.total.events++;
     this.total.bytes += bytes;
     this.lastMessageAt = Date.now();
@@ -275,8 +277,7 @@ export class JetstreamConsumer {
     if (timeUs) w.streamNow = Math.max(w.streamNow, Math.min(timeUs, now * 1000));
     const elapsed = Math.max(now - w.startedAt, (w.streamNow - w.streamStart) / 1000);
     w.bytes += bytes;
-    const allowed =
-      (this.settings.maxKbps * 1024 * Math.max(elapsed, this.t.rateWindowMs)) / 1000;
+    const allowed = (this.settings.maxKbps * 1024 * Math.max(elapsed, this.t.rateWindowMs)) / 1000;
     if (w.bytes > allowed) return true;
     if (elapsed >= this.t.rateWindowMs) {
       this.window = {
@@ -329,8 +330,15 @@ export class JetstreamConsumer {
         const accounts = [...this.accounts];
         this.records.clear();
         this.accounts.clear();
-        if (accounts.length > 0) await this.deps.onAccounts(accounts);
-        if (records.length > 0) this.total.dropped += await this.deps.onRecords(records);
+        try {
+          if (accounts.length > 0) await this.deps.onAccounts(accounts);
+          if (records.length > 0) this.total.dropped += await this.deps.onRecords(records);
+        } catch (error) {
+          // Keep them for the next try; the cursor stays where it was.
+          for (const uri of records) this.records.add(uri);
+          for (const did of accounts) this.accounts.add(did);
+          throw error;
+        }
         const due =
           cursor !== null &&
           (force ||

@@ -7,5 +7,5 @@
 
 <EmptyState title={page.status === 404 ? "Not found" : "Something went wrong"}>
   {page.error?.message ?? ""}
-  {#snippet action()}<a href="/">Back to the feed</a>{/snippet}
+  {#snippet action()}<a href="/">Back to the front page</a>{/snippet}
 </EmptyState>

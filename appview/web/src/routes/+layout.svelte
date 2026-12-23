@@ -10,35 +10,28 @@
     location.href = "/";
   }
 
-  let menu = $derived<MenuItem[]>(
-    data.viewer
-      ? [
-          { label: "Your profile", href: `/m/${data.viewer.did}` },
-          { label: "Sign out", onSelect: signOut },
-        ]
-      : [],
-  );
-
-  const at = (path: string) =>
-    path === "/"
-      ? ["/", "/discover", "/search"].includes(page.url.pathname)
-      : page.url.pathname.startsWith(path);
+  let menu = $derived<MenuItem[]>([
+    { label: "Account", href: "/account" },
+    ...(data.viewer?.admin ? [{ label: "Admin", href: "/admin" }] : []),
+    { label: "Sign out", onSelect: signOut },
+  ]);
+  const at = (path: string) => page.url.pathname.startsWith(path);
 </script>
 
 <svelte:head>
-  <title>igloo — social</title>
+  <title>igloo</title>
   <meta
     name="description"
-    content="A network of personal, self-hosted data spaces, joined by AT Protocol."
+    content="Public datasets that people publish from their own storage. Find one, check it, load it."
   />
 </svelte:head>
 
 <Shell>
   {#snippet brand()}<Brand />{/snippet}
   {#snippet nav()}
-    <NavLink href="/" current={at("/")}>home</NavLink>
-    <NavLink href="/instances" current={at("/i") || at("/instances")}>instances</NavLink>
-    <NavLink href="/deploy" current={at("/deploy")}>deploy your own</NavLink>
+    <NavLink href="/search" current={at("/search")}>search</NavLink>
+    <NavLink href="/instances" current={at("/instances")}>instances</NavLink>
+    <NavLink href="/deploy" current={at("/deploy")}>publish</NavLink>
   {/snippet}
   {#snippet account()}
     {#if data.viewer}
@@ -51,8 +44,9 @@
     {/if}
   {/snippet}
   {#snippet footer()}
-    igloo AppView · indexes <code class="data">dev.cldixon.igloo.*</code> records · never stores or proxies
-    data files
+    An index of public dataset records. Files stay with their owners and never pass through this
+    site. <a href="/policy">Content policy</a> ·
+    <a href="https://github.com/cldixon/igloo">Source</a>
   {/snippet}
   {@render children()}
 </Shell>

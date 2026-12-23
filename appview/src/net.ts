@@ -91,7 +91,9 @@ async function capped(response: Response, maxBytes: number): Promise<Response> {
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel().catch(() => {});
-      throw new Error(`The answer from ${new URL(response.url || "about:blank").host} is too large`);
+      throw new Error(
+        `The answer from ${new URL(response.url || "about:blank").host} is too large`,
+      );
     }
     chunks.push(value);
   }

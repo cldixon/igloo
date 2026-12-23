@@ -341,11 +341,7 @@ export class Indexer {
    * A dataset and its latest version arrive as two hints, in either order, and
    * one may get lost. Whichever is here asks for the other if it is missing.
    */
-  private async askForMissing(
-    did: string,
-    { collection }: Entry,
-    value: unknown,
-  ): Promise<void> {
+  private async askForMissing(did: string, { collection }: Entry, value: unknown): Promise<void> {
     const { store, jobs } = this.deps;
     if (collection === NSID.dataset) {
       const record = validateDataset(value);

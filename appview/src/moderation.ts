@@ -6,15 +6,9 @@
  */
 import type { SqlDatabase, SqlStatement } from "@igloo/platform";
 import type { JobQueue } from "./jobs.ts";
+import { REPORT_REASONS } from "./reasons.ts";
 
 export type PublisherState = "pending" | "approved" | "blocked";
-export const REPORT_REASONS = [
-  "Illegal content",
-  "Personal information",
-  "Copyright",
-  "Spam or malware",
-  "Something else",
-] as const;
 
 /** Reports waiting before new ones are refused, so nobody can fill the disk. */
 const MAX_OPEN_REPORTS = 5000;

@@ -198,10 +198,7 @@ export class IndexStore {
   }
 
   async deleteDataset(did: string, slug: string): Promise<void> {
-    await this.db
-      .prepare("DELETE FROM datasets WHERE did = ? AND slug = ?")
-      .bind(did, slug)
-      .run();
+    await this.db.prepare("DELETE FROM datasets WHERE did = ? AND slug = ?").bind(did, slug).run();
   }
 
   async deleteVersion(did: string, slug: string, version: number): Promise<void> {
@@ -214,10 +211,7 @@ export class IndexStore {
   }
 
   async deleteInstance(did: string, host: string): Promise<void> {
-    await this.db
-      .prepare("DELETE FROM instances WHERE did = ? AND host = ?")
-      .bind(did, host)
-      .run();
+    await this.db.prepare("DELETE FROM instances WHERE did = ? AND host = ?").bind(did, host).run();
   }
 
   /** The account is gone: drop everything it published. */

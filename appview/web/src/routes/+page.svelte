@@ -1,96 +1,46 @@
 <script lang="ts">
-  import { EmptyState, SignInForm, plural } from "@igloo/ui";
-  import HomeTabs from "$lib/HomeTabs.svelte";
-  import EntryRow from "$lib/EntryRow.svelte";
+  import { DatasetRow, EmptyState, Section } from "@igloo/ui";
+  import SearchForm from "$lib/SearchForm.svelte";
+  import { row, searchPath } from "$lib/paths.ts";
 
   let { data } = $props();
 </script>
 
 <div class="grid gap-8">
-  {#if !data.viewer}
-    <section
-      class="grid gap-6 border-b border-line pb-8 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-end"
-    >
-      <h1 class="text-hero font-semibold tracking-tight">small, personal data spaces.</h1>
-      <div class="grid gap-4">
-        <p>
-          Each person hosts their own data on their own igloo. Publishing announces it on AT
-          Protocol, and this is where everyone's data dirs meet: browse, download, and query them in
-          your browser.
-        </p>
-        <SignInForm action="/login">
-          {#snippet note()}
-            Or just browse. <a href="/deploy">Deploy your own igloo →</a>
-          {/snippet}
-        </SignInForm>
-      </div>
+  {#if data.first}
+    <section class="grid gap-3">
+      <h1 class="text-hero font-semibold tracking-tight">datasets, from their owners.</h1>
+      <p class="max-w-reading">
+        People publish datasets from their own storage and announce them on AT Protocol. Find one
+        here, then load it by name. Every file is checked against its published hash.
+      </p>
     </section>
   {/if}
 
-  <HomeTabs current="feed" />
+  <SearchForm />
 
-  <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
-    <section aria-label="Recently published" class="grid content-start gap-2">
-      <p class="text-meta text-muted">
-        <span class="font-semibold text-fg">All instances</span> ·
-        <span title="Following arrives with follows">following (later)</span>
-      </p>
-      {#if data.entries.length === 0}
-        <EmptyState title="Nothing published yet">
-          When someone publishes a data dir from their igloo, it shows up here within seconds.
-          {#snippet action()}<a href="/deploy">Deploy your own igloo</a>{/snippet}
-        </EmptyState>
-      {:else}
-        <div>
-          {#each data.entries as entry (entry.href)}<EntryRow {entry} />{/each}
-        </div>
-        {#if data.next}<a href="/?before={encodeURIComponent(data.next)}">older →</a>{/if}
-      {/if}
-    </section>
+  {#if data.first && data.tags.length > 0}
+    <p class="flex flex-wrap gap-x-3 gap-y-1 text-meta">
+      <span class="text-muted">by topic:</span>
+      {#each data.tags as t (t.tag)}
+        <a href={searchPath({ tag: t.tag })}
+          >{t.tag}<span class="data text-muted"> {t.datasets}</span></a
+        >
+      {/each}
+    </p>
+  {/if}
 
-    <aside class="grid content-start gap-6 text-meta">
-      {#if data.viewer}
-        <section class="grid gap-2 border border-line p-3">
-          <h2 class="eyebrow">Welcome back</h2>
-          <p class="data">{data.viewer.handle ? `@${data.viewer.handle}` : data.viewer.did}</p>
-          {#if data.yours.length > 0}
-            {#each data.yours as i (i.href)}
-              <p><a href={i.href}>{i.name}</a> · <a href="{i.url}/admin">open admin ↗</a></p>
-            {/each}
-          {:else}
-            <p class="text-muted">You don't run an igloo yet.</p>
-            <a href="/deploy">Deploy your own →</a>
-          {/if}
-        </section>
-      {/if}
-      <section class="grid gap-2">
-        <h2 class="eyebrow">Instances</h2>
-        {#if data.instances.length === 0}
-          <p class="text-muted">None yet.</p>
-        {:else}
-          <ul class="grid gap-1">
-            {#each data.instances as i (i.href)}
-              <li class="flex justify-between gap-2">
-                <a href={i.href} class="truncate">{i.name}</a>
-                <span class="data text-muted">{i.dataDirs}</span>
-              </li>
-            {/each}
-          </ul>
-          <a href="/instances">all {plural(data.instanceCount, "instance")} →</a>
-        {/if}
-      </section>
-      {#if data.newest.length > 0}
-        <section class="grid gap-2">
-          <h2 class="eyebrow">New instances</h2>
-          <ul class="grid gap-1">
-            {#each data.newest as i (i.href)}<li><a href={i.href}>{i.name}</a></li>{/each}
-          </ul>
-        </section>
-      {/if}
-      <section class="grid gap-1">
-        <h2 class="eyebrow">Trending this week</h2>
-        <p class="text-muted">Arrives with likes, mirrors and query counts.</p>
-      </section>
-    </aside>
-  </div>
+  <Section title="Recently updated">
+    {#if data.datasets.length === 0}
+      <EmptyState title={data.first ? "Nothing published yet" : "That's everything"}>
+        New publishers are looked at once before their datasets appear here.
+        {#snippet action()}<a href="/deploy">Publish a dataset</a>{/snippet}
+      </EmptyState>
+    {:else}
+      <div>
+        {#each data.datasets as d (`${d.did}/${d.slug}`)}<DatasetRow {...row(d)} />{/each}
+      </div>
+      {#if data.cursor}<a href="/?cursor={encodeURIComponent(data.cursor)}">older →</a>{/if}
+    {/if}
+  </Section>
 </div>

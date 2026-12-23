@@ -1,50 +1,46 @@
 <script lang="ts">
-  import { CopyButton, Section } from "@igloo/ui";
+  import { Section } from "@igloo/ui";
 </script>
 
-<svelte:head><title>Deploy your own igloo</title></svelte:head>
+<svelte:head><title>Publish a dataset · igloo</title></svelte:head>
 
 <div class="grid max-w-reading gap-8">
   <div class="grid gap-2">
-    <h1 class="text-page font-semibold">Deploy your own igloo</h1>
+    <h1 class="text-page font-semibold">Publish a dataset</h1>
     <p>
-      An igloo is your own small server for sharing datasets. It runs in your Cloudflare account, on
-      your domain, with your files in your own R2 bucket. Publishing a data dir announces it here;
-      the files never leave your igloo.
+      You publish from your own instance: one small container you run, connected to your own
+      storage. This site has no uploads. It lists what instances announce, and the files stay with
+      you.
     </p>
   </div>
 
   <Section title="You need">
     <ul class="grid list-disc gap-1 pl-5">
-      <li><a href="https://bun.sh">Bun</a> and a Cloudflare account (the free plan works).</li>
+      <li>Somewhere to run a container with a small disk, such as Railway or your own machine.</li>
+      <li>An S3-compatible bucket: AWS S3, Cloudflare R2, Backblaze B2 and others.</li>
       <li>An AT Protocol account, such as a Bluesky one. It becomes the owner.</li>
-      <li>Optionally, a domain on Cloudflare, like <code class="data">data.example.com</code>.</li>
     </ul>
   </Section>
 
-  <Section title="Steps">
-    <ol class="grid list-decimal gap-4 pl-5">
-      <li class="grid gap-1">
-        <span
-          >Create your deploy folder. This signs you in to Cloudflare, asks for a name, a bucket, a
-          title and an optional domain, then deploys and prints a one-time setup code.</span
-        >
-        <span class="flex flex-wrap items-center gap-3"
-          ><code class="data bg-sunken px-2 py-1">bun create igloo my-igloo</code>
-          <CopyButton value="bun create igloo my-igloo" /></span
-        >
-      </li>
+  <Section title="Then">
+    <ol class="grid list-decimal gap-2 pl-5">
       <li>
-        Open <code class="data">/admin</code> on your igloo, sign in with your handle and the setup code.
-        That claims it.
+        Deploy an instance. <a href="https://github.com/cldixon/igloo">The repository</a> has the steps
+        for each platform.
       </li>
-      <li>Make a data dir, add files, publish. It shows up on the feed within seconds.</li>
+      <li>Open it, sign in with your handle and claim it with the setup code.</li>
+      <li>Publish. The dataset can be loaded by name straight away.</li>
     </ol>
   </Section>
 
-  <p class="text-meta text-muted">
-    The deploy folder holds only your settings. Updates come from the released
-    <code class="data">@igloo-data/instance</code> package. Source and docs:
-    <a href="https://github.com/cldixon/igloo">github.com/cldixon/igloo</a>.
-  </p>
+  <Section title="Appearing on this site">
+    <p>
+      The first time you publish, someone here looks at your account before your datasets are
+      listed. That happens once. Until then, everything still works for anyone you give the name to.
+    </p>
+    <p>
+      <a href="/account">Sign in</a> to see where that stands, and read the
+      <a href="/policy">content policy</a>.
+    </p>
+  </Section>
 </div>

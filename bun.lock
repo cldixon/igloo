@@ -31,6 +31,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@igloo/lexicon": "workspace:*",
+        "@igloo/platform": "workspace:*",
         "@igloo/query": "workspace:*",
         "@igloo/ui": "workspace:*",
       },
