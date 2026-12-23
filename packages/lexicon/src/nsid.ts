@@ -16,8 +16,6 @@ export const NSID = {
   instance: `${NAMESPACE}.instance`,
   /** XRPC method an instance calls on the main site after publishing. */
   notifyRecord: `${NAMESPACE}.notifyRecord`,
-  /** @deprecated Retired: replaced by `dataset` and `version`. */
-  dataDir: `${NAMESPACE}.dataDir`,
 } as const;
 
 /** Record collections the main site subscribes to on Jetstream. */

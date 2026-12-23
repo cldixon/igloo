@@ -10,7 +10,9 @@ import { formatName, isHandle, isPinned, parseAuthority, parseName } from "./nam
 import {
   datasetMeta,
   datasetRecord,
+  location,
   locations,
+  MAX_LOCATIONS,
   manifestRef,
   versionNote,
   versionRecord,
@@ -126,9 +128,57 @@ export const publishingToken = z.object({
   expiresAt: datetime.optional(),
 });
 
+/**
+ * What the tool routes can refuse with. A tool must still cope with a code that
+ * isn't here (show `message`): a newer instance may have more.
+ */
+export const API_ERROR_CODES = [
+  // The request, or the token it carries.
+  "InvalidRequest",
+  "TooLarge",
+  "InvalidToken",
+  "NotAllowed",
+  "NotFound",
+  "RateLimited",
+  // Whether this account may publish here, and how much.
+  "UploadsOff",
+  "ReadOnly",
+  "NoStorage",
+  "TermsNeeded",
+  "LicenseNeeded",
+  "FileTooLarge",
+  "QuotaExceeded",
+  // Uploads.
+  "NoSuchUpload",
+  "IncompleteUpload",
+  "WrongSize",
+  "KeyTaken",
+  // Publishing, and changing what is published.
+  "MissingManifest",
+  "InvalidManifest",
+  "MissingFiles",
+  "VersionConflict",
+  "VisibilityFixed",
+  "PublishedElsewhere",
+  "PublicBucket",
+  "SignedOut",
+  "NoSpaces",
+  "SpacePolicyMismatch",
+  "NotPublished",
+  "OutOfStep",
+  // Members.
+  "NotPrivate",
+  "UnknownPerson",
+  // Something behind the instance, or the instance itself.
+  "StorageFailed",
+  "AccountServerFailed",
+  "Failed",
+] as const;
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
+
 /** Errors from the tool routes. */
 export const apiError = z.object({
-  error: z.string().min(1),
+  error: z.enum(API_ERROR_CODES).or(z.string().min(1)),
   message: z.string(),
   /** With `VersionConflict`: the version the next manifest must have. */
   expected: versionNumber.optional(),
@@ -142,6 +192,12 @@ export const whoamiResponse = z.object({
   token: publishingToken,
   /** The bucket key can't write, so uploads are refused. */
   readOnly: z.boolean(),
+  /**
+   * The bucket and folder that are the location root, by name only, so a tool
+   * writing with its own key can check it writes to the right place. Absent
+   * from instances older than this field.
+   */
+  root: z.object({ bucket: z.string().min(1), prefix: z.string().min(1).optional() }).optional(),
   locations,
 });
 
@@ -239,10 +295,33 @@ export const nextVersionResponse = z.object({
   previous: z.object({ manifest: manifestRef }).optional(),
 });
 
+/** One of the owner's datasets: its record as it is now, and whether it is private. */
+export const toolDataset = z.object({ dataset: datasetRecord, private: z.boolean() });
+
 /** `GET /igloo/v1/datasets` */
-export const toolDatasetsResponse = z.object({
-  datasets: z.array(z.object({ dataset: datasetRecord, private: z.boolean() })),
+export const toolDatasetsResponse = z.object({ datasets: z.array(toolDataset) });
+
+/** `GET /igloo/v1/versions`, newest first. */
+export const versionsQuery = z.object({ dataset: slug });
+export const versionsResponse = z.object({
+  versions: z.array(versionRecord),
+  private: z.boolean(),
 });
+
+/**
+ * `POST /igloo/v1/metadata`, answered with a `toolDataset`. A field left out is
+ * left alone; an empty string or list clears it.
+ */
+export const updateMetadataRequest = z.object({ dataset: slug, meta: datasetMeta });
+
+/** `POST /igloo/v1/locations`, answered with a `toolDataset`. `remove` names locations by URL. */
+export const updateLocationsRequest = z
+  .object({
+    dataset: slug,
+    add: z.array(location).max(MAX_LOCATIONS).optional(),
+    remove: z.array(z.string().min(1).max(2048)).max(MAX_LOCATIONS).optional(),
+  })
+  .refine(({ add, remove }) => !!add?.length || !!remove?.length, "expected add or remove");
 
 /** `GET /igloo/v1/members` */
 export const membersQuery = z.object({ dataset: slug });
@@ -349,6 +428,10 @@ export type PublishRequest = z.infer<typeof publishRequest>;
 export type PublishResponse = z.infer<typeof publishResponse>;
 export type NextVersionQuery = z.infer<typeof nextVersionQuery>;
 export type NextVersionResponse = z.infer<typeof nextVersionResponse>;
+export type ToolDataset = z.infer<typeof toolDataset>;
+export type VersionsResponse = z.infer<typeof versionsResponse>;
+export type UpdateMetadataRequest = z.infer<typeof updateMetadataRequest>;
+export type UpdateLocationsRequest = z.infer<typeof updateLocationsRequest>;
 export type ToolDatasetsResponse = z.infer<typeof toolDatasetsResponse>;
 export type MembersQuery = z.infer<typeof membersQuery>;
 export type Member = z.infer<typeof member>;

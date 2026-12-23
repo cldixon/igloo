@@ -23,6 +23,10 @@ const schemas: Record<string, z.ZodType> = {
   "tools.error.response": api.apiError,
   "tools.next-version.response": api.nextVersionResponse,
   "tools.datasets.response": api.toolDatasetsResponse,
+  "tools.versions.response": api.versionsResponse,
+  "tools.metadata.request": api.updateMetadataRequest,
+  "tools.locations.request": api.updateLocationsRequest,
+  "tools.dataset.response": api.toolDataset,
   "tools.members.response": api.membersResponse,
   "tools.members.update.request": api.updateMembersRequest,
   "tools.members.update.response": api.updateMembersResponse,
@@ -56,6 +60,37 @@ test("links request: a path list, or * for everything", () => {
   expect(ok({ files: ["../x"] })).toBe(false);
   expect(ok({ files: Array(10_001).fill("a") })).toBe(false);
   expect(ok({ owner: "cldixon.com" })).toBe(false);
+});
+
+test("locations are added whole and removed by URL", () => {
+  const ok = (change: object) =>
+    api.updateLocationsRequest.safeParse({ dataset: "usbr", ...change }).success;
+  expect(ok({ remove: ["https://old.example.org"] })).toBe(true);
+  expect(ok({ add: [{ type: "gate", url: "https://data.example.org" }] })).toBe(true);
+  expect(ok({})).toBe(false);
+  expect(ok({ add: [], remove: [] })).toBe(false);
+  for (const url of [
+    "http://pub.example.org",
+    "javascript:alert(1)",
+    "https://user:pass@pub.example.org",
+    "https://pub.example.org/x?token=1",
+  ]) {
+    expect(ok({ add: [{ type: "https", url }] })).toBe(false);
+  }
+  expect(ok({ add: [{ type: "ftp", url: "https://pub.example.org" }] })).toBe(false);
+  expect(ok({ add: [{ type: "gate", url: "https://data.example.org/path" }] })).toBe(false);
+});
+
+test("error codes: every one the spec names, and room for more", () => {
+  // docs/spec/format.md, section 10.
+  const named =
+    "UploadsOff VisibilityFixed PublishedElsewhere PublicBucket MissingManifest InvalidManifest " +
+    "MissingFiles WrongSize SignedOut NoSpaces SpacePolicyMismatch TermsNeeded LicenseNeeded " +
+    "QuotaExceeded NoStorage";
+  for (const code of `${named} ReadOnly VersionConflict`.split(" ")) {
+    expect(api.API_ERROR_CODES as readonly string[]).toContain(code);
+  }
+  expect(api.apiError.safeParse({ error: "FromTheFuture", message: "?" }).success).toBe(true);
 });
 
 test("handles come out lowercase", () => {

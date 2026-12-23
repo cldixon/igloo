@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { NSID } from "@igloo/lexicon";
+import { NAMESPACE, NSID } from "@igloo/lexicon";
 import { datasetResponse, ownerResponse, searchResponse } from "@igloo/lexicon/api";
 import { matchExpression } from "./queries.ts";
 import {
@@ -204,7 +204,7 @@ describe("notifyRecord", () => {
     for (const bad of [null, "x", `at://${ALICE}/app.bsky.feed.post/1`, "at://alice.test/a/b"]) {
       expect((await notify(bad)).status).toBe(400);
     }
-    expect((await notify(`at://${ALICE}/${NSID.dataDir}/x`)).status).toBe(400);
+    expect((await notify(`at://${ALICE}/${NAMESPACE}.dataDir/x`)).status).toBe(400);
   });
 
   test("is limited per repo, from however many addresses", async () => {

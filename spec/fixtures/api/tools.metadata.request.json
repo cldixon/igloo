@@ -1,0 +1,11 @@
+{
+  "dataset": "usbr",
+  "meta": {
+    "title": "Reservoir storage",
+    "tags": [
+      "water",
+      "time-series"
+    ],
+    "readme": ""
+  }
+}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { NSID } from "@igloo/lexicon";
+import { NAMESPACE, NSID } from "@igloo/lexicon";
 import { readProfile } from "./indexer.ts";
 import {
   ADMIN,
@@ -90,7 +90,7 @@ describe("indexing from a hint", () => {
 
   test("private and unrelated collections are never fetched", async () => {
     t.net.calls.length = 0;
-    await hint(`at://${ALICE}/app.bsky.feed.post/1`, `at://${ALICE}/${NSID.dataDir}/x`);
+    await hint(`at://${ALICE}/app.bsky.feed.post/1`, `at://${ALICE}/${NAMESPACE}.dataDir/x`);
     expect(t.net.calls).toEqual([]);
   });
 

@@ -6,7 +6,7 @@
  * describe data and point to it; they never carry the data, and never secrets.
  */
 import { z } from "zod";
-import { NSID } from "./nsid.ts";
+import { COLLECTIONS, NSID } from "./nsid.ts";
 import {
   column,
   count,
@@ -123,13 +123,7 @@ export const instanceRecord = z.object({
   createdAt: datetime,
 });
 
-const NOTIFIABLE: readonly string[] = [
-  NSID.dataset,
-  NSID.version,
-  NSID.instance,
-  // Until the instance and main site are ported off dataDir.
-  NSID.dataDir,
-];
+const NOTIFIABLE: readonly string[] = COLLECTIONS;
 
 /** Input to the `<ns>.notifyRecord` XRPC procedure. */
 export const notifyRecordInput = z.object({

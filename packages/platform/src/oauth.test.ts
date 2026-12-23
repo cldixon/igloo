@@ -24,7 +24,7 @@ beforeEach(async () => {
 });
 afterEach(() => dispose());
 
-const SCOPE = "atproto repo:dev.cldixon.igloo.dataDir";
+const SCOPE = "atproto repo:dev.cldixon.igloo.dataset";
 
 describe("client metadata", () => {
   test("a deployed origin is a confidential client the library accepts", async () => {

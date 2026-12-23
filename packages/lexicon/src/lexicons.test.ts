@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "fs";
 import { NSID } from "./nsid.ts";
-import { dataDirRecord, dataFile, readmeRef } from "./datadir.ts";
 import {
   datasetRecord,
   gateLocation,
@@ -59,14 +58,6 @@ describe("lexicon JSON", () => {
     expect(lexFields(defs.main.record)).toEqual(fields(versionRecord as never));
     expect(lexFields(defs.manifest)).toEqual(fields(manifestRef as never));
     expect(lexFields(defs.column)).toEqual(fields(column as never));
-  });
-
-  test("the retired dataDir matches the zod schema", () => {
-    const defs = docs[NSID.dataDir].defs;
-    expect(lexFields(defs.main.record)).toEqual(fields(dataDirRecord as never));
-    expect(lexFields(defs.file)).toEqual(fields(dataFile as never));
-    expect(lexFields(defs.column)).toEqual(fields(column as never));
-    expect(lexFields(defs.readme)).toEqual(fields(readmeRef as never));
   });
 
   test("instance matches the zod schema", () => {

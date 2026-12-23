@@ -1,0 +1,12 @@
+{
+  "dataset": "usbr",
+  "add": [
+    {
+      "type": "https",
+      "url": "https://mirror.example.org/usbr"
+    }
+  ],
+  "remove": [
+    "https://old.example.org/usbr"
+  ]
+}

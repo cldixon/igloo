@@ -3,11 +3,21 @@
   "handle": "cldixon.com",
   "token": {
     "name": "laptop",
-    "datasets": ["*"],
-    "actions": ["publish", "share", "read"],
+    "datasets": [
+      "*"
+    ],
+    "actions": [
+      "publish",
+      "share",
+      "read"
+    ],
     "expiresAt": "2027-12-23T00:00:00Z"
   },
   "readOnly": false,
+  "root": {
+    "bucket": "maya-data",
+    "prefix": "igloo"
+  },
   "locations": [
     {
       "type": "https",
