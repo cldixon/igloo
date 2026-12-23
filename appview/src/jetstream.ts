@@ -102,7 +102,9 @@ export class JetstreamConsumer {
   private flushing: Promise<void> | null = null;
   private failures = 0;
   private connectedAt: number | null = null;
-  private lastMessageAt = 0;
+  private lastEventAt: number | null = null;
+  /** When the connection was last known to be alive: opened, or something arrived. */
+  private lastHeardAt = 0;
   private window = { startedAt: 0, streamStart: 0, streamNow: 0, bytes: 0 };
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly total = { events: 0, bytes: 0, records: 0, dropped: 0, connects: 0 };
@@ -152,7 +154,7 @@ export class JetstreamConsumer {
       tripped: this.tripped,
       ...this.total,
       connectedAt: iso(this.connectedAt),
-      lastEventAt: iso(this.lastMessageAt || null),
+      lastEventAt: iso(this.lastEventAt),
       cursor: iso(this.cursor === null ? null : this.cursor / 1000),
       collections: this.settings.collections,
       maxKbps: this.settings.maxKbps,
@@ -190,7 +192,7 @@ export class JetstreamConsumer {
     ws.onopen = () => {
       if (this.ws !== ws) return ws.close();
       this.state = "connected";
-      this.connectedAt = this.lastMessageAt = Date.now();
+      this.connectedAt = this.lastHeardAt = Date.now();
       this.total.connects++;
       console.log(
         `Jetstream: connected${from === null ? "" : `, from ${new Date(from / 1000).toISOString()}`}`,
@@ -234,7 +236,7 @@ export class JetstreamConsumer {
       typeof data === "string" ? Buffer.byteLength(data) : (data as ArrayBuffer).byteLength;
     this.total.events++;
     this.total.bytes += bytes;
-    this.lastMessageAt = Date.now();
+    this.lastEventAt = this.lastHeardAt = Date.now();
     // Count first: a flood of anything, readable or not, has to trip the guard.
     const message = typeof data === "string" ? parseMessage(data) : null;
     if (this.overCeiling(bytes, message?.timeUs)) {
@@ -312,7 +314,7 @@ export class JetstreamConsumer {
   }
 
   private checkSilence(): void {
-    if (this.state !== "connected" || Date.now() - this.lastMessageAt < this.t.silenceMs) return;
+    if (this.state !== "connected" || Date.now() - this.lastHeardAt < this.t.silenceMs) return;
     // Anything from before this connection opened has been replayed on it by now.
     const opened = this.connectedAt! * 1000;
     if (this.cursor === null || this.cursor < opened) this.cursor = opened;

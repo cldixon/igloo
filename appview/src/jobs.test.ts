@@ -62,7 +62,10 @@ test("concurrency is bounded, and one repo's jobs never overlap", async () => {
       const did = key.split("/")[2]!;
       running.set(did, (running.get(did) ?? 0) + 1);
       expect(running.get(did)).toBe(1);
-      most = Math.max(most, [...running.values()].reduce((a, b) => a + b));
+      most = Math.max(
+        most,
+        [...running.values()].reduce((a, b) => a + b),
+      );
       await Bun.sleep(3);
       running.set(did, 0);
     }),

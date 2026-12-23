@@ -197,6 +197,15 @@ function secured(response: Response, publicUrl: string): Response {
   headers.set("x-frame-options", "DENY");
   if (publicUrl.startsWith("https:")) {
     headers.set("strict-transport-security", "max-age=31536000");
+  } else {
+    // A site on this machine may read files from an instance on this machine.
+    const policy = headers.get("content-security-policy");
+    if (policy) {
+      headers.set(
+        "content-security-policy",
+        policy.replace("connect-src ", "connect-src http://localhost:* http://127.0.0.1:* "),
+      );
+    }
   }
   return new Response(response.body, { status: response.status, headers });
 }

@@ -116,14 +116,17 @@ export class JobQueue {
 
   /** Start working. Jobs a stopped process left half done start over. */
   async start(handlers: Record<JobKind, JobHandler>): Promise<void> {
-    await this.db.batch([
-      this.db.prepare("UPDATE jobs SET state = 'queued' WHERE state = 'running'"),
-      this.db
-        .prepare("DELETE FROM jobs WHERE state = 'dead' AND updated_at < ?")
-        .bind(this.o.now() - DEAD_KEPT_MS),
-    ]);
+    await this.db.prepare("UPDATE jobs SET state = 'queued' WHERE state = 'running'").run();
     this.handlers = handlers;
     this.wake();
+  }
+
+  /** Drop jobs given up on a while ago. */
+  async forgetDead(): Promise<void> {
+    await this.db
+      .prepare("DELETE FROM jobs WHERE state = 'dead' AND updated_at < ?")
+      .bind(this.o.now() - DEAD_KEPT_MS)
+      .run();
   }
 
   /** Stop taking jobs, and wait a while for the ones under way. */
@@ -209,8 +212,9 @@ export class JobQueue {
     this.wanted = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    let now = this.o.now();
     while (this.handlers && this.running.size < this.o.concurrency) {
-      const now = this.o.now();
+      now = this.o.now();
       const { results } = await this.db
         .prepare(
           `UPDATE jobs SET state = 'running', again = 0, updated_at = ?1 WHERE id = (
@@ -230,9 +234,10 @@ export class JobQueue {
       this.running.add(work);
     }
     if (!this.handlers) return;
+    // From the moment last looked at, not from now: a job falling due in between would be missed.
     const next = await this.db
       .prepare("SELECT min(run_at) AS at FROM jobs WHERE state = 'queued' AND run_at > ?")
-      .bind(this.o.now())
+      .bind(now)
       .first<number>("at");
     const wait = next === null ? MAX_IDLE_MS : Math.min(next - this.o.now(), MAX_IDLE_MS);
     this.timer = setTimeout(() => this.wake(), Math.max(wait, 5));

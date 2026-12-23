@@ -103,6 +103,17 @@ describe("indexing from a hint", () => {
     expect(found?.dataset.name).toBe(`${ALICE}/wiki`);
   });
 
+  test("a verified handle survives a failed lookup, but not pointing elsewhere", async () => {
+    await hint(t.net.publish(ALICE, "wiki"));
+    t.net.handles.delete("alice.test");
+    await t.rebuild();
+    expect((await wiki())?.dataset.handle).toBe("alice.test");
+    t.net.handles.set("alice.test", BOB);
+    await t.rebuild();
+    expect(await wiki()).toBeNull();
+    expect((await t.site.queries.dataset(ALICE, "wiki"))?.dataset.name).toBe(`${ALICE}/wiki`);
+  });
+
   test("a PDS that is down is tried again, then given up on, and a new hint starts over", async () => {
     const uri = t.net.publish(ALICE, "wiki");
     t.net.down.add("pds.example.com");

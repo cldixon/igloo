@@ -36,7 +36,7 @@ import type { Limits, Settings } from "./settings.ts";
 import type { IndexStore } from "./store.ts";
 
 const HOUR = 3_600_000;
-export const RECONCILE_EVERY_MS = 24 * HOUR;
+const RECONCILE_EVERY_MS = 24 * HOUR;
 /** A record hint refreshes the owner's handle and profile when they are older than this. */
 const PROFILE_FRESH_MS = 6 * HOUR;
 /** New repos taken from the relay per reconcile. */
@@ -179,17 +179,22 @@ export class Indexer {
    */
   async reconcile(): Promise<{ againAt: number }> {
     const { store, jobs } = this.deps;
+    await jobs.forgetDead();
     const dids = new Set(await store.ownerDids());
     const known = dids.size;
+    let next = RECONCILE_EVERY_MS;
     try {
       for (const did of await this.discover()) dids.add(did);
     } catch (error) {
-      // Known owners are still walked; the relay is asked again tomorrow.
-      console.warn("reconcile: the relay didn't answer", error);
+      // Known owners are still walked; the relay is asked again before long.
+      next = HOUR;
+      console.warn(
+        `reconcile: the relay didn't answer: ${error instanceof Error ? error.message : error}`,
+      );
     }
     for (const did of dids) await jobs.add("repo", did, did);
     console.log(`reconcile: ${known} known owners, ${dids.size - known} new repos to look at`);
-    return { againAt: Date.now() + RECONCILE_EVERY_MS };
+    return { againAt: Date.now() + next };
   }
 
   private async discover(): Promise<Set<string>> {
@@ -250,16 +255,25 @@ export class Indexer {
     await this.deps.store.saveOwner({
       did,
       pds,
-      handle: await this.verifyHandle(did, handle),
+      handle: await this.verifyHandle(did, handle, before?.handle ?? null),
       ...profile,
     });
   }
 
-  /** The DID document claims a handle; it counts only if the handle points back. */
-  private async verifyHandle(did: string, claimed: string | null): Promise<string | null> {
+  /**
+   * The DID document claims a handle; it counts only if the handle points back.
+   * One verified before is kept while it can't be looked up, so that a DNS
+   * hiccup doesn't rename someone's datasets. Pointing elsewhere ends it.
+   */
+  private async verifyHandle(
+    did: string,
+    claimed: string | null,
+    before: string | null,
+  ): Promise<string | null> {
     if (!claimed || !isHandle(claimed)) return null;
     const handle = claimed.toLowerCase();
-    return (await this.handles.resolve(handle)) === did ? handle : null;
+    const found = await this.handles.resolve(handle);
+    return found === did || (found === null && before === handle) ? handle : null;
   }
 
   /** Records of one collection, up to the limit (and a page over, so it can be applied). */

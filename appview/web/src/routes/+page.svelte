@@ -24,7 +24,7 @@
       <span class="text-muted">by topic:</span>
       {#each data.tags as t (t.tag)}
         <a href={searchPath({ tag: t.tag })}
-          >{t.tag}<span class="data text-muted"> {t.datasets}</span></a
+          >{t.tag}<span class="data text-muted">&nbsp;{t.datasets}</span></a
         >
       {/each}
     </p>

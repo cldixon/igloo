@@ -58,7 +58,12 @@ class FakeJetstream {
 
 const HOUR_US = 3_600_000_000;
 const nowUs = () => Date.now() * 1000;
-const commit = (rkey: string, timeUs = nowUs(), collection: string = NSID.dataset, did = ALICE) => ({
+const commit = (
+  rkey: string,
+  timeUs = nowUs(),
+  collection: string = NSID.dataset,
+  did = ALICE,
+) => ({
   did,
   time_us: timeUs,
   kind: "commit",
