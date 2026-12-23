@@ -4,6 +4,7 @@
  * who sees a new `latest` can fetch it.
  */
 import {
+  blobKey,
   formatName,
   manifestKey,
   MAX_LOCATIONS,
@@ -231,6 +232,19 @@ async function loadManifest(reader: ObjectReader, ref: ManifestRef): Promise<Man
 
 /** Every object the manifest names must be there, with the size it says. */
 async function checkFiles(inst: Instance, reader: ObjectReader, manifest: Manifest) {
+  // Igloo's own folder holds every dataset's files, private ones too, under
+  // names made from their hashes. A manifest may only point at the file it says.
+  const foreign = manifest.files.filter(
+    ({ key, sha256 }) =>
+      key.startsWith("igloo/v1/") && key !== blobKey(sha256) && !key.startsWith("igloo/v1/files/"),
+  );
+  if (foreign.length > 0) {
+    throw new ApiError(
+      400,
+      "InvalidManifest",
+      `Not where these files belong: ${some(foreign.map((f) => f.path))}`,
+    );
+  }
   const sizes = new Map<string, number>();
   const wrong: string[] = [];
   for (const file of manifest.files) {
@@ -273,7 +287,7 @@ async function checkFiles(inst: Instance, reader: ObjectReader, manifest: Manife
 /** The Space for a private dataset's records and member list. */
 async function openSpace(inst: Instance, call: PdsCall, owner: string, slug: string) {
   const { pds } = await inst.identity.resolve(owner);
-  if (!(await supportsSpaces(pds))) {
+  if (!(await supportsSpaces(pds, { fetch: inst.fetch }))) {
     throw new ApiError(
       409,
       "NoSpaces",

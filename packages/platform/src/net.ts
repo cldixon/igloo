@@ -1,11 +1,11 @@
 /**
- * The fetch used for everything a stranger can point at: DID documents,
- * handles and PDSes. It refuses addresses on this machine or a private
+ * The fetch both servers use for everything a stranger can point at: DID
+ * documents, handles and PDSes. It refuses addresses on this machine or a private
  * network, never follows redirects, and stops reading large answers.
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { FetchLike } from "@igloo/platform";
+import type { FetchLike } from "./oauth.ts";
 
 export class RefusedAddressError extends Error {
   override readonly name = "RefusedAddressError";
@@ -13,10 +13,14 @@ export class RefusedAddressError extends Error {
 
 /** Larger than any page of 100 records should be. */
 export const MAX_RESPONSE_BYTES = 12 * 1024 * 1024;
+/** For the whole answer, headers and body, whatever the caller asks for. */
+const MAX_REQUEST_MS = 60_000;
 
 export type SafeFetchOptions = {
+  /** Also allow this machine, by http too, but still no other private address. Development only. */
   allowLoopback?: boolean;
   maxBytes?: number;
+  timeoutMs?: number;
   /** Origins from the operator's own settings, allowed whatever they are. */
   trusted?: readonly string[];
   fetch?: FetchLike;
@@ -30,12 +34,30 @@ export function safeFetch(options: SafeFetchOptions = {}): FetchLike {
   const trusted = new Set(options.trusted ?? []);
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (!options.allowLoopback && !trusted.has(url.origin)) await assertPublic(url, resolve);
-    const response = await doFetch(input, { ...init, redirect: "manual" });
+    const allowed = trusted.has(url.origin) || (options.allowLoopback && isThisMachine(url));
+    if (!allowed) await assertPublic(url, resolve);
+    const signals = [
+      AbortSignal.timeout(options.timeoutMs ?? MAX_REQUEST_MS),
+      init?.signal,
+      input instanceof Request ? input.signal : null,
+    ].filter((signal) => !!signal);
+    const response = await doFetch(input, {
+      ...init,
+      redirect: "manual",
+      signal: AbortSignal.any(signals),
+    });
     return capped(response, maxBytes);
   };
 }
 
+const isThisMachine = ({ protocol, hostname }: URL) =>
+  /^https?:$/.test(protocol) && /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname);
+
+/**
+ * A name that points somewhere else by the time it is fetched isn't caught
+ * here. Https is what stops that one: the server that answers has to hold a
+ * certificate for the name.
+ */
 async function assertPublic(url: URL, resolve: (hostname: string) => Promise<string[]>) {
   if (url.protocol !== "https:") throw new RefusedAddressError(`Refusing ${url.origin}: not https`);
   const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");

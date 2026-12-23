@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { NSID } from "@igloo/lexicon";
-import { WEB_SESSION_COOKIE, createWebSession } from "@igloo/platform";
+import { createWebSession, webSessionCookie } from "@igloo/platform";
 import { callTool } from "./test/mcp.ts";
 import { ADMIN, ALICE, BOB, instanceRecord, testSite, type TestSite } from "./test/network.ts";
 
@@ -204,7 +204,9 @@ test("reports wait for an admin to close them", async () => {
 test("stats are for admins only", async () => {
   const as = async (did: string) =>
     t.get("/api/admin/stats", {
-      headers: { cookie: `${WEB_SESSION_COOKIE}=${await createWebSession(t.db, did)}` },
+      headers: {
+        cookie: `${webSessionCookie("https://site.test")}=${await createWebSession(t.db, did)}`,
+      },
     });
   expect((await t.get("/api/admin/stats")).status).toBe(404);
   expect((await as(ALICE)).status).toBe(404);

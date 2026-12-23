@@ -42,6 +42,18 @@ describe("resolveDid", () => {
     );
   });
 
+  test("did:web names a host and nothing else", () => {
+    for (const did of [
+      "did:web:example.org%3A8443",
+      "did:web:example.org:users:maya",
+      "did:web:user%40example.org",
+      "did:web:example.org%2Fx%3F",
+      "did:web:redis",
+    ]) {
+      expect(() => didDocumentUrl(did)).toThrow("did:web");
+    }
+  });
+
   test("rejects a document for a different DID", async () => {
     const { fetch } = docFetch({ ...doc, id: "did:plc:zzzzzzzzzzzzzzzzzzzzzzzz" });
     await expect(resolveDid(DID, { fetch })).rejects.toBeInstanceOf(IdentityError);

@@ -5,11 +5,10 @@
  */
 import { COLLECTIONS, NSID, isSlug, parseAtUri, validateNotifyRecordInput } from "@igloo/lexicon";
 import { searchQuery, type OwnerResponse } from "@igloo/lexicon/api";
-import { WEB_SESSION_COOKIE } from "@igloo/platform";
+import type { RateLimiter } from "@igloo/platform";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { getCookie } from "hono/cookie";
-import type { RateLimiter } from "./limits.ts";
 import { handleMcp } from "./mcp.ts";
 import { BadCursorError } from "./queries.ts";
 import { SOFTWARE_VERSION } from "./settings.ts";
@@ -111,7 +110,7 @@ export function createApi(site: Site): Hono<SiteEnv> {
   app.route("/", site.auth.routes);
 
   app.get("/api/admin/stats", async (c) => {
-    const viewer = await site.auth.viewer(getCookie(c, WEB_SESSION_COOKIE));
+    const viewer = await site.auth.viewer(getCookie(c, site.auth.sessionCookie));
     if (!viewer?.admin) return notFound(c, "Not found");
     return c.json(await site.stats());
   });

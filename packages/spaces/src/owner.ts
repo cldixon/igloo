@@ -207,6 +207,9 @@ function batches(dids: string[]): string[][] {
   return out;
 }
 
+/** A server that never stops answering must not fill this one's memory. */
+const MAX_ITEMS = 200_000;
+
 async function everyPage<T>(
   load: (cursor: { cursor?: string }) => Promise<{ items: T[]; cursor?: string }>,
 ): Promise<T[]> {
@@ -216,6 +219,9 @@ async function everyPage<T>(
     const page = await load(cursor ? { cursor } : {});
     all.push(...page.items);
     if (page.items.length === 0 || !page.cursor || page.cursor === cursor) return all;
+    if (all.length > MAX_ITEMS) {
+      throw new SpacesError(0, "InvalidResponse", "The account's server lists too many items");
+    }
     cursor = page.cursor;
   }
 }

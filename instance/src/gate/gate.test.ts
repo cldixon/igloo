@@ -32,7 +32,14 @@ import { startTestNetwork, type TestAccount, type TestNetwork } from "@igloo/spa
 import { createStorage, staticConnections, staticCredentials } from "@igloo/storage";
 import { startS3Server, type TestBucket, type TestS3Server } from "@igloo/storage/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { createGate, type GateDecision, type GateDeps, type PublishedDataset } from "./index.ts";
+import {
+  createGate,
+  type GateDecision,
+  type GateDeps,
+  type PublishedDataset,
+  type PublishedRecords,
+} from "./index.ts";
+import { ManifestCache } from "./manifests.ts";
 
 type Owner = { account: TestAccount; bucket: TestBucket };
 
@@ -44,7 +51,9 @@ let deps: GateDeps;
 let gate: ReturnType<typeof createGate>;
 let log: GateDecision[];
 let asked: { ownerPds: string; space: string }[];
-const published = new Map<string, PublishedDataset>();
+/** Datasets whose records were read. */
+let loaded: string[];
+const published = new Map<string, Omit<PublishedDataset, "load"> & PublishedRecords>();
 
 const bytesOf = (text: string) => new TextEncoder().encode(text);
 const NOT_FOUND = '{"error":"NotFound"}';
@@ -158,6 +167,7 @@ afterAll(async () => {
 beforeEach(() => {
   log = [];
   asked = [];
+  loaded = [];
   const connection = (o: Owner) => ({ ...o.bucket.connection, id: o.account.did });
   const storage = createStorage(
     staticConnections([connection(alice), connection(bob)]),
@@ -167,7 +177,18 @@ beforeEach(() => {
     }),
   );
   deps = {
-    published: async (owner, dataset) => published.get(`${owner}/${dataset}`) ?? null,
+    published: async (owner, dataset) => {
+      const found = published.get(`${owner}/${dataset}`);
+      if (!found) return null;
+      const { record, versions, ...rest } = found;
+      return {
+        ...rest,
+        load: async () => {
+          loaded.push(dataset);
+          return { record, versions };
+        },
+      };
+    },
     readers: storage.readers,
     resolvePds: async (did) => (await network.resolveDid(did)).pds,
     checkDelegation: (request) => {
@@ -384,6 +405,42 @@ describe("rule 1: every refusal is the same", () => {
     ]);
   });
 
+  test("nothing is read about a private dataset before the answer is yes", async () => {
+    const owner = alice.account.did;
+    const ask = async (delegationToken?: string) =>
+      post({ owner, dataset: "secrets", files: "*", delegationToken });
+    await expectRefused(await ask());
+    await expectRefused(await ask(await token(network.stranger, alice)));
+    for (const path of ["files", "manifests", "datasets"]) {
+      const rest = { files: "/latest/s.csv", manifests: "/latest", datasets: "" }[path];
+      await expectRefused(await gate.request(`/igloo/v1/${path}/${owner}/secrets${rest}`));
+    }
+    expect(loaded).toEqual([]);
+    expect((await ask(await token(network.member, alice))).status).toBe(200);
+    expect(loaded).toEqual(["secrets"]);
+  });
+
+  test("being asked too much is said without looking anything up, or only to someone allowed", async () => {
+    const owner = alice.account.did;
+    const ask = async (body: object) =>
+      gate.request(
+        "/igloo/v1/links",
+        { method: "POST", body: JSON.stringify({ owner, files: "*", ...body }) },
+        { spend: () => 7 },
+      );
+    const allowed = await ask({ dataset: "rivers" });
+    expect(allowed.status).toBe(429);
+    expect(allowed.headers.get("retry-after")).toBe("7");
+    expect(await allowed.text()).toStartWith('{"error":"RateLimited"');
+    await expectRefused(await ask({ dataset: "secrets" }));
+    await expectRefused(await ask({ dataset: "nothing" }));
+    expect(log.map((d) => [d.allowed, d.reason])).toEqual([
+      [false, "RateLimited"],
+      [false, "NoToken"],
+      [false, "NoSuchDataset"],
+    ]);
+  });
+
   test("a bucket or PDS that fails is a refusal too, and the log has no key", async () => {
     const owner = alice.account.did;
     const broken = createGate({
@@ -440,6 +497,45 @@ describe("rule 2: only files named in a published manifest", () => {
     });
     await expectRefused(await post({ owner: did, dataset: "stolen", files: "*" }));
     expect(log.at(-1)!.reason).toBe("ForeignManifest");
+  });
+
+  test("manifests are read a few at a time, however many are asked for", async () => {
+    let now = 0;
+    let most = 0;
+    const cache = new ManifestCache(100);
+    const reader = {
+      connection: { id: "x" },
+      get: async () => {
+        most = Math.max(most, ++now);
+        await Bun.sleep(1);
+        now--;
+        throw new Error("stop here");
+      },
+    } as never;
+    const ask = (i: number, size: number) =>
+      cache.get(reader, { sha256: String(i).padStart(64, "0"), size }).catch(() => "failed");
+    const all = Array.from({ length: 20 }, (_, i) => ask(i, 40));
+    expect(await Promise.all(all)).toEqual(Array(20).fill("failed"));
+    expect(most).toBe(2);
+    // One larger than the whole allowance still gets its turn, by itself.
+    expect(await Promise.all([ask(30, 40), ask(31, 500), ask(32, 40)])).toHaveLength(3);
+  });
+
+  test("a manifest made to hurt whoever parses it is only a bad manifest", async () => {
+    const { did } = alice.account;
+    const good = published.get(`${did}/rivers`)!;
+    const deep = `{"igloo":1,"files":${"[".repeat(2_000_000)}${"]".repeat(2_000_000)}}`;
+    const proto = `{"__proto__":{"igloo":1},"constructor":{"prototype":{"x":1}}}`;
+    for (const [slug, text] of Object.entries({ deep, proto })) {
+      const bytes = bytesOf(text);
+      const ref = { sha256: await manifestSha256(bytes), size: bytes.length };
+      await alice.bucket.store.put(manifestKey(ref.sha256), bytes);
+      published.set(`${did}/${slug}`, {
+        ...good,
+        versions: [{ ...good.versions[0]!, manifest: ref }],
+      });
+      await expectRefused(await post({ owner: did, dataset: slug, files: "*" }));
+    }
   });
 
   test("the gate is only given reading by key", async () => {
@@ -564,6 +660,43 @@ describe("rule 5: links are short and narrow", () => {
   });
 });
 
+describe("rule 5, continued", () => {
+  test("no setting makes a link last longer than an hour", async () => {
+    const lasting = createGate({ ...deps, linkSeconds: 604_800 });
+    const { did } = alice.account;
+    const res = await post({ owner: did, dataset: "rivers", files: ["a.csv"] }, lasting);
+    const { files, expiresAt } = linksResponse.parse(await res.json());
+    expect(new URL(files[0]!.url).searchParams.get("X-Amz-Expires")).toBe("3600");
+    expect(Date.parse(expiresAt)).toBeLessThanOrEqual(Date.now() + 3600_000);
+    const plain = await lasting.request(`/igloo/v1/files/${did}/rivers/latest/a.csv`);
+    const location = new URL(plain.headers.get("location")!);
+    expect(location.searchParams.get("X-Amz-Expires")).toBe("3600");
+  });
+
+  test("asking for one file ten thousand times signs it once", async () => {
+    let signed = 0;
+    const counting = createGate({
+      ...deps,
+      readers: {
+        forOwner: async (did) => {
+          const reader = (await deps.readers.forOwner(did))!;
+          return {
+            ...reader,
+            signGet: (...args: Parameters<typeof reader.signGet>) => {
+              signed++;
+              return reader.signGet(...args);
+            },
+          };
+        },
+      },
+    });
+    const files = Array(10_000).fill("a.csv");
+    const res = await post({ owner: alice.account.did, dataset: "rivers", files }, counting);
+    expect(res.status).toBe(200);
+    expect(signed).toBe(2); // The file and the manifest.
+  });
+});
+
 describe("rule 6: the log says who and what, and no secrets", () => {
   test("for a private read", async () => {
     const delegationToken = await token(network.member, alice);
@@ -646,6 +779,25 @@ describe("plain URLs for public files", () => {
       headers: { range: "bytes=2-4", "if-range": '"other"' },
     });
     expect(stale.status).toBe(200);
+  });
+
+  test("a file's name can't add a header or leave its quotes", async () => {
+    const names = ['q".csv', "semi;x=y.html", "ünï\u00a0漢.csv", "%0d%0aset-cookie: a=b"];
+    const files = Object.fromEntries(names.map((name) => [`odd/${name}`, "x"]));
+    await publish(alice, "odd", files);
+    for (const name of names) {
+      const at = `/igloo/v1/files/${alice.account.did}/odd/latest/odd/${encodeURIComponent(name)}`;
+      const direct = await gate.request(`${at}?stream=1`);
+      const linked = await fetch((await gate.request(at)).headers.get("location")!);
+      for (const res of [direct, linked]) {
+        expect(res.status).toBe(200);
+        expect(res.headers.get("set-cookie")).toBeNull();
+        expect(res.headers.get("content-type")).toBe("application/octet-stream");
+        expect(res.headers.get("content-disposition")).toMatch(
+          /^attachment; filename="[^"\\\r\n]*"; filename\*=UTF-8''[\w.%~!-]+$/,
+        );
+      }
+    }
   });
 
   test("the manifest's exact bytes, and the records", async () => {

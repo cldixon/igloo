@@ -1,14 +1,13 @@
 /** The main site, put together: one database, one index, one web handler. */
-import type { FetchLike, SqlDatabase } from "@igloo/platform";
+import { clientKey, safeFetch, type FetchLike, type SqlDatabase } from "@igloo/platform";
 import { createApi, type SiteEnv } from "./api.ts";
 import { Auth } from "./auth.ts";
 import { migrated } from "./db.ts";
 import { Indexer } from "./indexer.ts";
 import { JetstreamConsumer, type JetstreamStats, type JetstreamTuning } from "./jetstream.ts";
 import { JobQueue, type JobOptions, type JobStats } from "./jobs.ts";
-import { clientKey, createLimiters } from "./limits.ts";
+import { createLimiters } from "./limits.ts";
 import { Moderation } from "./moderation.ts";
-import { safeFetch } from "./net.ts";
 import type { Pages } from "./pages.ts";
 import { Queries } from "./queries.ts";
 import type { Settings } from "./settings.ts";
@@ -20,6 +19,8 @@ export const MAX_BODY_BYTES = 64 * 1024;
 
 /** Paths the API answers; everything else is a page. */
 const API_PATHS = /^\/(?:healthz$|mcp$|api\/|xrpc\/|oauth\/)/;
+/** Answers about who is signed in, or where they are being sent, are for one browser only. */
+const PERSONAL = /^\/(?:oauth\/|login$|logout$|api\/admin\/)/;
 const API_FORMS = new Set(["/login", "/logout"]);
 /** The only bodies understood. Notably absent: multipart, which is how files arrive. */
 const BODY_TYPES = /^(?:application\/json|application\/x-www-form-urlencoded)\s*(?:;|$)/i;
@@ -129,7 +130,7 @@ export class Site {
       isApi || !this.options.pages
         ? await this.api.fetch(request, { client })
         : await this.options.pages.respond(request, { site: this, client });
-    return secured(response, publicUrl);
+    return secured(response, publicUrl, PERSONAL.test(pathname));
   }
 
   async stats(): Promise<SiteStats> {
@@ -190,8 +191,9 @@ function refuse(request: Request): Response | null {
   return null;
 }
 
-function secured(response: Response, publicUrl: string): Response {
+function secured(response: Response, publicUrl: string, personal = false): Response {
   const headers = new Headers(response.headers);
+  if (personal) headers.set("cache-control", "no-store");
   headers.set("x-content-type-options", "nosniff");
   headers.set("referrer-policy", "strict-origin-when-cross-origin");
   headers.set("x-frame-options", "DENY");

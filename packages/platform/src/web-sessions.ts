@@ -20,7 +20,16 @@ export const WEB_SESSION_MIGRATION: Migration = {
   ],
 };
 
-export const WEB_SESSION_COOKIE = "igloo_session";
+/**
+ * The session cookie's name. On https it has the `__Host-` prefix: browsers
+ * then take it only from this exact host over https, so a page on a sibling
+ * subdomain can't plant one.
+ */
+export const webSessionCookie = (publicUrl: string) => cookieName(publicUrl, "igloo_session");
+
+export const cookieName = (publicUrl: string, name: string) =>
+  publicUrl.startsWith("https:") ? `__Host-${name}` : name;
+
 export const WEB_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 function base64url(bytes: Uint8Array): string {

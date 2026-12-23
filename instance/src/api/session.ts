@@ -1,30 +1,59 @@
 /** The console's sign-in cookie, and the guard on every console route. */
-import { getWebSession, isLoopback, WEB_SESSION_COOKIE, WEB_SESSION_TTL_MS } from "@igloo/platform";
+import {
+  getWebSession,
+  isLoopback,
+  SIGN_IN_COOKIE_SECONDS,
+  signInCookie,
+  WEB_SESSION_TTL_MS,
+  webSessionCookie,
+} from "@igloo/platform";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { getAccount, getOwner } from "../auth/accounts.ts";
 import { ApiError } from "../errors.ts";
+import type { Bindings } from "../client.ts";
 import type { Instance } from "../instance.ts";
 
-export type ConsoleEnv = { Variables: { owner: string } };
+export type ConsoleEnv = { Bindings: Bindings; Variables: { owner: string } };
 
-export const sessionToken = (c: Context) => getCookie(c, WEB_SESSION_COOKIE);
+export const sessionToken = (c: Context, inst: Instance) =>
+  getCookie(c, webSessionCookie(inst.settings.publicUrl));
 
-export function setSession(c: Context, inst: Instance, token: string): void {
-  setCookie(c, WEB_SESSION_COOKIE, token, {
+const cookieOptions = (inst: Instance) =>
+  ({
     httpOnly: true,
     secure: !isLoopback(inst.settings.publicUrl),
     sameSite: "Lax",
     path: "/",
+  }) as const;
+
+export function setSession(c: Context, inst: Instance, token: string): void {
+  setCookie(c, webSessionCookie(inst.settings.publicUrl), token, {
+    ...cookieOptions(inst),
     maxAge: Math.floor(WEB_SESSION_TTL_MS / 1000),
   });
 }
 
-export const clearSession = (c: Context) => void deleteCookie(c, WEB_SESSION_COOKIE, { path: "/" });
+export const clearSession = (c: Context, inst: Instance) =>
+  void deleteCookie(c, webSessionCookie(inst.settings.publicUrl), cookieOptions(inst));
+
+/** The cookie that ties a sign-in to the browser that started it. */
+export const signInToken = (c: Context, inst: Instance) =>
+  getCookie(c, signInCookie(inst.settings.publicUrl));
+
+export function setSignIn(c: Context, inst: Instance, token: string): void {
+  setCookie(c, signInCookie(inst.settings.publicUrl), token, {
+    ...cookieOptions(inst),
+    maxAge: SIGN_IN_COOKIE_SECONDS,
+  });
+}
+
+export const clearSignIn = (c: Context, inst: Instance) =>
+  void deleteCookie(c, signInCookie(inst.settings.publicUrl), cookieOptions(inst));
 
 /** The signed-in account, if it still has one here. */
 export async function signedIn(c: Context, inst: Instance): Promise<string | null> {
-  const did = await getWebSession(inst.db, sessionToken(c));
+  const did = await getWebSession(inst.db, sessionToken(c, inst));
   if (!did) return null;
   const known =
     inst.settings.mode === "single"

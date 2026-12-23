@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { NSID } from "@igloo/lexicon";
-import { WEB_SESSION_COOKIE, createWebSession } from "@igloo/platform";
+import { createWebSession, webSessionCookie } from "@igloo/platform";
 import { loadPages, pagesDirectory } from "./pages.ts";
 import { ADMIN, ALICE, BOB, instanceRecord, testSite, type TestSite } from "./test/network.ts";
 
@@ -15,7 +15,7 @@ describe.skipIf(!built)("pages", () => {
   let admin: string;
   let alice: string;
   const session = async (did: string) =>
-    `${WEB_SESSION_COOKIE}=${await createWebSession(t.db, did)}`;
+    `${webSessionCookie("https://site.test")}=${await createWebSession(t.db, did)}`;
 
   beforeAll(async () => {
     t = await testSite({}, { pages: await loadPages() });

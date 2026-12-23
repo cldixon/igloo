@@ -80,7 +80,11 @@ export function describe(error: unknown): string {
     lines.push(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
     e = e instanceof Error ? e.cause : undefined;
   }
-  return lines.join(" <- ");
+  // Other servers write some of these: keep each error to one line, and short.
+  return lines
+    .join(" <- ")
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+    .slice(0, 1000);
 }
 
 /** The part of a list of keys or paths that fits in an error message. */

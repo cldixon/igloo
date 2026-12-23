@@ -14,9 +14,10 @@ import {
 import type { PdsCall } from "@igloo/spaces";
 import { NotFoundError } from "@igloo/storage";
 import {
-  findPublished,
   getDataset,
   insertDataset,
+  listVersions,
+  manifestRefOf,
   saveVersion,
   setMeta,
   setPublished,
@@ -129,5 +130,8 @@ export async function syncDataset(
 
 /** The published version the database knows, to compare with the PDS. */
 export async function localLatest(inst: Instance, owner: string, slug: string) {
-  return (await findPublished(inst.db, owner, slug))?.versions[0];
+  const row = await getDataset(inst.db, owner, slug);
+  if (row?.state !== "published") return undefined;
+  const [latest] = await listVersions(inst.db, owner, slug);
+  return latest && { manifest: manifestRefOf(latest) };
 }

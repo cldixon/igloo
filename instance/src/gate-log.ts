@@ -2,7 +2,11 @@ import type { SqlDatabase } from "@igloo/platform";
 import type { GateDecision } from "./gate/index.ts";
 import type { GateLogEntry } from "./shared/types.ts";
 
-/** Kept per owner, so that noise about one dataset owner can't push out another's. */
+/**
+ * Kept per owner, so that noise about one owner can't push out another's, and
+ * separately with and without a known reader: anyone can make the second kind,
+ * and must not be able to push out who read a private dataset.
+ */
 const KEEP = 10_000;
 const FLUSH_MS = 1000;
 const MAX_WAITING = 5000;
@@ -18,7 +22,7 @@ export class GateLog {
   constructor(private readonly db: SqlDatabase) {}
 
   add(decision: GateDecision): void {
-    if (this.waiting.length >= MAX_WAITING) return;
+    if (this.waiting.length >= MAX_WAITING && !decision.reader) return;
     this.waiting.push({ ...decision, at: new Date().toISOString() });
     this.timer ??= setTimeout(() => {
       this.flush().catch((error) => console.error("Couldn't write the gate log", error));
@@ -52,13 +56,16 @@ export class GateLog {
             e.owner,
           ),
       ),
-      ...[...owners].map((owner) =>
-        this.db
-          .prepare(
-            `DELETE FROM gate_log WHERE owner = ? AND id <=
-               (SELECT id FROM gate_log WHERE owner = ? ORDER BY id DESC LIMIT 1 OFFSET ${KEEP})`,
-          )
-          .bind(owner, owner),
+      ...[...owners].flatMap((owner) =>
+        ["IS NULL", "IS NOT NULL"].map((reader) =>
+          this.db
+            .prepare(
+              `DELETE FROM gate_log WHERE owner = ? AND reader ${reader} AND id <=
+                 (SELECT id FROM gate_log WHERE owner = ? AND reader ${reader}
+                  ORDER BY id DESC LIMIT 1 OFFSET ${KEEP})`,
+            )
+            .bind(owner, owner),
+        ),
       ),
     ]);
   }

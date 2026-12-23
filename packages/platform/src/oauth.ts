@@ -25,7 +25,7 @@ import {
 } from "@atproto-labs/handle-resolver";
 import type { Migration } from "./migrate.ts";
 import { readXrpcResponse } from "./xrpc.ts";
-import { isSealed, openWith, sealWith, type Sealer } from "./secrets.ts";
+import { isSealed, openWith, SealedValueError, sealWith, type Sealer } from "./secrets.ts";
 import { initSetting, setSetting } from "./settings.ts";
 import type { SqlDatabase } from "./sql.ts";
 
@@ -398,7 +398,18 @@ export function oauthClientFor(
 async function storedSigningJwk(db: SqlDatabase, sealer: Sealer | undefined): Promise<string> {
   const name = "oauth_signing_jwk";
   const stored = await initSetting(db, name, await sealWith(sealer, await generateSigningJwk()));
-  const jwk = await openWith(sealer, stored);
+  let jwk: string;
+  try {
+    jwk = await openWith(sealer, stored);
+  } catch (error) {
+    if (!(error instanceof SealedValueError)) throw error;
+    // Nothing sealed with the old secret can be read any more, sessions
+    // included. A new key lets people sign in again instead of never.
+    console.warn("IGLOO_SECRET has changed: everyone has to sign in again");
+    jwk = await generateSigningJwk();
+    await setSetting(db, name, await sealWith(sealer, jwk));
+    return jwk;
+  }
   if (sealer && !isSealed(stored)) await setSetting(db, name, await sealer.seal(jwk));
   return jwk;
 }

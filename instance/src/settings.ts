@@ -36,6 +36,10 @@ export type Settings = {
   /** For test networks: where DIDs and handles are looked up. */
   plcUrl?: string;
   handleResolver?: string;
+  /** Origins this server may call although they are on a private network. */
+  trustedOrigins: string[];
+  /** Header a trusted proxy puts the caller's address in. Absent: use the socket's. */
+  clientIpHeader?: string;
 };
 
 export class SettingsError extends Error {
@@ -163,6 +167,20 @@ export async function readSettings(env: Env): Promise<Settings> {
     handleResolver: check(undefined, () =>
       origin("IGLOO_HANDLE_RESOLVER", text("IGLOO_HANDLE_RESOLVER")),
     ),
+    trustedOrigins: check([], () =>
+      (text("IGLOO_TRUSTED_ORIGINS") ?? "")
+        .split(",")
+        .flatMap((value) => origin("IGLOO_TRUSTED_ORIGINS", value.trim() || undefined) ?? []),
+    ),
+    clientIpHeader: check(undefined, () => {
+      // Railway's edge sets x-real-ip itself, so a client can't forge it there.
+      const name =
+        text("IGLOO_CLIENT_IP_HEADER") ?? (text("RAILWAY_ENVIRONMENT_ID") && "x-real-ip");
+      if (name && !/^[\w-]+$/.test(name)) {
+        throw new Error("IGLOO_CLIENT_IP_HEADER must be the name of a header");
+      }
+      return name?.toLowerCase();
+    }),
   };
   if (problems.length > 0) throw new SettingsError(problems);
   return settings;

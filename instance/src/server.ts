@@ -28,7 +28,8 @@ export async function startServer(env: Env, overrides?: Overrides): Promise<Runn
     const app = createApp(instance, WEB);
     server = Bun.serve({
       port: settings.port,
-      fetch: (request) => app.fetch(request),
+      fetch: (request, server) =>
+        app.fetch(request, { address: server.requestIP(request)?.address }),
       // The longest Bun allows: publishing checks every file before it answers.
       idleTimeout: 255,
     });

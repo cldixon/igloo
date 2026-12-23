@@ -39,8 +39,12 @@ export class IdentityError extends Error {
 export function didDocumentUrl(did: string, plcDirectory = "https://plc.directory"): string {
   if (did.startsWith("did:plc:")) return `${plcDirectory}/${did}`;
   if (did.startsWith("did:web:")) {
-    // did:web encodes a port as %3A; paths (more colons) aren't used for atproto.
-    const host = decodeURIComponent(did.slice("did:web:".length));
+    // atproto allows a bare hostname, and a port only on localhost. Anything
+    // else (a path, a password) would aim the request somewhere of the DID's choosing.
+    const host = did.slice("did:web:".length).replace(/^(localhost)%3A(\d+)$/i, "$1:$2");
+    if (!/^(localhost(:\d{1,5})?|[a-z\d-]+(\.[a-z\d-]+)+)$/i.test(host)) {
+      throw new IdentityError(`Not a did:web that atproto uses: ${did.slice(0, 300)}`);
+    }
     return `https://${host}/.well-known/did.json`;
   }
   throw new IdentityError(`Unsupported DID method: ${did}`);
@@ -56,7 +60,8 @@ export function pdsFromDocument(doc: DidDocument): string | null {
   if (typeof endpoint !== "string") return null;
   try {
     const url = new URL(endpoint);
-    return url.protocol === "https:" || url.hostname === "localhost" ? url.origin : null;
+    const local = url.protocol === "http:" && url.hostname === "localhost";
+    return url.protocol === "https:" || local ? url.origin : null;
   } catch {
     return null;
   }

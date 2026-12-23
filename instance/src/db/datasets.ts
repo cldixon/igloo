@@ -246,22 +246,28 @@ export async function findPublished(
 ): Promise<PublishedDataset | null> {
   const row = await db
     .prepare(
-      `SELECT d.* FROM datasets d JOIN accounts a ON a.did = d.owner
+      `SELECT d.private, d.space FROM datasets d JOIN accounts a ON a.did = d.owner
        WHERE d.owner = ? AND d.slug = ? AND d.state = 'published' AND a.hidden = 0`,
     )
     .bind(owner, slug)
-    .first<DatasetRow>();
-  if (!row?.record) return null;
-  const versions = await listVersions(db, owner, slug);
+    .first<Pick<DatasetRow, "private" | "space">>();
+  if (!row) return null;
   return {
     private: row.private !== 0,
     ...(row.space && { space: row.space }),
-    record: JSON.parse(row.record) as DatasetRecord,
-    versions: versions.map((v) => ({
-      version: v.number,
-      manifest: manifestRefOf(v),
-      record: JSON.parse(v.record) as VersionRecord,
-    })),
+    async load() {
+      const now = await getDataset(db, owner, slug);
+      // Made private or unpublished since it was looked up: the answer was for how it was.
+      if (now?.state !== "published" || now.private !== row.private || !now.record) return null;
+      return {
+        record: JSON.parse(now.record) as DatasetRecord,
+        versions: (await listVersions(db, owner, slug)).map((v) => ({
+          version: v.number,
+          manifest: manifestRefOf(v),
+          record: JSON.parse(v.record) as VersionRecord,
+        })),
+      };
+    },
   };
 }
 

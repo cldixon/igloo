@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { getRecord, listAllRecords, XrpcError } from "./xrpc.ts";
+import { getRecord, XrpcError } from "./xrpc.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -32,18 +32,14 @@ describe("getRecord", () => {
   });
 });
 
-test("listAllRecords follows the cursor", async () => {
-  const pages = [
-    { records: [{ uri: "1", cid: "a", value: {} }], cursor: "c1" },
-    { records: [{ uri: "2", cid: "b", value: {} }], cursor: "c2" },
-    { records: [], cursor: "c3" },
-  ];
-  const cursors: (string | null)[] = [];
-  const fetch = async (input: Request | string | URL) => {
-    cursors.push(new URL(String(input)).searchParams.get("cursor"));
-    return json(pages.shift());
-  };
-  const records = await listAllRecords("https://pds.example.com", "d", "c", { fetch });
-  expect(records.map((r) => r.uri)).toEqual(["1", "2"]);
-  expect(cursors).toEqual([null, "c1", "c2"]);
+test("what another server says about a failure is kept short, and its name must look like one", async () => {
+  const fail = (body: unknown) =>
+    getRecord("https://pds.example.com", "d", "c", "k", { fetch: async () => json(body, 500) });
+  const long = await fail({ error: "Bad", message: "x".repeat(10_000) }).catch((e) => e);
+  expect(long).toBeInstanceOf(XrpcError);
+  expect(long.message.length).toBeLessThan(400);
+  const odd = await fail({ error: "<b>\n", message: { a: 1 } }).catch((e) => e);
+  expect(odd.error).toBeUndefined();
+  expect(odd.message).not.toContain("<b>");
+  expect(await fail(null).catch((e) => e)).toBeInstanceOf(XrpcError);
 });

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPages, pagesDirectory } from "./pages.ts";
-import { createWebSession, WEB_SESSION_COOKIE } from "@igloo/platform";
+import { createWebSession, webSessionCookie } from "@igloo/platform";
 import { MAX_BODY_BYTES } from "./site.ts";
 import { ADMIN, testSettings, testSite, type TestSite } from "./test/network.ts";
 
@@ -12,7 +12,7 @@ let t: TestSite;
 let cookie: string;
 beforeAll(async () => {
   t = await testSite({}, built ? { pages: await loadPages() } : {});
-  cookie = `${WEB_SESSION_COOKIE}=${await createWebSession(t.db, ADMIN)}`;
+  cookie = `${webSessionCookie("https://site.test")}=${await createWebSession(t.db, ADMIN)}`;
 });
 afterAll(() => t.dispose());
 

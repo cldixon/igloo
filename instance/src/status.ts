@@ -137,7 +137,10 @@ async function warnings(inst: Instance, owner: string): Promise<Warning[]> {
   } else {
     const { pds } = await inst.identity.resolve(owner).catch(() => ({ pds: null }));
     // Only a definite no: a server that doesn't answer isn't one without Spaces.
-    if (pds && !(await supportsSpaces(pds, { timeoutMs: 3000 }).catch(() => true))) {
+    if (
+      pds &&
+      !(await supportsSpaces(pds, { timeoutMs: 3000, fetch: inst.fetch }).catch(() => true))
+    ) {
       list.push({
         code: "no-spaces",
         message: "Your account's server doesn't have Spaces yet, which private datasets need.",

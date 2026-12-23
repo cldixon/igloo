@@ -1,14 +1,14 @@
 /** Everything the routes work with, made once at start. */
-import { sealer, type OAuthClient } from "@igloo/platform";
+import { isLoopback, safeFetch, sealer, type FetchLike, type OAuthClient } from "@igloo/platform";
 import type { SqliteDatabase } from "@igloo/platform/sqlite";
 import { checkDelegation } from "@igloo/spaces";
 import type { Storage } from "@igloo/storage";
-import type { Hono } from "hono";
 import pkg from "../package.json";
 import { getAccount, getOwner } from "./auth/accounts.ts";
 import { oauthClient } from "./auth/oauth.ts";
 import { SetupCode } from "./auth/setup-code.ts";
 import { Background, Queue } from "./background.ts";
+import { createLimits, type Limits } from "./client.ts";
 import { findPublished } from "./db/datasets.ts";
 import { migrated } from "./db/migrations.ts";
 import { GateLog } from "./gate-log.ts";
@@ -26,9 +26,12 @@ export type Instance = {
   db: SqliteDatabase;
   storage: Storage;
   identity: Identity;
+  /** For addresses that people other than the operator choose, such as a PDS. */
+  fetch: FetchLike;
+  limits: Limits;
   oauth(): Promise<OAuthClient>;
   setupCode: SetupCode;
-  gate: Hono;
+  gate: ReturnType<typeof createGate>;
   gateLog: GateLog;
   /** One change to a dataset's records at a time. */
   locks: Mutex;
@@ -57,14 +60,20 @@ export async function createInstance(
         : (await getAccount(db, did)) !== null,
     ),
   );
-  const identity = createIdentity(settings);
+  const fetch = safeFetch({
+    allowLoopback: isLoopback(settings.publicUrl),
+    trusted: [settings.plcUrl, settings.handleResolver, ...settings.trustedOrigins].filter(
+      (origin) => origin !== undefined,
+    ),
+  });
+  const identity = createIdentity({ ...settings, fetch });
   const gateLog = new GateLog(db);
   const gate = createGate({
     published: (owner, dataset) => findPublished(db, owner, dataset),
     readers: storage.readers,
     resolvePds: async (did) => (await identity.resolve(did)).pds,
     checkDelegation: async (request) => {
-      const result = await checkDelegation(request);
+      const result = await checkDelegation({ ...request, fetch });
       // Perhaps the owner moved to another PDS. Look again next time.
       if (!result.ok && result.reason === "Unavailable") identity.forget(request.ownerDid);
       return result;
@@ -88,7 +97,9 @@ export async function createInstance(
     db,
     storage,
     identity,
-    oauth: () => oauthClient(db, settings),
+    fetch,
+    limits: createLimits(),
+    oauth: () => oauthClient(db, settings, fetch),
     setupCode: new SetupCode(settings.setupCode),
     gate,
     gateLog,

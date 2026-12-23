@@ -38,16 +38,20 @@ export async function xrpcGet<T>(
 
 export async function readXrpcResponse<T>(res: Response, method: string): Promise<T> {
   if (res.ok) return (await res.json()) as T;
-  let body: { error?: string; message?: string } = {};
+  let body: { error?: unknown; message?: unknown } = {};
   try {
-    body = (await res.json()) as typeof body;
+    body = ((await res.json()) ?? {}) as typeof body;
   } catch {
     // Not every failure has an XRPC error body.
   }
+  // Someone else's server wrote these, and they end up in logs and on pages.
+  const error =
+    typeof body.error === "string" && /^\w{1,64}$/.test(body.error) ? body.error : undefined;
+  const message = typeof body.message === "string" ? body.message.slice(0, 300) : "";
   throw new XrpcError(
     res.status,
-    body.error,
-    `${method} failed: HTTP ${res.status}${body.error ? ` ${body.error}` : ""}${body.message ? `: ${body.message}` : ""}`,
+    error,
+    `${method} failed: HTTP ${res.status}${error ? ` ${error}` : ""}${message ? `: ${message}` : ""}`,
   );
 }
 
@@ -86,28 +90,6 @@ export async function getRecord(
     }
     throw error;
   }
-}
-
-/** Every record in one collection of a repo, following the cursor. */
-export async function listAllRecords(
-  pds: string,
-  repo: string,
-  collection: string,
-  options?: XrpcOptions,
-): Promise<RecordResponse[]> {
-  const records: RecordResponse[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await xrpcGet<{ records: RecordResponse[]; cursor?: string }>(
-      pds,
-      "com.atproto.repo.listRecords",
-      { repo, collection, limit: 100, cursor },
-      options,
-    );
-    records.push(...page.records);
-    cursor = page.records.length > 0 ? page.cursor : undefined;
-  } while (cursor);
-  return records;
 }
 
 export type BskyProfile = {

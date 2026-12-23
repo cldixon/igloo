@@ -10,8 +10,10 @@ import {
   sqlSessionStore,
   sqlStateStore,
   generateSigningJwk,
+  oauthClientFor,
   signingKeyFromJwk,
 } from "./oauth.ts";
+import { sealer } from "./secrets.ts";
 import type { SqlDatabase } from "./sql.ts";
 import { createTestDb } from "./testing.ts";
 
@@ -137,5 +139,27 @@ describe("FallbackHandleResolver", () => {
 
   test("returns null when none can", async () => {
     expect(await new FallbackHandleResolver([fails, none]).resolve("nobody.test")).toBeNull();
+  });
+});
+
+describe("when IGLOO_SECRET changes", () => {
+  test("a new signing key is made, so that people can sign in again", async () => {
+    await db
+      .prepare("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
+      .run();
+    const client = async (secret: string, origin: string) =>
+      oauthClientFor(db, origin, {
+        scope: "atproto",
+        clientName: "igloo",
+        sealer: sealer(secret.repeat(32)),
+      });
+    // The client is cached by origin, so another one stands in for a restart.
+    const kid = async (secret: string, origin: string) =>
+      (await client(secret, origin)).jwks.keys[0]!.kid;
+    const before = await kid("a", "https://one.example.com");
+    expect(await kid("a", "https://two.example.com")).toBe(before);
+    const after = await kid("b", "https://three.example.com");
+    expect(after).not.toBe(before);
+    expect(await kid("b", "https://four.example.com")).toBe(after);
   });
 });

@@ -21,8 +21,9 @@ export async function readManifest(
   reader: ObjectReader,
   ref: ManifestRef,
 ): Promise<VerifiedManifest | null> {
+  if (ref.size > MAX_MANIFEST_BYTES) return null;
   const object = await reader.get(manifestKey(ref.sha256));
-  if (object.size !== ref.size || object.size > MAX_MANIFEST_BYTES) {
+  if (object.size !== ref.size) {
     await object.body.cancel();
     return null;
   }
@@ -40,6 +41,8 @@ export class ManifestCache {
   private readonly entries = new Map<string, VerifiedManifest>();
   private readonly loading = new Map<string, Promise<VerifiedManifest | null>>();
   private size = 0;
+  private loadingBytes = 0;
+  private readonly waiting: (() => void)[] = [];
 
   constructor(private readonly maxBytes = DEFAULT_BYTES) {}
 
@@ -54,7 +57,9 @@ export class ManifestCache {
     const id = `${reader.connection.id} ${ref.sha256}`;
     let load = this.loading.get(id);
     if (!load) {
-      load = readManifest(reader, ref).finally(() => this.loading.delete(id));
+      load = this.inTurn(ref.size, () => readManifest(reader, ref)).finally(() =>
+        this.loading.delete(id),
+      );
       this.loading.set(id, load);
     }
     const manifest = await load;
@@ -68,5 +73,22 @@ export class ManifestCache {
       }
     }
     return manifest;
+  }
+
+  /**
+   * Reading a manifest takes several times its size in memory for a moment. So
+   * only as much is read at once as the cache may hold, and at least one.
+   */
+  private async inTurn<T>(bytes: number, work: () => Promise<T>): Promise<T> {
+    while (this.loadingBytes > 0 && this.loadingBytes + bytes > this.maxBytes) {
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    }
+    this.loadingBytes += bytes;
+    try {
+      return await work();
+    } finally {
+      this.loadingBytes -= bytes;
+      for (const wake of this.waiting.splice(0)) wake();
+    }
   }
 }

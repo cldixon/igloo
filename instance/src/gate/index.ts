@@ -39,6 +39,15 @@ export type PublishedDataset = {
   private: boolean;
   /** The Space's address as the PDS gave it, for a private dataset. */
   space?: string;
+  /**
+   * Read what was published. Called only once reading is allowed: doing this
+   * work for a private dataset first would make its refusal slower than the
+   * one for a dataset that doesn't exist.
+   */
+  load(): Promise<PublishedRecords | null>;
+};
+
+export type PublishedRecords = {
   /** The records are passed on exactly as published. */
   record: DatasetRecord;
   /** Newest first. */
@@ -73,6 +82,20 @@ export type GateDeps = {
   cacheBytes?: number;
 };
 
+export type GateBindings = {
+  /**
+   * Count links against the caller's allowance; answers with the seconds to
+   * wait when it is used up. Signing takes real work, and one request can ask
+   * for thousands.
+   */
+  spend?(links: number): number;
+};
+
+/** The spec's limit for a link, whatever the setting says. */
+const MAX_LINK_SECONDS = 3600;
+/** Signed between pauses, so that a long list doesn't hold up everyone else. */
+const SIGN_BATCH = 100;
+
 /** Thrown for every refusal. Only the log sees the reason. */
 class Refused extends Error {
   constructor(
@@ -101,15 +124,38 @@ const answer = (body: unknown) =>
     headers: { ...HEADERS, "content-type": "application/json" },
   });
 
+/**
+ * The one other answer that isn't a yes. It is given before a dataset is looked
+ * up, or after reading it was allowed, so it says nothing about what exists.
+ */
+export const tooMany = (seconds: number) =>
+  new Response(
+    JSON.stringify({
+      error: "RateLimited",
+      message: `Too many requests. Try again in ${seconds} s.`,
+    }),
+    {
+      status: 429,
+      headers: {
+        ...HEADERS,
+        "content-type": "application/json",
+        "retry-after": String(seconds),
+        "access-control-expose-headers": "retry-after",
+      },
+    },
+  );
+
 type Selected = {
   reader: ObjectReader;
   manifest: Manifest;
-  entry: PublishedDataset["versions"][0];
+  record: DatasetRecord;
+  entry: PublishedRecords["versions"][0];
 };
 
-export function createGate(deps: GateDeps): Hono {
+export function createGate(deps: GateDeps): Hono<{ Bindings: GateBindings }> {
   const manifests = new ManifestCache(deps.cacheBytes);
-  const gate = new Hono().basePath("/igloo/v1");
+  const linkSeconds = Math.min(deps.linkSeconds, MAX_LINK_SECONDS);
+  const gate = new Hono<{ Bindings: GateBindings }>().basePath("/igloo/v1");
 
   /** Decide, log the decision, and answer. Anything that goes wrong is the same refusal. */
   async function decide(
@@ -139,9 +185,12 @@ export function createGate(deps: GateDeps): Hono {
   async function select(
     owner: string,
     dataset: string,
-    { versions }: PublishedDataset,
+    found: PublishedDataset,
     ref: Ref,
   ): Promise<Selected> {
+    const records = await found.load();
+    if (!records) throw new Refused("NoSuchDataset"); // Unpublished a moment ago.
+    const { record, versions } = records;
     const entry = versions.find((v, i) =>
       ref.kind === "manifest"
         ? v.manifest.sha256 === ref.sha256
@@ -159,7 +208,7 @@ export function createGate(deps: GateDeps): Hono {
     if (value.owner !== owner || value.dataset !== dataset || value.version !== entry.version) {
       throw new Refused("ForeignManifest");
     }
-    return { reader, manifest: value, entry };
+    return { reader, manifest: value, record, entry };
   }
 
   /** Ask the owner's PDS whether the token's holder may read. Nothing is remembered. */
@@ -220,15 +269,30 @@ export function createGate(deps: GateDeps): Hono {
           ? { kind: "version", version: request.version }
           : { kind: "latest" };
       const selected = await select(owner, dataset, found, ref);
-      const { manifest, entry, reader: storage } = selected;
+      const { manifest, record, entry, reader: storage } = selected;
       note({ version: entry.version });
 
       const chosen =
         wanted === "*" ? manifest.files.slice(0, MAX_LINKED_FILES) : pick(manifest.files, wanted);
       note({ files: chosen.length });
 
-      const expiresAt = new Date(Date.now() + deps.linkSeconds * 1000);
-      const sign = (key: string) => storage.signGet(key, { expiresIn: deps.linkSeconds });
+      const wait = c.env?.spend?.(chosen.length + 1) ?? 0;
+      if (wait > 0) {
+        note({ allowed: false, reason: "RateLimited" });
+        return tooMany(wait);
+      }
+
+      const expiresAt = new Date(Date.now() + linkSeconds * 1000);
+      // Many paths can share one object, and a request can repeat a path.
+      const signed = new Map<string, string>();
+      const sign = async (key: string) => {
+        let url = signed.get(key);
+        if (!url) {
+          if (signed.size % SIGN_BATCH === SIGN_BATCH - 1) await new Promise(setImmediate);
+          signed.set(key, (url = await storage.signGet(key, { expiresIn: linkSeconds })));
+        }
+        return url;
+      };
       const files: LinksResponse["files"] = [];
       for (const { path, sha256, size, key, ...file } of chosen) {
         const outboard = outboards && usableOutboard({ size, ...file });
@@ -242,7 +306,7 @@ export function createGate(deps: GateDeps): Hono {
       }
       return answer({
         expiresAt: expiresAt.toISOString(),
-        dataset: found.record,
+        dataset: record,
         version: entry.record,
         manifest: { ...entry.manifest, url: await sign(manifestKey(entry.manifest.sha256)) },
         files,
@@ -283,7 +347,7 @@ export function createGate(deps: GateDeps): Hono {
               headers: {
                 ...HEADERS,
                 location: await reader.signGet(file!.key, {
-                  expiresIn: deps.linkSeconds,
+                  expiresIn: linkSeconds,
                   filename: path.at(-1)!,
                   contentType: "application/octet-stream",
                 }),
@@ -323,7 +387,9 @@ export function createGate(deps: GateDeps): Hono {
     if (!target) return refusal();
     return decide({ owner: target.owner, dataset: target.dataset, action: "dataset" }, async () => {
       const found = await publicDataset(target.owner, target.dataset);
-      return answer({ dataset: found.record, versions: found.versions.map((v) => v.record) });
+      const records = await found.load();
+      if (!records) throw new Refused("NoSuchDataset");
+      return answer({ dataset: records.record, versions: records.versions.map((v) => v.record) });
     });
   });
 

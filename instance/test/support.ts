@@ -108,8 +108,20 @@ async function answer<T>(res: Response): Promise<T> {
 
 /** A browser with the console open. */
 export class Browser {
-  cookie = "";
+  private readonly cookies = new Map<string, string>();
   constructor(readonly url: string) {}
+
+  get cookie() {
+    return [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  }
+
+  keepCookies(res: Response) {
+    for (const cookie of res.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie)!;
+      if (value) this.cookies.set(name!, value);
+      else this.cookies.delete(name!);
+    }
+  }
 
   async call<T = any>(
     method: string,
@@ -127,6 +139,7 @@ export class Browser {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    this.keepCookies(res);
     return answer<T>(res);
   }
   get = <T = any>(path: string) => this.call<T>("GET", path);
@@ -139,9 +152,8 @@ export class Browser {
       setupCode,
     });
     const callback = await approveSignIn(url, account);
-    const res = await fetch(callback, { redirect: "manual" });
-    const session = res.headers.getSetCookie()[0];
-    if (session) this.cookie = session.split(";")[0]!;
+    const res = await fetch(callback, { redirect: "manual", headers: { cookie: this.cookie } });
+    this.keepCookies(res);
     return res.headers.get("location")!;
   }
 

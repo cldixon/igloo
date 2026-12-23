@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { RateLimiter, clientKey } from "./limits.ts";
-import { isPrivateAddress, safeFetch } from "./net.ts";
 import { readSettings } from "./settings.ts";
 import { testSite } from "./test/network.ts";
 
@@ -41,79 +39,7 @@ describe("settings", () => {
   });
 });
 
-describe("addresses strangers choose", () => {
-  test("private ones are recognised", () => {
-    for (const a of [
-      "127.0.0.1",
-      "10.1.2.3",
-      "172.16.0.1",
-      "192.168.1.1",
-      "169.254.169.254",
-      "100.64.0.1",
-      "0.0.0.0",
-      "::1",
-      "::",
-      "fd12::1",
-      "fe80::1",
-      "::ffff:127.0.0.1",
-      "::ffff:7f00:1",
-      "64:ff9b::7f00:1",
-      "2002:7f00:1::",
-    ]) {
-      expect({ a, private: isPrivateAddress(a) }).toEqual({ a, private: true });
-    }
-    for (const a of ["1.1.1.1", "172.32.0.1", "2606:4700::1111"]) {
-      expect(isPrivateAddress(a)).toBe(false);
-    }
-  });
-
-  test("are fetched only over https at public addresses, without redirects or endless bodies", async () => {
-    const seen: RequestInit[] = [];
-    const get = safeFetch({
-      maxBytes: 10,
-      resolve: async (host) => (host === "sneaky.test" ? ["1.1.1.1", "10.0.0.1"] : ["1.1.1.1"]),
-      fetch: async (input, init) => {
-        seen.push(init!);
-        return new Response("x".repeat(String(input).includes("big") ? 11 : 10));
-      },
-    });
-    for (const url of [
-      "http://pds.test/",
-      "https://localhost/",
-      "https://127.0.0.1/",
-      "https://[::1]/",
-      "https://metadata.google.internal/",
-      "https://redis/",
-      "https://sneaky.test/",
-    ]) {
-      await expect(get(url)).rejects.toThrow("Refusing");
-    }
-    expect(seen).toEqual([]);
-    expect(await (await get("https://pds.test/")).text()).toHaveLength(10);
-    expect(seen[0]!.redirect).toBe("manual");
-    await expect(get("https://pds.test/big")).rejects.toThrow("too large");
-  });
-});
-
 describe("rate limits", () => {
-  test("allow a burst, then refill evenly", () => {
-    let now = 0;
-    const limiter = new RateLimiter({ max: 3, perMs: 3000 }, () => now);
-    expect([1, 2, 3].map(() => limiter.take("a"))).toEqual([0, 0, 0]);
-    expect(limiter.take("a")).toBe(1);
-    expect(limiter.take("b")).toBe(0);
-    now = 1000;
-    expect(limiter.take("a")).toBe(0);
-    expect(limiter.take("a")).toBeGreaterThan(0);
-  });
-
-  test("count an IPv6 network as one caller", () => {
-    expect(clientKey("2001:db8:1:2:3:4:5:6")).toBe(clientKey("2001:db8:1:2::9"));
-    expect(clientKey("2001:db8:1:2::1")).not.toBe(clientKey("2001:db8:1:3::1"));
-    expect(clientKey("::ffff:1.2.3.4")).toBe("1.2.3.4");
-    expect(clientKey("spoofed\nvalue")).toBe("unknown");
-  });
-
   test("a forwarded address counts only when a proxy is trusted to set it", async () => {
     for (const [env, expected] of [
       [{}, 429],

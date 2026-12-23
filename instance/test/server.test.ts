@@ -75,8 +75,13 @@ test("a server prints a setup code, answers, and stops cleanly when told to", as
 
 test("setup codes can't be guessed", () => {
   const code = new SetupCode("the right code");
-  for (let i = 0; i < 10; i++) expect(code.check(`guess ${i}`)).toBe(false);
-  expect(code.check("the right code")).toBe("limited");
+  for (let i = 0; i < 10; i++) expect(code.check(`guess ${i}`, "203.0.113.1")).toBe(false);
+  expect(code.check("the right code", "203.0.113.1")).toBe("limited");
+  // A stranger guessing doesn't keep the owner out,
+  expect(code.check("the right code", "203.0.113.2")).toBe(true);
+  // and many strangers together don't get many guesses.
+  for (let i = 0; i < 90; i++) code.check(`guess ${i}`, `198.51.100.${i}`);
+  expect(code.check("the right code", "203.0.113.2")).toBe("limited");
   expect(new SetupCode("the right code").check(" the right code ")).toBe(true);
   expect(new SetupCode().generated).not.toBe(new SetupCode().generated);
 });

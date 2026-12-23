@@ -1,10 +1,9 @@
 import { error, redirect, type Handle } from "@sveltejs/kit";
-import { WEB_SESSION_COOKIE } from "@igloo/platform/web-sessions";
 
 export const handle: Handle = async ({ event, resolve }) => {
   const { site } = event.platform!;
   event.locals.site = site;
-  event.locals.viewer = await site.auth.viewer(event.cookies.get(WEB_SESSION_COOKIE));
+  event.locals.viewer = await site.auth.viewer(event.cookies.get(site.auth.sessionCookie));
 
   // One check for every admin page, its data and its forms. The moderation
   // code checks again before it changes anything.

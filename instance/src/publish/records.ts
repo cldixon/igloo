@@ -17,6 +17,9 @@ import {
 import { ApiError } from "../errors.ts";
 import { describe } from "../util.ts";
 
+/** A server that never stops answering must not fill this one's memory. */
+const MAX_RECORDS = 200_000;
+
 type Value = Record<string, unknown>;
 
 export interface RecordStore {
@@ -67,13 +70,17 @@ export function publicRecords(call: PdsCall, did: string): RecordStore {
     async list(collection) {
       const all: { rkey: string; value: Value }[] = [];
       let cursor: string | undefined;
+      let before: string | undefined;
       do {
+        if (all.length > MAX_RECORDS)
+          throw new Error("The account's server lists too many records");
+        before = cursor;
         const page = (await call("com.atproto.repo.listRecords", {
           query: { repo: did, collection, limit: "100", ...(cursor && { cursor }) },
         })) as { records: { uri: string; value: Value }[]; cursor?: string };
         all.push(...page.records.map((r) => ({ rkey: r.uri.split("/").at(-1)!, value: r.value })));
         cursor = page.records.length > 0 ? page.cursor : undefined;
-      } while (cursor);
+      } while (cursor && cursor !== before);
       return all;
     },
   };

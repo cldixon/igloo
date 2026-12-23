@@ -15,6 +15,8 @@ import { mapLimit } from "../util.ts";
 
 const MIB = 1024 * 1024;
 const MAX_PARTS = 10_000;
+/** Each part's link takes work to sign, so this bounds what one request costs. */
+const MAX_PARTS_PER_REQUEST = 50_000;
 /** S3's limit for one object. */
 const MAX_OBJECT_BYTES = 5 * 1024 ** 4;
 /** Single PUTs are at most 64 MiB, so an hour is plenty. */
@@ -22,14 +24,33 @@ const SINGLE_LINK_SECONDS = 60 * 60;
 export const MAX_UPLOADS_PER_REQUEST = 10_000;
 
 /** Whether the bucket has this object already, at the right size. */
-export async function isThere(store: ObjectStore, key: string, size: number): Promise<boolean> {
+export const isThere = async (store: ObjectStore, key: string, size: number): Promise<boolean> =>
+  (await sizeAt(store, key)) === size;
+
+function partsOf(size: number): { partSize: number; count: number } {
+  if (size <= MULTIPART_THRESHOLD_BYTES) return { partSize: size, count: 1 };
+  const partSize = Math.max(64 * MIB, Math.ceil(size / MAX_PARTS / MIB) * MIB);
+  return { partSize, count: Math.ceil(size / partSize) };
+}
+
+/** The size of what the bucket has at a key, or null. */
+async function sizeAt(store: ObjectStore, key: string): Promise<number | null> {
   try {
-    return (await store.head(key)).size === size;
+    return (await store.head(key)).size;
   } catch (error) {
-    if (error instanceof NotFoundError) return false;
+    if (error instanceof NotFoundError) return null;
     throw error;
   }
 }
+
+/**
+ * A key made from a hash belongs to those bytes, and published versions of any
+ * dataset may use it. So nothing is ever sent there twice unless the bucket
+ * checks the hash itself. Otherwise a token for one dataset could spoil a file
+ * of another.
+ */
+const keyTaken = (key: string) =>
+  new ApiError(409, "KeyTaken", `The bucket already has something else at ${key}`);
 
 /** Links for one new object: a single PUT, or parts when it is large. */
 export async function uploadLinks(
@@ -41,7 +62,7 @@ export async function uploadLinks(
   if (size <= MULTIPART_THRESHOLD_BYTES) {
     return store.signPut(key, { expiresIn: SINGLE_LINK_SECONDS, size, sha256 });
   }
-  const partSize = Math.max(64 * MIB, Math.ceil(size / MAX_PARTS / MIB) * MIB);
+  const { partSize, count } = partsOf(size);
   const { uploadId } = await store.createMultipart(key);
   await inst.db
     .prepare(
@@ -50,7 +71,6 @@ export async function uploadLinks(
     )
     .bind(uploadId, store.connection.owner, slug, key, size, Date.now())
     .run();
-  const count = Math.ceil(size / partSize);
   const parts = await mapLimit(
     Array.from({ length: count }, (_, i) => i + 1),
     32,
@@ -79,6 +99,14 @@ export async function completeUpload(
     .bind(id, owner, dataset, key)
     .first<{ size: number }>();
   if (!started) throw new ApiError(404, "NoSuchUpload", "There is no such upload for this dataset");
+  // Someone else may have finished the same file meanwhile.
+  const already = await sizeAt(store, key);
+  if (already !== null) {
+    await store.abortMultipart(key, id);
+    await forgetUpload(inst, id);
+    if (already !== started.size) throw keyTaken(key);
+    return;
+  }
   try {
     await store.completeMultipart(key, id, parts);
   } catch (error) {
@@ -124,8 +152,17 @@ export async function startUploads(
       throw new ApiError(413, "FileTooLarge", `A ${kind} can't be ${size} bytes`);
     }
   }
+  const partCount = objects.reduce((sum, { size }) => sum + partsOf(size).count, 0);
+  if (partCount > MAX_PARTS_PER_REQUEST) {
+    throw invalid("These files need too many parts. Ask for fewer large files at a time.");
+  }
   const store = await writableStore(inst, owner);
-  const there = await mapLimit(objects, 32, (o) => isThere(store, keyOf(o), o.size));
+  const there = await mapLimit(objects, 32, async (object) => {
+    const size = await sizeAt(store, keyOf(object));
+    const checked = !!object.sha256 && object.size <= MULTIPART_THRESHOLD_BYTES;
+    if (size !== null && size !== object.size && !checked) throw keyTaken(keyOf(object));
+    return size === object.size;
+  });
   await reserve(
     inst,
     store,
