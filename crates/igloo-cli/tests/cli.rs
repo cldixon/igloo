@@ -697,6 +697,10 @@ async fn edit_and_locations() {
     assert_eq!(info["dataset"]["readme"], "# New\n");
     assert_eq!(info["dataset"]["tags"], json!(["water"]));
     assert_eq!(info["version"]["version"], 1);
+    // `run` splits at spaces, so this is an empty tag.
+    let edited = s.run("edit maya.test/usbr --json --tag ").await.json();
+    assert_eq!(edited["dataset"].get("tags"), None);
+    assert_eq!(edited["dataset"]["title"], "New");
     let error = s.run("edit maya.test/usbr --tag Not_a_tag").await.bad();
     assert!(error.contains("bad tag"), "{error}");
     assert!(

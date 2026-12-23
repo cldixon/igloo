@@ -75,7 +75,7 @@ pub struct WhoAmI {
 pub struct BucketRoot {
     pub bucket: String,
     /// The folder in it. Empty for the bucket itself.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prefix: String,
 }
 

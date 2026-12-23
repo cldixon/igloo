@@ -295,6 +295,9 @@ pub struct Publish {
 }
 
 #[derive(Debug, Args)]
+#[command(after_help = "\
+Give an empty value to remove something, such as --description '' or --tag ''. Files and versions
+stay as they are.")]
 #[command(group = clap::ArgGroup::new("change")
     .args(["title", "description", "license", "tags", "readme"])
     .required(true)

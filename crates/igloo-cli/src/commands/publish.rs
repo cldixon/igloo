@@ -86,7 +86,14 @@ pub fn meta(args: &MetaArgs) -> Result<Meta> {
         title: args.title.clone(),
         description: args.description.clone(),
         license: args.license.clone(),
-        tags: (!args.tags.is_empty()).then(|| args.tags.clone()),
+        // `--tag ""` is how to have none.
+        tags: (!args.tags.is_empty()).then(|| {
+            args.tags
+                .iter()
+                .filter(|t| !t.is_empty())
+                .cloned()
+                .collect()
+        }),
         readme: args.readme.as_ref().map(read).transpose()?,
     })
 }

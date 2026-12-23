@@ -79,5 +79,75 @@ blake3 = { opt-level = 3 }
 sha2 = { opt-level = 3 }
 bao-tree = { opt-level = 3 }
 
+# Programs people download: smaller matters more here than a quick build.
 [profile.release]
 lto = "thin"
+codegen-units = 1
+strip = true
+
+# The SQL engine is by far the largest part of `igloo-mcp`. Most of its time goes to the arrow and
+# parquet crates, which stay at full speed. Cargo has no patterns here, so each crate is named.
+[profile.release.package.datafusion]
+opt-level = "s"
+[profile.release.package.datafusion-catalog]
+opt-level = "s"
+[profile.release.package.datafusion-catalog-listing]
+opt-level = "s"
+[profile.release.package.datafusion-common]
+opt-level = "s"
+[profile.release.package.datafusion-common-runtime]
+opt-level = "s"
+[profile.release.package.datafusion-datasource]
+opt-level = "s"
+[profile.release.package.datafusion-datasource-arrow]
+opt-level = "s"
+[profile.release.package.datafusion-datasource-csv]
+opt-level = "s"
+[profile.release.package.datafusion-datasource-json]
+opt-level = "s"
+[profile.release.package.datafusion-datasource-parquet]
+opt-level = "s"
+[profile.release.package.datafusion-doc]
+opt-level = "s"
+[profile.release.package.datafusion-execution]
+opt-level = "s"
+[profile.release.package.datafusion-expr]
+opt-level = "s"
+[profile.release.package.datafusion-expr-common]
+opt-level = "s"
+[profile.release.package.datafusion-functions]
+opt-level = "s"
+[profile.release.package.datafusion-functions-aggregate]
+opt-level = "s"
+[profile.release.package.datafusion-functions-aggregate-common]
+opt-level = "s"
+[profile.release.package.datafusion-functions-nested]
+opt-level = "s"
+[profile.release.package.datafusion-functions-table]
+opt-level = "s"
+[profile.release.package.datafusion-functions-window]
+opt-level = "s"
+[profile.release.package.datafusion-functions-window-common]
+opt-level = "s"
+[profile.release.package.datafusion-macros]
+opt-level = "s"
+[profile.release.package.datafusion-optimizer]
+opt-level = "s"
+[profile.release.package.datafusion-physical-expr]
+opt-level = "s"
+[profile.release.package.datafusion-physical-expr-adapter]
+opt-level = "s"
+[profile.release.package.datafusion-physical-expr-common]
+opt-level = "s"
+[profile.release.package.datafusion-physical-optimizer]
+opt-level = "s"
+[profile.release.package.datafusion-physical-plan]
+opt-level = "s"
+[profile.release.package.datafusion-pruning]
+opt-level = "s"
+[profile.release.package.datafusion-session]
+opt-level = "s"
+[profile.release.package.datafusion-sql]
+opt-level = "s"
+[profile.release.package.sqlparser]
+opt-level = "s"

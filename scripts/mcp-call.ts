@@ -7,7 +7,7 @@
  */
 const [calls, ...command] = process.argv.slice(2);
 if (!calls || command.length === 0) {
-  console.error("usage: bun scripts/mcp-call.ts '[[\"describe\",{\"name\":\"a.com/b\"}]]' igloo mcp");
+  console.error('usage: bun scripts/mcp-call.ts \'[["describe",{"name":"a.com/b"}]]\' igloo mcp');
   process.exit(2);
 }
 

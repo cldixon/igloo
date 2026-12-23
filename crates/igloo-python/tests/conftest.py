@@ -21,6 +21,7 @@ from igloo import _igloo  # noqa: E402
 
 FIXTURES = Path(__file__).parents[3] / "spec" / "fixtures"
 OWNER = "did:plc:ewvi7nxzyoun6zhxrhs64oiz"
+READER = "did:plc:44ybard66vv44zksje25o7dz"
 HANDLE = "maya.test"
 NAME = f"{HANDLE}/usbr"
 NAMESPACE = "dev.cldixon.igloo"
@@ -28,7 +29,7 @@ NOW = "2026-12-23T18:12:00Z"
 
 
 class Server:
-    """Answers GET requests on a free port and counts what it sent."""
+    """Answers requests on a free port and counts what it sent."""
 
     def __init__(self) -> None:
         self.requests: list[str] = []
@@ -60,6 +61,16 @@ class Server:
                     pass
                 owner.sent += len(body)
 
+            def do_POST(self) -> None:
+                url = urlsplit(self.path)
+                owner.requests.append(url.path)
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                status, body = owner.answer_post(url.path[1:], body)
+                self.send_response(status)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def log_message(self, *_: object) -> None:
                 pass
 
@@ -70,6 +81,9 @@ class Server:
 
     def answer(self, path: str, query: dict[str, str]) -> tuple[int, bytes]:
         raise NotImplementedError
+
+    def answer_post(self, path: str, body: dict) -> tuple[int, bytes]:
+        return 404, b'{"error":"NotFound"}'
 
     def close(self) -> None:
         self._http.shutdown()
@@ -98,6 +112,8 @@ class Network(Server):
     def __init__(self) -> None:
         super().__init__()
         self.records: dict[str, dict] = {}
+        self.instances: list[str] = []
+        self.tokens = 0
 
     def answer(self, path: str, query: dict[str, str]) -> tuple[int, bytes]:
         if path == OWNER:
@@ -120,12 +136,65 @@ class Network(Server):
                 return self._json(uri=f"at://{OWNER}/{key}", value=self.records[key])
             return 400, b'{"error":"RecordNotFound","message":"no"}'
         if path == "xrpc/com.atproto.repo.listRecords":
-            return self._json(records=[])
+            collection = f"{NAMESPACE}.instance"
+            records = [
+                {
+                    "uri": f"at://{OWNER}/{collection}/{urlsplit(url).netloc}",
+                    "value": {"$type": collection, "url": url, "name": "Maya", "createdAt": NOW},
+                }
+                for url in self.instances
+            ]
+            return self._json(records=records)
+        if path == "xrpc/com.atproto.space.getDelegationToken":
+            self.tokens += 1
+            return self._json(token=f"{self.tokens} for {query['space']}")
         return 404, b'{"error":"NotFound"}'
 
     @staticmethod
     def _json(**body: object) -> tuple[int, bytes]:
         return 200, json.dumps(body).encode()
+
+
+class Gate(Server):
+    """An instance that lets one signed-in reader load the private dataset `drafts`."""
+
+    def __init__(self, location: Location) -> None:
+        super().__init__()
+        self.location = location
+        self.record: dict = {}
+        self.version: dict = {}
+        self.files: list[dict] = []
+        self.used: set[str] = set()
+        self.shared = True
+
+    def answer_post(self, path: str, body: dict) -> tuple[int, bytes]:
+        token = body.get("delegationToken", "")
+        space = f"at:space/{OWNER}/{NAMESPACE}.dataset/drafts"
+        allowed = self.shared and token.endswith(f" for {space}") and token not in self.used
+        self.used.add(token)
+        if path != "igloo/v1/links" or body["dataset"] != "drafts" or not allowed:
+            return 404, b'{"error":"NotFound"}'
+        reference = self.version["manifest"]
+        chosen = [f for f in self.files if body["files"] == "*" or f["path"] in body["files"]]
+        answer = {
+            "expiresAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 300)),
+            "dataset": self.record,
+            "version": self.version,
+            "manifest": {
+                **reference,
+                "url": f"{self.location.url}/igloo/v1/manifests/{reference['sha256']}.json",
+            },
+            "files": [
+                {
+                    "path": file["path"],
+                    "sha256": file["sha256"],
+                    "size": file["size"],
+                    "url": f"{self.location.url}/{file['key']}",
+                }
+                for file in chosen
+            ],
+        }
+        return 200, json.dumps(answer).encode()
 
 
 class World:
@@ -226,6 +295,69 @@ def world(tmp_path, monkeypatch):
     yield world
     for server in (world.network, *world.locations):
         server.close()
+
+
+@pytest.fixture
+def drafts(world):
+    """A private dataset, `maya.test/drafts`, behind a gate. Nobody is signed in yet."""
+    data = b"site,flow\nHoover,1\n"
+    sha256 = _igloo.hashes(data)[0]
+    file = {
+        "path": "a.csv",
+        "key": f"igloo/v1/blobs/{sha256[:2]}/{sha256}",
+        "size": len(data),
+        "sha256": sha256,
+    }
+    manifest = json.dumps(
+        {
+            "igloo": 1,
+            "owner": OWNER,
+            "dataset": "drafts",
+            "version": 1,
+            "createdAt": NOW,
+            "files": [file],
+        }
+    ).encode()
+    reference = {"sha256": _igloo.hashes(manifest)[0], "size": len(manifest)}
+    bucket = Location()
+    bucket.objects[file["key"]] = bytearray(data)
+    bucket.objects[f"igloo/v1/manifests/{reference['sha256']}.json"] = bytearray(manifest)
+    gate = Gate(bucket)
+    gate.files = [file]
+    gate.version = {
+        "$type": f"{NAMESPACE}.version",
+        "dataset": "drafts",
+        "version": 1,
+        "manifest": reference,
+        "files": 1,
+        "bytes": len(data),
+        "createdAt": NOW,
+    }
+    gate.record = {
+        "$type": f"{NAMESPACE}.dataset",
+        "name": "drafts",
+        "locations": [{"type": "gate", "url": gate.url}],
+        "latest": {"version": 1, "manifest": reference, "createdAt": NOW},
+        "createdAt": NOW,
+    }
+    world.network.instances.append(gate.url)
+    yield gate
+    gate.close()
+    bucket.close()
+
+
+def sign_in(world: World) -> None:
+    """Leave behind what `igloo login` does, where there is no keychain."""
+    path = Path(os.environ["IGLOO_CONFIG_DIR"]) / "credentials.json"
+    path.parent.mkdir(exist_ok=True)
+    account = {
+        "did": READER,
+        "handle": "sam.test",
+        "pds": world.network.url,
+        "kind": "password",
+        "secret": json.dumps({"accessJwt": "a", "refreshJwt": "r"}),
+    }
+    path.write_text(json.dumps({"accounts": [account], "instances": []}))
 
 
 @pytest.fixture

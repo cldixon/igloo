@@ -177,8 +177,9 @@ impl InstanceClient {
     }
 
     /// Change a dataset's title, description, licence, tags or README, without a new version.
+    /// A field left out stays as it is; an empty one is removed. Returns the dataset as it is now.
     /// Needs a token with [`Action::Publish`].
-    pub async fn edit_metadata(&self, dataset: &Slug, meta: Meta) -> Result<()> {
+    pub async fn edit_metadata(&self, dataset: &Slug, meta: Meta) -> Result<OwnedDataset> {
         meta.validate()?;
         let request = MetadataRequest {
             dataset: dataset.clone(),
@@ -187,16 +188,15 @@ impl InstanceClient {
         self.edit("metadata", &request).await
     }
 
-    /// Change where a dataset's record says its files are. Needs a token with
-    /// [`Action::Publish`].
-    pub async fn edit_locations(&self, request: &LocationsRequest) -> Result<()> {
+    /// Change where a dataset's record says its files are. Returns the dataset as it is now. Needs
+    /// a token with [`Action::Publish`].
+    pub async fn edit_locations(&self, request: &LocationsRequest) -> Result<OwnedDataset> {
         self.edit("locations", request).await
     }
 
     /// Making the same change twice changes nothing, so a retry is safe.
-    async fn edit(&self, path: &str, request: &(impl Serialize + Sync)) -> Result<()> {
-        let _: serde_json::Value = self
-            .http
+    async fn edit(&self, path: &str, request: &(impl Serialize + Sync)) -> Result<OwnedDataset> {
+        self.http
             .retrying(|| self.call(Method::POST, path, None, Some(request)))
             .await
             .map_err(|error| match error {
@@ -210,8 +210,7 @@ impl InstanceClient {
                     "the instance at {url} does not know how to do this yet; update it"
                 )),
                 error => error,
-            })?;
-        Ok(())
+            })
     }
 
     /// Fail when the name is someone else's than the instance's owner.

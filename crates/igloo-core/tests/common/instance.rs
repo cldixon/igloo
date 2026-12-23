@@ -187,6 +187,8 @@ impl Instance {
                     for (name, value) in body["meta"].as_object().unwrap() {
                         record[name] = value.clone();
                     }
+                    let record = record.as_object_mut().unwrap();
+                    record.retain(|_, value| value != "" && value != &json!([]));
                 })
             }
             ("POST", "locations") => {
@@ -244,7 +246,7 @@ impl Instance {
             self.network
                 .put_record(DATASET_COLLECTION, slug, found.record.clone());
         }
-        ok(json!({ "dataset": found.record }))
+        ok(json!({ "dataset": found.record, "private": found.private }))
     }
 
     fn next_version(&self, dataset: &str) -> Value {

@@ -17,7 +17,7 @@ import pyarrow as pa
 import pyarrow.csv
 import pyarrow.parquet as pq
 import pytest
-from conftest import NAME, OWNER
+from conftest import NAME, OWNER, sign_in
 
 
 def noise(start: int, rows: int) -> pa.Table:
@@ -125,7 +125,7 @@ def test_several_files(world):
     assert igloo.load(NAME, files="2.parquet").num_rows == 10
 
     world.publish({**small, "3.csv": b"x\n1\n"}, version=2)
-    with pytest.raises(igloo.IglooError, match=r'"3.csv" does not have the same columns.*files='):
+    with pytest.raises(igloo.IglooError, match=r'the same columns \("3.csv" differs.*files='):
         igloo.load(NAME)
     files = ["2.parquet", "1.parquet"]
     assert igloo.load(NAME, files=files)["id"].to_pylist() == [*range(10, 20), *range(10)]
@@ -330,3 +330,35 @@ def test_after_a_fork(world, flows):
     assert queue.get(timeout=20) == 2
     child.join(timeout=20)
     assert child.exitcode == 0
+
+
+def test_private(world, drafts, monkeypatch):
+    refused = "maya.test/drafts: not found, or you do not have access"
+    with pytest.raises(igloo.NotFound, match=refused):
+        igloo.load("maya.test/drafts")
+    # `igloo login` in a terminal is enough, also while this process is running.
+    sign_in(world)
+    dataset = igloo.dataset("maya.test/drafts")
+    assert dataset.private
+    assert dataset.to_arrow().to_pydict() == {"site": ["Hoover"], "flow": [1]}
+    assert igloo.load(dataset.pinned).num_rows == 1
+    assert igloo.cache.usage().private_files > 0
+    assert igloo.cache.usage().public_files == 0
+
+    # Taking access away counts at once, even for what is in the cache.
+    drafts.shared = False
+    with pytest.raises(igloo.NotFound, match=refused):
+        igloo.load("maya.test/drafts")
+
+    monkeypatch.setenv("IGLOO_ACCOUNT", "lee.test")
+    with pytest.raises(igloo.IglooError, match="lee.test is not signed in; run `igloo login"):
+        igloo.load("maya.test/drafts")
+
+
+def test_public_data_needs_no_working_sign_in(world, flows):
+    sign_in(world)
+    credentials = os.path.join(os.environ["IGLOO_CONFIG_DIR"], "credentials.json")
+    with open(credentials, "w") as file:
+        file.write("damaged")
+    with pytest.warns(RuntimeWarning, match="going on without your account"):
+        assert igloo.load(NAME).num_rows == 2

@@ -14,9 +14,9 @@ pub async fn edit(ctx: &Context, args: Edit) -> Result<()> {
     meta.validate()?;
     let client = ctx.client().await?;
     let (instance, _) = ctx.instance_of(&client, &args.name, &args.instance).await?;
-    instance.edit_metadata(&args.name.dataset, meta).await?;
+    let edited = instance.edit_metadata(&args.name.dataset, meta).await?;
     if ctx.json {
-        return print_json(&json!({ "name": args.name.to_string(), "edited": true }));
+        return print_json(&json!({ "name": args.name.to_string(), "dataset": edited.dataset }));
     }
     print(format!(
         "Changed {}. Its files and versions are as they were.",
@@ -65,13 +65,8 @@ pub async fn locations(ctx: &Context, args: Locations) -> Result<()> {
             );
         }
     }
-    instance.edit_locations(&request).await?;
-    match client.resolve_name(&args.name).await {
-        Ok(dataset) => show(ctx, &args.name, &dataset.record().locations),
-        // A private dataset that this computer is not signed in to read.
-        Err(_) if ctx.json => print_json(&json!({ "name": args.name.to_string() })),
-        Err(_) => print(format!("Changed the locations of {}.", args.name)),
-    }
+    let changed = instance.edit_locations(&request).await?;
+    show(ctx, &args.name, &changed.dataset.locations)
 }
 
 fn show(ctx: &Context, name: &Name, locations: &[Location]) -> Result<()> {
