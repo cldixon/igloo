@@ -112,13 +112,27 @@ impl fmt::Debug for Bucket {
 
 fn store_error(error: object_store::Error) -> Error {
     use object_store::Error as E;
+    let message = error.to_string();
+    if message.contains("169.254.169.254") {
+        // The last resort for credentials: asking the machine for its role.
+        return no_credentials();
+    }
     let hint = match &error {
         E::Unauthenticated { .. } | E::PermissionDenied { .. } => {
             " (check your AWS credentials and what they allow)"
         }
         _ => "",
     };
-    Error::Io(std::io::Error::other(format!("{error}{hint}")))
+    Error::Io(std::io::Error::other(format!("{message}{hint}")))
+}
+
+fn no_credentials() -> Error {
+    Error::SignIn(
+        "no AWS credentials found: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or \
+         AWS_PROFILE for a profile with keys (for SSO, run `aws configure export-credentials \
+         --format env` first)"
+            .into(),
+    )
 }
 
 fn object_path(key: &str) -> Result<Path> {
@@ -235,11 +249,7 @@ impl Bucket {
                     builder = builder.with_token(token);
                 }
             } else if !ambient && !on_a_cloud_machine().await {
-                return Err(Error::SignIn(format!(
-                    "no AWS credentials found for the bucket {name}: set AWS_ACCESS_KEY_ID and \
-                     AWS_SECRET_ACCESS_KEY, or AWS_PROFILE for a profile with keys (for SSO, run \
-                     `aws configure export-credentials --format env` first)"
-                )));
+                return Err(no_credentials());
             }
         }
         Ok(Self {
