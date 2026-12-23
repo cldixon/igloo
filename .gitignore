@@ -21,3 +21,9 @@ instance/*.config.json
 
 # Rust workspace
 target/
+
+# Python package: the built extension and caches
+__pycache__/
+.pytest_cache/
+crates/igloo-python/python/igloo/*.so
+crates/igloo-python/python/igloo/*.pyd

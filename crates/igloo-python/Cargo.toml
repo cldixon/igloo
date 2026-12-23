@@ -1,0 +1,27 @@
+[package]
+name = "igloo-python"
+description = "The native half of the igloo-data Python package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_igloo"
+crate-type = ["cdylib"]
+# Tested from Python: see tests/.
+test = false
+doctest = false
+
+[dependencies]
+arrow-array = { workspace = true, features = ["ffi"] }
+arrow-schema.workspace = true
+futures.workspace = true
+igloo-core = { workspace = true, features = ["arrow"] }
+pyo3.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[build-dependencies]
+pyo3-build-config = "0.30"
