@@ -6,19 +6,20 @@ import {
   OAUTH_MIGRATION,
   clientMetadata,
   createOAuthClient,
-  d1Lock,
-  d1SessionStore,
-  d1StateStore,
+  sqlLock,
+  sqlSessionStore,
+  sqlStateStore,
   generateSigningJwk,
   signingKeyFromJwk,
 } from "./oauth.ts";
-import { createTestD1 } from "./testing.ts";
+import type { SqlDatabase } from "./sql.ts";
+import { createTestDb } from "./testing.ts";
 
-let db: D1Database;
+let db: SqlDatabase;
 let dispose: () => Promise<void>;
 
 beforeEach(async () => {
-  ({ db, dispose } = await createTestD1());
+  ({ db, dispose } = await createTestDb());
   await migrate(db, [OAUTH_MIGRATION]);
 });
 afterEach(() => dispose());
@@ -52,7 +53,7 @@ describe("client metadata", () => {
 
 describe("stores", () => {
   test("sessions round-trip, DPoP key included", async () => {
-    const store = d1SessionStore(db);
+    const store = sqlSessionStore(db);
     const dpopKey = await JoseKey.generate(["ES256"]);
     const session = {
       dpopKey,
@@ -75,7 +76,7 @@ describe("stores", () => {
   });
 
   test("expired states are not returned", async () => {
-    const store = d1StateStore(db);
+    const store = sqlStateStore(db);
     const state = {
       iss: "https://pds",
       dpopKey: await JoseKey.generate(["ES256"]),
@@ -89,9 +90,9 @@ describe("stores", () => {
   });
 });
 
-describe("d1Lock", () => {
+describe("sqlLock", () => {
   test("runs holders of the same lock one at a time", async () => {
-    const lock = d1Lock(db, { pollMs: 5 });
+    const lock = sqlLock(db, { pollMs: 5 });
     let active = 0;
     let maxActive = 0;
     const work = () =>
@@ -109,7 +110,7 @@ describe("d1Lock", () => {
     await db
       .prepare("INSERT INTO oauth_locks (name, token, expires_at) VALUES ('l', 'stale', 0)")
       .run();
-    const lock = d1Lock(db, { waitMs: 200 });
+    const lock = sqlLock(db, { waitMs: 200 });
     expect(await lock("l", () => "ran")).toBe("ran");
   });
 
@@ -118,7 +119,7 @@ describe("d1Lock", () => {
       .prepare("INSERT INTO oauth_locks (name, token, expires_at) VALUES ('l', 'held', ?)")
       .bind(Date.now() + 60_000)
       .run();
-    const lock = d1Lock(db, { waitMs: 50, pollMs: 10 });
+    const lock = sqlLock(db, { waitMs: 50, pollMs: 10 });
     await expect(lock("l", () => "ran")).rejects.toThrow("Timed out");
   });
 });

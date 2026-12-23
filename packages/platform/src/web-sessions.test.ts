@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { migrate } from "./migrate.ts";
-import { createTestD1 } from "./testing.ts";
+import type { SqlDatabase } from "./sql.ts";
+import { createTestDb } from "./testing.ts";
 import {
   WEB_SESSION_MIGRATION,
   createWebSession,
@@ -8,11 +9,11 @@ import {
   getWebSession,
 } from "./web-sessions.ts";
 
-let db: D1Database;
+let db: SqlDatabase;
 let dispose: () => Promise<void>;
 
 beforeEach(async () => {
-  ({ db, dispose } = await createTestD1());
+  ({ db, dispose } = await createTestDb());
   await migrate(db, [WEB_SESSION_MIGRATION]);
 });
 afterEach(() => dispose());

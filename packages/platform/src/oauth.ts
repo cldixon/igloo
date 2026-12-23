@@ -1,9 +1,10 @@
 /**
- * AT Protocol OAuth for Workers, backed by D1.
+ * AT Protocol OAuth, backed by the database.
  *
- * Sessions, pending authorization state and the refresh lock all live in D1,
- * never in isolate memory: isolates come and go, and a DPoP nonce or refresh
- * token held in memory is lost (or reused) when they do.
+ * Sessions, pending authorization state and the refresh lock all live in the
+ * database, never in memory: a refresh token held in memory is lost (or reused)
+ * when the server restarts. Given a sealer, everything secret among them is
+ * encrypted at rest; rows written before that are still read.
  */
 import { JoseKey } from "@atproto/jwk-jose";
 import {
@@ -24,7 +25,9 @@ import {
 } from "@atproto-labs/handle-resolver";
 import type { Migration } from "./migrate.ts";
 import { readXrpcResponse } from "./xrpc.ts";
-import { initSetting } from "./settings.ts";
+import { isSealed, openWith, sealWith, type Sealer } from "./secrets.ts";
+import { initSetting, setSetting } from "./settings.ts";
+import type { SqlDatabase } from "./sql.ts";
 
 export { OAuthClient };
 export type { OAuthSession } from "@atproto/oauth-client";
@@ -68,7 +71,7 @@ async function deserialize<T extends { dpopKey: Key }>(json: string): Promise<T>
   return { ...rest, dpopKey } as unknown as T;
 }
 
-export function d1StateStore(db: D1Database): StateStore {
+export function sqlStateStore(db: SqlDatabase, sealer?: Sealer): StateStore {
   return {
     async set(key, value) {
       const now = Date.now();
@@ -76,7 +79,7 @@ export function d1StateStore(db: D1Database): StateStore {
         db.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now),
         db
           .prepare("INSERT OR REPLACE INTO oauth_states (key, value, expires_at) VALUES (?, ?, ?)")
-          .bind(key, await serialize(value), now + STATE_TTL_MS),
+          .bind(key, await sealWith(sealer, await serialize(value)), now + STATE_TTL_MS),
       ]);
     },
     async get(key) {
@@ -84,7 +87,7 @@ export function d1StateStore(db: D1Database): StateStore {
         .prepare("SELECT value FROM oauth_states WHERE key = ? AND expires_at >= ?")
         .bind(key, Date.now())
         .first<{ value: string }>();
-      return row ? deserialize<InternalStateData>(row.value) : undefined;
+      return row ? deserialize<InternalStateData>(await openWith(sealer, row.value)) : undefined;
     },
     async del(key) {
       await db.prepare("DELETE FROM oauth_states WHERE key = ?").bind(key).run();
@@ -92,12 +95,12 @@ export function d1StateStore(db: D1Database): StateStore {
   };
 }
 
-export function d1SessionStore(db: D1Database): SessionStore {
+export function sqlSessionStore(db: SqlDatabase, sealer?: Sealer): SessionStore {
   return {
     async set(sub, value) {
       await db
         .prepare("INSERT OR REPLACE INTO oauth_sessions (sub, value, updated_at) VALUES (?, ?, ?)")
-        .bind(sub, await serialize(value), new Date().toISOString())
+        .bind(sub, await sealWith(sealer, await serialize(value)), new Date().toISOString())
         .run();
     },
     async get(sub) {
@@ -105,7 +108,7 @@ export function d1SessionStore(db: D1Database): SessionStore {
         .prepare("SELECT value FROM oauth_sessions WHERE sub = ?")
         .bind(sub)
         .first<{ value: string }>();
-      return row ? deserialize<Session>(row.value) : undefined;
+      return row ? deserialize<Session>(await openWith(sealer, row.value)) : undefined;
     },
     async del(sub) {
       await db.prepare("DELETE FROM oauth_sessions WHERE sub = ?").bind(sub).run();
@@ -114,12 +117,12 @@ export function d1SessionStore(db: D1Database): SessionStore {
 }
 
 /**
- * A lease lock in D1. Token refreshes for one account must not run
- * concurrently: refresh tokens are single use, and two isolates refreshing at
+ * A lease lock in the database. Token refreshes for one account must not run
+ * concurrently: refresh tokens are single use, and two processes refreshing at
  * once would get the session revoked.
  */
-export function d1Lock(
-  db: D1Database,
+export function sqlLock(
+  db: SqlDatabase,
   { leaseMs = 30_000, waitMs = 15_000, pollMs = 100 } = {},
 ): RuntimeLock {
   return async (name, fn) => {
@@ -150,13 +153,13 @@ export function d1Lock(
   };
 }
 
-export function workersRuntime(db: D1Database): RuntimeImplementation {
+export function oauthRuntime(db: SqlDatabase): RuntimeImplementation {
   return {
     createKey: (algs) => JoseKey.generate(algs),
     getRandomValues: (length) => crypto.getRandomValues(new Uint8Array(length)),
     digest: async (bytes, { name }) =>
       new Uint8Array(await crypto.subtle.digest(name.replace("sha", "SHA-"), bytes)),
-    requestLock: d1Lock(db),
+    requestLock: sqlLock(db),
   };
 }
 
@@ -273,10 +276,12 @@ installWorkersRequestShim();
 export type FetchLike = (input: Request | string | URL, init?: RequestInit) => Promise<Response>;
 
 export type CreateOAuthClientOptions = {
-  db: D1Database;
+  db: SqlDatabase;
   metadata: OAuthClientMetadataInput;
   /** The confidential client's signing key. Omit for loopback clients. */
   signingKey?: Key;
+  /** Encrypts stored sessions and sign-in state (see secrets.ts). */
+  sealer?: Sealer;
   fetch?: FetchLike;
   dohEndpoint?: string;
   /** Service for the resolveHandle fallback. */
@@ -294,9 +299,9 @@ export function createOAuthClient(options: CreateOAuthClientOptions): OAuthClien
     clientMetadata: options.metadata,
     keyset: options.signingKey ? [options.signingKey] : undefined,
     allowHttp: isLoopback(String(options.metadata.redirect_uris[0])),
-    stateStore: d1StateStore(options.db),
-    sessionStore: d1SessionStore(options.db),
-    runtimeImplementation: workersRuntime(options.db),
+    stateStore: sqlStateStore(options.db, options.sealer),
+    sessionStore: sqlSessionStore(options.db, options.sealer),
+    runtimeImplementation: oauthRuntime(options.db),
     handleResolver: new FallbackHandleResolver([
       new AtprotoDohHandleResolver({
         dohEndpoint: options.dohEndpoint ?? "https://cloudflare-dns.com/dns-query",
@@ -325,33 +330,43 @@ export async function xrpcProcedure<T>(
   return readXrpcResponse<T>(res, method);
 }
 
-const clients = new Map<string, Promise<OAuthClient>>();
+const clients = new WeakMap<SqlDatabase, Map<string, Promise<OAuthClient>>>();
 
 /**
- * The OAuth client for a Worker at `origin`, cached per isolate. Its signing
+ * The OAuth client for a server at `origin`, cached per database. Its signing
  * key is `signingKeySecret` when set, otherwise generated once and kept in the
- * `settings` table, so a deploy without secrets still works.
+ * `settings` table, encrypted when there is a sealer.
  */
 export function oauthClientFor(
-  db: D1Database,
+  db: SqlDatabase,
   origin: string,
-  options: { scope: string; clientName: string; signingKeySecret?: string },
+  options: { scope: string; clientName: string; signingKeySecret?: string; sealer?: Sealer },
 ): Promise<OAuthClient> {
   const cacheKey = `${origin} ${options.scope}`;
-  let client = clients.get(cacheKey);
+  const cached = clients.get(db) ?? new Map<string, Promise<OAuthClient>>();
+  clients.set(db, cached);
+  let client = cached.get(cacheKey);
   if (!client) {
     client = (async () => {
       const metadata = clientMetadata(origin, options);
       const signingKey = isLoopback(origin)
         ? undefined
         : await signingKeyFromJwk(
-            options.signingKeySecret ??
-              (await initSetting(db, "oauth_signing_jwk", await generateSigningJwk())),
+            options.signingKeySecret ?? (await storedSigningJwk(db, options.sealer)),
           );
-      return createOAuthClient({ db, metadata, signingKey });
+      return createOAuthClient({ db, metadata, signingKey, sealer: options.sealer });
     })();
-    client.catch(() => clients.delete(cacheKey));
-    clients.set(cacheKey, client);
+    client.catch(() => cached.delete(cacheKey));
+    cached.set(cacheKey, client);
   }
   return client;
+}
+
+/** The signing key kept in `settings`, created on first use. Encrypts one stored in the clear. */
+async function storedSigningJwk(db: SqlDatabase, sealer: Sealer | undefined): Promise<string> {
+  const name = "oauth_signing_jwk";
+  const stored = await initSetting(db, name, await sealWith(sealer, await generateSigningJwk()));
+  const jwk = await openWith(sealer, stored);
+  if (sealer && !isSealed(stored)) await setSetting(db, name, await sealer.seal(jwk));
+  return jwk;
 }

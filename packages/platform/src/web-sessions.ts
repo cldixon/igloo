@@ -1,4 +1,5 @@
 import type { Migration } from "./migrate.ts";
+import type { SqlDatabase } from "./sql.ts";
 
 /**
  * Browser sessions: an opaque random token in a cookie, stored only as its
@@ -34,7 +35,7 @@ async function hashToken(token: string): Promise<string> {
   return base64url(new Uint8Array(digest));
 }
 
-export async function createWebSession(db: D1Database, did: string): Promise<string> {
+export async function createWebSession(db: SqlDatabase, did: string): Promise<string> {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const now = Date.now();
   await db.batch([
@@ -50,7 +51,7 @@ export async function createWebSession(db: D1Database, did: string): Promise<str
 
 /** The DID a session token belongs to, or null if it is unknown or expired. */
 export async function getWebSession(
-  db: D1Database,
+  db: SqlDatabase,
   token: string | undefined,
 ): Promise<string | null> {
   if (!token) return null;
@@ -61,7 +62,7 @@ export async function getWebSession(
   return row?.did ?? null;
 }
 
-export async function deleteWebSession(db: D1Database, token: string | undefined): Promise<void> {
+export async function deleteWebSession(db: SqlDatabase, token: string | undefined): Promise<void> {
   if (!token) return;
   await db
     .prepare("DELETE FROM web_sessions WHERE token_hash = ?")
@@ -69,7 +70,7 @@ export async function deleteWebSession(db: D1Database, token: string | undefined
     .run();
 }
 
-export async function deleteWebSessionsFor(db: D1Database, did: string): Promise<void> {
+export async function deleteWebSessionsFor(db: SqlDatabase, did: string): Promise<void> {
   await db.prepare("DELETE FROM web_sessions WHERE did = ?").bind(did).run();
 }
 

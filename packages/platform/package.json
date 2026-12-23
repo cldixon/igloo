@@ -1,11 +1,12 @@
 {
   "name": "@igloo/platform",
   "version": "0.1.0",
-  "description": "Shared Worker plumbing: D1 migrations, AT Protocol identity, XRPC and OAuth",
+  "description": "Shared server plumbing: SQLite, migrations, AT Protocol identity, XRPC, OAuth and secrets",
   "type": "module",
   "private": true,
   "exports": {
     ".": "./src/index.ts",
+    "./sqlite": "./src/sqlite.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {
@@ -19,7 +20,6 @@
     "@igloo/lexicon": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20260908.1",
     "@types/bun": "^1.2.0",
     "miniflare": "^4.20260730.0",
     "typescript": "^5.9.3"
