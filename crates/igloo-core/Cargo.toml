@@ -74,3 +74,11 @@ parquet = { workspace = true, optional = true }
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+
+[[test]]
+name = "publishing"
+required-features = ["s3"]
+
+[[test]]
+name = "signing_in"
+required-features = ["publish", "sign-in"]

@@ -444,7 +444,7 @@ async fn a_handle_must_be_claimed_back() {
     );
     let error = world
         .client()
-        .resolve(&format!("{READER}/usbr"))
+        .resolve("did:plc:nobodynobodynobodynobody/usbr")
         .await
         .unwrap_err();
     assert!(matches!(error, Error::DidNotFound(_)), "{error}");

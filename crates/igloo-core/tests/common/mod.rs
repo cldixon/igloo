@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst},
@@ -15,6 +15,8 @@ use axum::{
     body::Body,
     http::{Request, Response, StatusCode},
 };
+pub mod instance;
+
 use igloo_core::{
     Client, ClientBuilder, Did, FileEntry, Format, IdentityConfig, Manifest, RetryPolicy, Session,
     hash::{Sha256, hash_reader},
@@ -29,6 +31,8 @@ use serde_json::{Value, json};
 pub const OWNER: &str = "did:plc:ewvi7nxzyoun6zhxrhs64oiz";
 pub const READER: &str = "did:plc:readerreaderreaderreader";
 pub const HANDLE: &str = "maya.test";
+pub const READER_HANDLE: &str = "reader.test";
+pub const PASSWORD: &str = "correct horse";
 
 pub struct Incoming {
     pub method: String,
@@ -36,7 +40,17 @@ pub struct Incoming {
     pub query: HashMap<String, String>,
     pub accept: String,
     pub range: Option<(u64, u64)>,
+    pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+}
+
+impl Incoming {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", String::as_str)
+    }
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap()
+    }
 }
 
 pub type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
@@ -65,7 +79,17 @@ pub async fn serve(handler: impl Fn(Incoming) -> Answer + Send + Sync + 'static)
                     .get("accept")
                     .map_or(String::new(), |v| v.to_str().unwrap().into()),
                 range,
-                body: axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec(),
+                headers: parts
+                    .headers
+                    .iter()
+                    .map(|(name, value)| {
+                        (
+                            name.to_string(),
+                            String::from_utf8_lossy(value.as_bytes()).into(),
+                        )
+                    })
+                    .collect(),
+                body: axum::body::to_bytes(body, 1 << 26).await.unwrap().to_vec(),
             });
             let mut response = Response::builder().status(StatusCode::from_u16(status).unwrap());
             for (name, value) in headers {
@@ -95,6 +119,16 @@ pub struct Store {
     pub no_ranges: AtomicBool,
     pub data_requests: AtomicUsize,
     pub bytes_sent: AtomicU64,
+    /// When objects were last written, for those that came in over HTTP. Others are old.
+    pub written: Mutex<HashMap<String, chrono::DateTime<chrono::Utc>>>,
+    /// Unfinished multipart uploads: id to parts.
+    pub uploads: Mutex<HashMap<String, BTreeMap<u32, Vec<u8>>>>,
+    /// Refuse this many PUTs with 403 first, as if their links had expired.
+    pub refuse_puts: AtomicUsize,
+    /// Accept only this many parts of multipart uploads, and answer 503 to the rest.
+    pub parts_allowed: Mutex<Option<usize>>,
+    /// The keys of accepted PUTs, with the part number for parts.
+    pub puts: Mutex<Vec<String>>,
 }
 
 impl Store {
@@ -114,13 +148,24 @@ impl Store {
         {
             return answer(503, "down");
         }
+        // Whoever has the bucket's own key may do anything.
+        let is_owner = request
+            .header("authorization")
+            .starts_with("AWS4-HMAC-SHA256");
         if let Some(signatures) = &*self.signatures.lock().unwrap()
+            && !is_owner
             && !request
                 .query
                 .get("sig")
                 .is_some_and(|sig| signatures.contains(sig))
         {
             return answer(403, "<Error><Code>AccessDenied</Code></Error>");
+        }
+        if request.method == "PUT" || request.method == "POST" {
+            return self.write(request);
+        }
+        if is_owner && request.query.contains_key("list-type") {
+            return self.list(&request);
         }
         let objects = self.objects.lock().unwrap();
         let Some(object) = objects.get(&request.path) else {
@@ -138,8 +183,144 @@ impl Store {
             }
             _ => (200, vec![], object.clone()),
         };
+        let mut headers = headers;
+        headers.push(("etag", format!("\"{}\"", Sha256::of(object))));
+        headers.push(("last-modified", self.modified(&request.path).to_rfc2822()));
         self.bytes_sent.fetch_add(body.len() as u64, SeqCst);
         (status, headers, body)
+    }
+
+    fn modified(&self, key: &str) -> chrono::DateTime<chrono::Utc> {
+        let old = || chrono::Utc::now() - chrono::Duration::days(30);
+        self.written
+            .lock()
+            .unwrap()
+            .get(key)
+            .copied()
+            .unwrap_or_else(old)
+    }
+
+    fn list(&self, request: &Incoming) -> Answer {
+        let bucket = request.path.trim_end_matches('/');
+        let prefix = request.query.get("prefix").cloned().unwrap_or_default();
+        let objects = self.objects.lock().unwrap();
+        let mut xml = String::new();
+        for (path, data) in &*objects {
+            let Some(key) = path.strip_prefix(&format!("{bucket}/")) else {
+                continue;
+            };
+            if key.starts_with(&prefix) {
+                let time = self
+                    .modified(path)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                xml += &format!(
+                    "<Contents><Key>{key}</Key><LastModified>{time}</LastModified>\
+                     <ETag>\"{}\"</ETag><Size>{}</Size></Contents>",
+                    Sha256::of(data),
+                    data.len()
+                );
+            }
+        }
+        answer(
+            200,
+            format!("<ListBucketResult><IsTruncated>false</IsTruncated>{xml}</ListBucketResult>"),
+        )
+    }
+
+    fn write(&self, request: Incoming) -> Answer {
+        let refuse = self
+            .refuse_puts
+            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+        if request.method == "PUT" && refuse.is_ok() {
+            return answer(403, "<Error><Code>AccessDenied</Code></Error>");
+        }
+        let etag = |data: &[u8]| vec![("etag", format!("\"{}\"", Sha256::of(data)))];
+        let id = request.query.get("uploadId");
+        if request.method == "POST" {
+            let Some(id) = id else {
+                let id = format!("u{}", self.requests());
+                self.uploads
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), BTreeMap::new());
+                return answer(
+                    200,
+                    format!(
+                        "<InitiateMultipartUploadResult><UploadId>{id}</UploadId></InitiateMultipartUploadResult>"
+                    ),
+                );
+            };
+            let sum = self.finish_upload(&request.path, id);
+            return answer(
+                200,
+                format!(
+                    "<CompleteMultipartUploadResult><ETag>{sum}</ETag></CompleteMultipartUploadResult>"
+                ),
+            );
+        }
+        if let Some(id) = id {
+            if let Some(allowed) = &mut *self.parts_allowed.lock().unwrap() {
+                if *allowed == 0 {
+                    return answer(503, "down");
+                }
+                *allowed -= 1;
+            }
+            let n: u32 = request.query["partNumber"].parse().unwrap();
+            let mut uploads = self.uploads.lock().unwrap();
+            let Some(parts) = uploads.get_mut(id) else {
+                return answer(404, "<Error><Code>NoSuchUpload</Code></Error>");
+            };
+            self.puts
+                .lock()
+                .unwrap()
+                .push(format!("{}#{n}", request.path));
+            let headers = etag(&request.body);
+            parts.insert(n, request.body);
+            return (200, headers, vec![]);
+        }
+        // Signed links name headers that have to come along.
+        let wanted = request.query.get("checksum");
+        if wanted.is_some_and(|sum| {
+            request.header("x-amz-checksum-sha256") != sum
+                || *sum != Sha256::of(&request.body).to_string()
+        }) {
+            return answer(400, "<Error><Code>BadDigest</Code></Error>");
+        }
+        self.puts.lock().unwrap().push(request.path.clone());
+        let headers = etag(&request.body);
+        self.written
+            .lock()
+            .unwrap()
+            .insert(request.path.clone(), chrono::Utc::now());
+        self.objects
+            .lock()
+            .unwrap()
+            .insert(request.path, request.body);
+        (200, headers, vec![])
+    }
+
+    pub fn finish_upload(&self, path: &str, id: &str) -> Sha256 {
+        let parts = self.uploads.lock().unwrap().remove(id).unwrap();
+        assert!(
+            parts.keys().copied().eq(1..=parts.len() as u32),
+            "parts are missing"
+        );
+        let data: Vec<u8> = parts.into_values().flatten().collect();
+        let sum = Sha256::of(&data);
+        self.written
+            .lock()
+            .unwrap()
+            .insert(path.into(), chrono::Utc::now());
+        self.objects.lock().unwrap().insert(path.into(), data);
+        sum
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.objects.lock().unwrap().contains_key(key)
+    }
+
+    pub fn puts(&self) -> Vec<String> {
+        std::mem::take(&mut self.puts.lock().unwrap())
     }
 
     pub fn put(&self, key: &str, bytes: &[u8]) {
@@ -164,6 +345,9 @@ pub struct Network {
     /// `collection/rkey` to value.
     pub records: Mutex<HashMap<String, Value>>,
     pub claimed_handle: Mutex<String>,
+    /// How many tokens were made. Only the newest access token of the reader works.
+    pub issued: AtomicUsize,
+    pub delegations: AtomicUsize,
 }
 
 impl Network {
@@ -188,8 +372,48 @@ impl Network {
                 "service": [{ "id": "#atproto_pds", "type": "AtprotoPersonalDataServer",
                               "serviceEndpoint": origin }],
             })),
+            READER => json(json!({
+                "id": READER,
+                "alsoKnownAs": [format!("at://{READER_HANDLE}")],
+                "service": [{ "id": "#atproto_pds", "type": "AtprotoPersonalDataServer",
+                              "serviceEndpoint": origin }],
+            })),
             "xrpc/com.atproto.identity.resolveHandle" if query("handle") == HANDLE => {
                 json(json!({ "did": OWNER }))
+            }
+            "xrpc/com.atproto.identity.resolveHandle" if query("handle") == READER_HANDLE => {
+                json(json!({ "did": READER }))
+            }
+            // The reader's account.
+            "xrpc/com.atproto.server.createSession" => {
+                let body = request.json();
+                let is_app = body["password"] == "app-app-app";
+                if body["identifier"] != READER || (body["password"] != PASSWORD && !is_app) {
+                    return answer(
+                        401,
+                        r#"{"error":"AuthenticationRequired","message":"Invalid identifier or password"}"#,
+                    );
+                }
+                json(self.tokens(is_app))
+            }
+            "xrpc/com.atproto.server.refreshSession" => {
+                if request.header("authorization") != "Bearer refresh" {
+                    return answer(401, r#"{"error":"ExpiredToken","message":"no"}"#);
+                }
+                json(self.tokens(false))
+            }
+            "xrpc/com.atproto.server.deleteSession" => answer(200, ""),
+            "xrpc/com.atproto.space.getDelegationToken" => {
+                let newest = format!(".{}", self.issued.load(SeqCst));
+                if !request.header("authorization").ends_with(&newest) {
+                    return answer(
+                        400,
+                        r#"{"error":"ExpiredToken","message":"Token has expired"}"#,
+                    );
+                }
+                let n = self.delegations.fetch_add(1, SeqCst);
+                let space = query("space");
+                json(json!({ "token": format!("{READER}#{n} for {space}") }))
             }
             "xrpc/com.atproto.repo.getRecord" if query("repo") == OWNER => {
                 let key = format!("{}/{}", query("collection"), query("rkey"));
@@ -220,6 +444,17 @@ impl Network {
             }
             _ => answer(404, r#"{"error":"NotFound"}"#),
         }
+    }
+
+    fn tokens(&self, is_app: bool) -> Value {
+        let n = self.issued.fetch_add(1, SeqCst) + 1;
+        // {"scope":"com.atproto.access"} and {"scope":"com.atproto.appPass"}.
+        let claims = if is_app {
+            "eyJzY29wZSI6ImNvbS5hdHByb3RvLmFwcFBhc3MifQ"
+        } else {
+            "eyJzY29wZSI6ImNvbS5hdHByb3RvLmFjY2VzcyJ9"
+        };
+        json!({ "did": READER, "accessJwt": format!("x.{claims}.{n}"), "refreshJwt": "refresh" })
     }
 
     pub fn put_record(&self, collection: &str, rkey: &str, value: Value) {
