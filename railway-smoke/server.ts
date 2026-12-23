@@ -45,3 +45,10 @@ Bun.serve({
   },
 });
 console.log("smoke server up");
+
+for (const [path, check] of Object.entries(checks)) {
+  check().then(
+    (result) => console.log(`check ${path} ok ${JSON.stringify(result)}`),
+    (e) => console.error(`check ${path} failed ${e}`),
+  );
+}
