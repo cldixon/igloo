@@ -1,59 +1,68 @@
 # ❄ igloo
 
-**Personal data spaces, joined by AT Protocol.**
+**A public layer over data that people keep in their own storage.**
 
-Everyone hosts their own datasets on their own Cloudflare account. A shared AppView lets people find them. Think of the directory listings early ML research shared datasets from, plus decentralized identity and an API agents can use.
+University labs once shared datasets by pointing a web server at a folder. Igloo brings that back, with
+names, versions, search, permissions and good tools, while the owner keeps the files.
 
-## Two layers
+```python
+import igloo
 
-```
-  instances (one per owner, self-deployed)            the shared social layer
- ┌──────────────────────────┐   publish    ┌─────┐   Jetstream  ┌───────────────────┐
- │ alice's igloo (R2 + D1)  │────record───▶│ PDS │─────────────▶│ AppView           │
- └──────────────────────────┘              └─────┘              │  feed · search    │
- ┌──────────────────────────┐   publish    ┌─────┐              │  data dir pages   │
- │ bob's igloo              │────record───▶│ PDS │─────────────▶│  maintainers      │
- └──────────────────────────┘              └─────┘              └───────────────────┘
-        ▲  data files are downloaded straight from each instance, never from the AppView
+table = igloo.load("cldixon.com/usbr")
 ```
 
-**Instances: the decentralized network.** Each owner deploys their own instance into their own Cloudflare account. Files live in the owner's R2 bucket; the instance serves a public listing, downloads, an admin panel, a REST API and an MCP endpoint. The unit of content is a **data dir**: data files, a README and a license, each file hashed with sha256. Nobody else hosts your data, and you can leave at any time.
+That name gives the same, verified data wherever it is stored. `cldixon.com` is an
+[AT Protocol](https://atproto.com) handle, the kind Bluesky uses, so there are no Igloo accounts.
 
-**The AppView: the shared social layer.** Publishing a data dir writes a small `dataDir` record to the owner's AT Protocol repo (their PDS). The record describes the data and points at the instance; it never contains it. The AppView reads those records from the network and serves one feed across every instance, with search and pages for each data dir, instance and maintainer. It never stores or proxies data files.
+## The three parts
 
-Identity is your AT Protocol account (Bluesky or any PDS), so there are no igloo accounts. In the browser, DuckDB queries files straight from an instance, reading only the byte ranges it needs. No igloo server runs a query.
+- **An instance**, for each publisher. One small container beside your own bucket: a console for
+  publishing, and a gate that gives readers links to the files. Descriptions live in your AT Protocol
+  account and files in your bucket, so losing the instance loses nothing you published.
+- **The main site.** An index of public datasets, with search, pages, an API and MCP. It never holds
+  files, and loading a name you know never needs it.
+- **The tools**, for reading and publishing: the `igloo` command, the `igloo-data` Python package and a
+  local MCP server for AI agents. They check every byte against what the owner published.
 
-## Run your own
-
-An instance is one server and one private S3-compatible bucket (Cloudflare R2, AWS S3, Railway, MinIO and others). It is set up with environment variables only; [docs/spec/format.md](docs/spec/format.md), section 7, lists them. Its database is one SQLite file under `IGLOO_DATA_DIR`, and everything published can be rebuilt from your account and your bucket if it is lost.
-
-```bash
-bun install
-bun run --cwd instance build    # the pages
-IGLOO_PUBLIC_URL=https://data.example.com IGLOO_SECRET=... IGLOO_S3_BUCKET=... bun instance/src/server.ts
-```
-
-Open `/admin`, sign in with your AT Protocol handle and enter the setup code from the server's log. That account becomes the owner.
-
-To try it with a bucket and accounts on your own machine: `bun run --cwd instance dev --local`.
+Private datasets are shared by handle, through AT Protocol Spaces.
 
 ## Status
 
-This is a working prototype. Records use the `dev.cldixon.igloo.*` namespace and the AppView runs at [igloo.cldixon.dev](https://igloo.cldixon.dev); both move to `social.igloo.*` / `igloo.social` at a planned reset, and everything published before then is wiped. The design is in the [igloo Network Design](https://claude.ai/artifact/HMW8j1kyFnSLYmxThUVDPz).
+**Being rebuilt; not released yet.** The instance, main site and tools work together in tests on one
+machine. The container images build and run. Nothing is on PyPI or ghcr.io yet, the console's pages are
+being finished, and the new version hasn't been deployed. An older prototype runs at
+[igloo.cldixon.dev](https://igloo.cldixon.dev). Record names (`dev.cldixon.igloo.*`) may still change.
 
-## This repo
+## Read on
 
-| Path                    | What                                                                                                         |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `instance/`             | The instance server and its pages ([API](instance/docs/console-api.md), [gate](instance/src/gate/README.md)) |
-| `appview/`              | The AppView Worker                                                                                           |
-| `packages/`             | The lexicon, storage, Spaces, shared server plumbing and the in-browser query panel                          |
-| `cli/`, `skills/igloo/` | A Go CLI and an agent skill                                                                                  |
+| For               |                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------- |
+| Loading data      | [Quick start](docs/quick-start.md)                                                             |
+| Publishing data   | [Run an instance](docs/run-an-instance.md), [updates and backups](docs/updates-and-backups.md) |
+| Security          | [Who holds which key](docs/security.md)                                                        |
+| Deploying         | [Railway](deploy/railway/README.md), [Docker Compose](deploy/compose/README.md)                |
+| Running the index | [The main site](docs/main-site.md)                                                             |
+| The exact format  | [The spec](docs/spec/format.md)                                                                |
 
-```bash
-bun install && bun run check   # everything CI runs
+## Working on it
+
+| Path        | What                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------ |
+| `crates/`   | Rust: the library, the `igloo` command, the MCP server and the Python package                                |
+| `instance/` | The instance's server and console ([API](instance/docs/console-api.md), [gate](instance/src/gate/README.md)) |
+| `appview/`  | The main site ([README](appview/README.md))                                                                  |
+| `packages/` | TypeScript shared by both                                                                                    |
+| `deploy/`   | Container images and recipes                                                                                 |
+| `spec/`     | Test files that both languages must pass                                                                     |
+
+You need [Bun](https://bun.sh), Node 22.22.3 or later, Rust 1.95 or later, and, for the storage tests,
+`go install github.com/versity/versitygw/cmd/versitygw@latest`. The Python part uses
+[uv](https://docs.astral.sh/uv/).
+
+```sh
+bun install
+bun run check                         # everything CI runs, or check:ts, check:rust, check:python
+bun run --cwd instance dev --local    # an instance with a bucket and accounts on this machine
 ```
 
-[docs/reference.md](docs/reference.md) has the configuration, API, MCP tools, CLI and release process. [docs/runbook.md](docs/runbook.md) covers deploying and testing the network.
-
-MIT licensed.
+[MIT licensed](LICENSE).

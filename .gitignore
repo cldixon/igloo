@@ -7,12 +7,7 @@ dist/
 !.env.example
 .svelte-kit/
 
-# Go CLI
-cli/igloo
-
-# Cloudflare: cf build output and generated types, web UI build
-.cloudflare/
-.wrangler/
+# Web UI build
 instance/web/build/
 
 # Rust workspace

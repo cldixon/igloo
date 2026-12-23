@@ -1,12 +1,14 @@
 # Releasing the `igloo` binaries
 
-How the command-line tool is built, signed and published (IGL-36). This describes the workflow; it
-has not been added to `.github/` yet, and nothing here has run in GitHub Actions.
+How the command-line tool is built, signed and published (IGL-36), by
+[`.github/workflows/release.yml`](../.github/workflows/release.yml). Nothing here has run in GitHub
+Actions yet. The same tag also builds the Python wheels, and
+[`images.yml`](../.github/workflows/images.yml) builds the container images.
 
 ## What is released
 
 One archive per platform. Each holds `igloo`, `igloo-mcp` (which `igloo mcp` looks for next to
-itself), the README and the licence, once there is one.
+itself), the README and the licence.
 
 | Target                       | Runner             | Built with                               | Archive                              |
 | ---------------------------- | ------------------ | ---------------------------------------- | ------------------------------------ |
@@ -26,19 +28,21 @@ developer account.
 
 ## Steps
 
-The workflow starts on a tag `v*`. The version in `Cargo.toml` must match the tag; the first job
-checks that and stops otherwise.
+Before tagging, set the same version in `Cargo.toml`, `instance/package.json` and
+`appview/package.json`, and see that CI passed on that commit: the release doesn't run the tests again.
 
-1. **Test.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-2. **Build**, as a matrix over the table above, with `fail-fast: false`:
-   - `cargo build --release --locked --target <target> -p igloo-cli -p igloo-mcp`
-   - Run `igloo --version`, except for the one macOS target the runner may not be able to run.
-   - Pack the archive and upload it with `actions/upload-artifact`.
-3. **Release**, one job that needs all builds:
-   - Download the archives and write `SHA256SUMS` with `sha256sum igloo-*.tar.gz`.
-   - Sign that file (below).
-   - Create a **draft** GitHub release with the archives, `SHA256SUMS` and
-     `SHA256SUMS.sigstore.json`. A person publishes it.
+The workflow starts on a tag `v*`, checks that it matches the version, and then:
+
+1. **Builds** the table above, runs `igloo --version` (except for macOS on Intel, which the runner may
+   not be able to run) and packs the archives.
+2. **Drafts a GitHub release** with the archives, `SHA256SUMS` and its signature,
+   `SHA256SUMS.sigstore.json`. A person publishes it. Instances announce an update once it is published.
+3. **Builds Python wheels**, one per platform for Python 3.10 and later. They go to PyPI only if the
+   repository has an environment named `pypi`; without it they are kept as the run's artifacts. To
+   switch it on, add this repository, `release.yml` and `pypi` as a
+   [trusted publisher](https://docs.pypi.org/trusted-publishers/) of `igloo-data`, then make the
+   environment, ideally with a required reviewer. PyPI is separate from the draft: wheels are published
+   as soon as they are built or approved.
 
 Pin every action to a commit hash. The workflow's default is `permissions: contents: read`; only
 the release job gets more:
@@ -69,17 +73,16 @@ repository's name, the workflow and the tag.
 ```sh
 cosign verify-blob SHA256SUMS \
   --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/cldixon/igloo/.github/workflows/release-cli.yml@refs/tags/v<version>" \
+  --certificate-identity "https://github.com/cldixon/igloo/.github/workflows/release.yml@refs/tags/v<version>" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing
 ```
 
-The identity names the workflow file, so renaming it changes what people have to check. The above
-assumes `release-cli.yml`.
+The identity names the workflow file, so renaming it changes what people have to check.
 
 ## Before the first release
 
-- The code licence is still to be decided. Do not publish binaries without one.
-- `.github/workflows/release.yml` already runs on `v*` tags for the npm packages. Either give the
-  binaries their own tag prefix, or make both part of one release.
-- Try the matrix once with `workflow_dispatch` and no release job.
+- Settle the licence. The packages and `LICENSE` say MIT; dual MIT and Apache 2.0 is still being
+  considered.
+- Run the workflow once by hand (`workflow_dispatch`): it builds everything and releases nothing.
+- Make the two container packages public on GitHub after their first push.
