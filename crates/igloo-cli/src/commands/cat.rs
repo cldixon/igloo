@@ -7,7 +7,7 @@ use arrow_array::RecordBatch;
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use arrow_schema::{DataType, Schema};
 use futures::StreamExt;
-use igloo_core::{Dataset, Format, arrow::ScanOptions};
+use igloo_core::{Format, arrow::ScanOptions};
 
 use super::warn_about_locations;
 use crate::cli::Cat;
@@ -136,7 +136,7 @@ fn render(schema: &Schema, batches: &[RecordBatch], width: Option<usize>) -> Res
 
 /// The first rows of a file, for a preview.
 #[cfg(feature = "tui")]
-pub async fn preview(dataset: &Dataset, path: &str, rows: usize) -> Result<String> {
+pub async fn preview(dataset: &igloo_core::Dataset, path: &str, rows: usize) -> Result<String> {
     let options = ScanOptions {
         limit: Some(rows),
         ..Default::default()
