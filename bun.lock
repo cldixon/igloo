@@ -70,6 +70,7 @@
       "name": "@igloo/instance-web",
       "version": "0.0.1",
       "dependencies": {
+        "@igloo/lexicon": "workspace:*",
         "@igloo/query": "workspace:*",
         "@igloo/ui": "workspace:*",
       },

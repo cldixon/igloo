@@ -9,9 +9,11 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "e2e": "bun e2e/console.e2e.ts",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
   },
   "dependencies": {
+    "@igloo/lexicon": "workspace:*",
     "@igloo/query": "workspace:*",
     "@igloo/ui": "workspace:*"
   },

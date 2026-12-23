@@ -52,6 +52,8 @@ Shared classes: `.eyebrow` (small uppercase mono label), `.data` (anything from 
 | `DatasetRow`                              | One dataset in the feed, in search results or on an owner's page                                      |
 | `ColumnTable`                             | A dataset's columns with their DuckDB types                                                           |
 | `LoadSnippet`                             | Copyable code that loads a dataset, for Python and the command line                                   |
+| `DropZone`                                | Drop or choose files and folders                                                                      |
+| `Checklist`, `Progress`, `Badge`          | What was checked and how it went; how far along; one word about a thing                               |
 | `ClassicIndex`                            | The plain `Index of /` listing, the AutoIndex nod                                                     |
 | `ActivityRow`                             | One feed event: status, avatar, actor, verb, data dir, instance, age                                  |
 | `StatusMark`                              | The status slot: live (published, online) or dark (draft, unreachable). The lit igloo goes here       |
