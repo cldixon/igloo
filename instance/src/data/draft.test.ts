@@ -47,7 +47,10 @@ describe("parseDraft", () => {
 });
 
 describe("draftDocs", () => {
-  const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
+  const reply =
+    (body: unknown, status = 200) =>
+    async () =>
+      Response.json(body, { status });
 
   test("asks the Messages API and reads the answer", async () => {
     let seen: { url: string; init: RequestInit } | undefined;

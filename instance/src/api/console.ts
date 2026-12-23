@@ -280,6 +280,12 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
 
   // --- The next version ---
 
+  // Preparing a version is only good for publishing one.
+  app.use("/datasets/:slug/draft/*", async (c, next) => {
+    requireUploads(inst, c.get("owner"));
+    await next();
+  });
+
   app.post("/datasets/:slug/draft", async (c) => {
     const { owner, slug } = await load(c);
     const { from } = await readJson(

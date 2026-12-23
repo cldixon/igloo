@@ -57,7 +57,9 @@ describe("profileFile", () => {
 
   test("a file that isn't really Parquet still gets its format, without failing", async () => {
     await store.put("x/broken.parquet", "not parquet at all");
-    expect(await profileFile(store, "x/broken.parquet", 18, "broken.parquet")).toEqual({ format: "parquet" });
+    expect(await profileFile(store, "x/broken.parquet", 18, "broken.parquet")).toEqual({
+      format: "parquet",
+    });
   });
 
   test("CSV is left for the browser to measure", async () => {

@@ -1,6 +1,6 @@
 import { IdentityError, XrpcError } from "@igloo/platform";
 import { SpacesError } from "@igloo/spaces";
-import { ReadOnlyError, StorageError } from "@igloo/storage";
+import { InvalidKeyError, ReadOnlyError, StorageError } from "@igloo/storage";
 import type { Context } from "hono";
 import { ApiError } from "../errors.ts";
 import { describe } from "../util.ts";
@@ -11,6 +11,7 @@ export function toApiError(error: unknown): ApiError {
   if (error instanceof ReadOnlyError) {
     return new ApiError(409, "ReadOnly", "This instance only reads its bucket");
   }
+  if (error instanceof InvalidKeyError) return new ApiError(400, "InvalidRequest", error.message);
   if (error instanceof StorageError) return new ApiError(502, "StorageFailed", error.message);
   if (error instanceof SpacesError) {
     return error.error === "SpacePolicyMismatch"
