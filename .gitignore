@@ -17,3 +17,6 @@ instance/web/build/
 
 # Rust workspace
 target/
+
+# The instance in development
+instance/.data/

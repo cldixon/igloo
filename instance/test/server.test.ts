@@ -200,7 +200,8 @@ test("a bucket it can only read: a pipeline stores the files, the instance publi
     const { files: linked } = (await res.json()) as { files: { url: string }[] };
     expect(await (await fetch(linked[0]!.url)).text()).toBe("x\n1\n");
     const result = await maya.post<SelfTestResult>("/instance/self-test");
-    expect(result.checks.find((c) => c.name === "gate-refuses-strangers")!.status).toBe("pass");
+    const status = (name: string) => result.checks.find((c) => c.name === name)!.status;
+    expect(status("gate-refuses-strangers")).toBe("pass");
   } finally {
     await server.remove();
   }

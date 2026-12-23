@@ -21,6 +21,7 @@ import type {
 import {
   askGate,
   Browser,
+  freePort,
   refusal,
   SETUP_CODE,
   startInstance,
@@ -47,10 +48,16 @@ const PARQUET = new Uint8Array(
 );
 
 beforeAll(async () => {
-  [network, s3] = await Promise.all([startTestNetwork(), startS3Server()]);
+  const port = String(await freePort());
+  const corsAllowOrigin = `http://127.0.0.1:${port}`;
+  [network, s3] = await Promise.all([startTestNetwork(), startS3Server({ corsAllowOrigin })]);
   owner = network.owner;
   bucket = await s3.createBucket(owner.did);
-  server = await startInstance(network, bucket.env);
+  server = await startInstance(network, {
+    ...bucket.env,
+    PORT: port,
+    IGLOO_PUBLIC_URL: corsAllowOrigin,
+  });
   maya = new Browser(server.url);
 }, 120_000);
 afterAll(async () => {
@@ -110,11 +117,11 @@ test("another site can't act with the owner's cookie", async () => {
 
 test("the self-test passes", async () => {
   const result = await maya.post<SelfTestResult>("/instance/self-test");
-  const failed = result.checks.filter((c) => c.status === "fail");
-  // The local S3 server allows no browser origins, which the check rightly notices.
-  expect(failed.map((c) => c.name)).toEqual(["browser-uploads"]);
+  expect(result.checks.filter((c) => c.status === "fail")).toEqual([]);
+  expect(result.ok).toBe(true);
   const passed = result.checks.filter((c) => c.status === "pass").map((c) => c.name);
   expect(passed).toContain("gate-refuses-strangers");
+  expect(passed).toContain("browser-uploads");
   // It cleans up after itself.
   const { objects } = await (await bucket.storage.listerForOwner(owner.did))!.list("");
   expect(objects).toEqual([]);

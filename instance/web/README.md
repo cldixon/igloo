@@ -1,8 +1,8 @@
 # @igloo/instance-web
 
-The instance's web UI: a client-rendered SvelteKit SPA served by Workers Static Assets, built from the shared design system in `packages/ui`.
+The instance's pages: a client-rendered SvelteKit app that `instance/src/static.ts` serves from `build/`, made from the shared design system in `packages/ui`.
 
-- `/` and `/<data dir>`: the public index and data dir pages (`?view=classic`, `?tab=`).
-- `/admin`: sign-in (or claiming a new instance with its setup code) and the data dirs list; `/admin/new` and `/admin/d/<name>` for files, details and publishing; `/admin/settings`.
+- `/` and `/d/<slug>`: the public datasets, for anyone.
+- `/admin`: the owner's console. For now only signing in, claiming and a list.
 
-Run it with `bun run dev` in `instance/` (Worker on :8787, this UI on :5173). See the repository README.
+The routes it calls, and what is still to be built, are in [`../docs/console-api.md`](../docs/console-api.md). Run it with `bun run dev` in `instance/`.

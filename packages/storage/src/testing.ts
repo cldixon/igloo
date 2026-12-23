@@ -38,8 +38,13 @@ export interface TestS3Server {
   stop(): Promise<void>;
 }
 
-/** Start an empty server on a free port. Call stop() in afterAll. */
-export async function startS3Server(): Promise<TestS3Server> {
+/**
+ * Start an empty server on a free port. Call stop() in afterAll.
+ * `corsAllowOrigin`: a site whose pages may use signed links; none by default.
+ */
+export async function startS3Server({
+  corsAllowOrigin,
+}: { corsAllowOrigin?: string } = {}): Promise<TestS3Server> {
   const binary = findBinary();
   const root = await mkdtemp(join(tmpdir(), "igloo-s3-"));
   const [data, meta, iam] = ["data", "meta", "iam"].map((dir) => join(root, dir));
@@ -50,6 +55,7 @@ export async function startS3Server(): Promise<TestS3Server> {
     PATH: process.env.PATH,
     ROOT_ACCESS_KEY: admin.accessKeyId,
     ROOT_SECRET_KEY: admin.secretAccessKey,
+    ...(corsAllowOrigin && { VGW_CORS_ALLOW_ORIGIN: corsAllowOrigin }),
   };
 
   const port = await freePort();
