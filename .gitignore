@@ -20,3 +20,8 @@ target/
 
 # The instance in development
 instance/.data/
+# Python package: the built extension and caches
+__pycache__/
+.pytest_cache/
+crates/igloo-python/python/igloo/*.so
+crates/igloo-python/python/igloo/*.pyd

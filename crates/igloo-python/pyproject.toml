@@ -1,0 +1,43 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "igloo-data"
+description = "Load datasets by name from people's own storage, verified, as Arrow tables"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dynamic = ["version"]
+dependencies = ["pyarrow>=16"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering",
+  "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+duckdb = ["duckdb>=1.1"]
+pandas = ["pandas>=2"]
+polars = ["polars>=1.3"]
+
+[project.urls]
+Repository = "https://github.com/cldixon/igloo"
+
+[dependency-groups]
+test = ["duckdb", "maturin>=1.9,<2", "pandas", "polars", "pytest"]
+
+[tool.maturin]
+module-name = "igloo._igloo"
+python-source = "python"
+include = [{ path = "python/igloo/py.typed", format = ["sdist", "wheel"] }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
