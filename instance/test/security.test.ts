@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConsole } from "../src/api/console.ts";
 import { clientOf } from "../src/client.ts";
+import type { InstanceDetail } from "../src/shared/types.ts";
 import { contentSecurityPolicy, staticFiles } from "../src/static.ts";
 import {
   askGate,
@@ -327,6 +328,17 @@ test("a new IGLOO_SECRET signs the instance out of the account, and signing in a
   expect(await refusal(publish())).toBe("409 SignedOut");
   expect(await maya.signIn(network.owner)).toBe("/admin");
   expect(await refusal(publish())).toBe("allowed");
+}, 30_000);
+
+test("making the bucket public warns about the private datasets in it", async () => {
+  const warning = async () =>
+    (await maya.get<InstanceDetail>("/instance")).warnings.find((w) => w.code === "public-bucket");
+  expect(await warning()).toBeUndefined();
+  await server.stop();
+  server = await server.restart({ IGLOO_S3_PUBLIC_URL: "https://files.example.com" });
+  expect((await warning())!.message).toContain("1 private dataset");
+  await server.stop();
+  server = await server.restart({ IGLOO_S3_PUBLIC_URL: "" });
 }, 30_000);
 
 test("the log never has a credential, a token, a link or a key in it", async () => {

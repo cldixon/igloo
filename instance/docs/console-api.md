@@ -108,7 +108,9 @@ What to accept before the first publish on a shared instance (multi mode). `text
 
 ### `POST /api/auth/login` `{ handle, setupCode? }` → `{ "url": "https://…" }`
 
-Send the browser to `url`. `handle` may be a handle or a DID. `setupCode` is needed only while `claimed` is false. Errors: `403 WrongSetupCode`; `429 TooManyAttempts` (ten wrong codes in ten minutes); `400 SignInFailed`.
+Send the browser to `url`. `handle` may be a handle or a DID, never an address. `setupCode` is needed only while `claimed` is false. Errors: `403 WrongSetupCode`; `429 TooManyAttempts` (ten wrong codes, or twenty sign-ins started, from one address in ten minutes); `400 SignInFailed`.
+
+The answer also sets a short-lived cookie, and the sign-in finishes only in the browser that has it. Anything that drives a sign-in from outside a browser, a test for example, must send that cookie to `/oauth/callback`.
 
 The person comes back to `/admin`, or to `/admin?error=` with:
 
@@ -202,7 +204,7 @@ Fill the database again from the account's records and the bucket's manifests. D
 
 ### `GET /api/gate-log?dataset=&cursor=&limit=` → `{ "entries": GateLogEntry[], "cursor"? }`
 
-Who asked for what, newest first: 100 entries unless `limit` (up to 500) says otherwise. Pass `cursor` back for the next page. The last 10,000 are kept for each account.
+Who asked for what, newest first: 100 entries unless `limit` (up to 500) says otherwise. Pass `cursor` back for the next page. For each account the last 10,000 with a known reader are kept, and the last 10,000 without one, so strangers' noise can't push out who read what.
 
 ```json
 {
@@ -369,6 +371,8 @@ Errors: `413 FileTooLarge` and `413 QuotaExceeded` in multi mode.
 
 `:id` is the file's `id`. `parts` for an upload in parts, all of them. Answers when the file is `ready` or `failed`, or after five seconds with `processing`. Asking again is fine. Errors: `400 NotUploaded` (the bucket doesn't have all of it); `400 IncompleteUpload`; `400 WrongSize`; `404 NoSuchUpload`.
 
+`409 KeyTaken`: the bucket already has something else where this file would go, and couldn't confirm that it is the same file. Nothing is overwritten. The same error can come from `POST …/draft/uploads`, which also refuses more than 50,000 parts in one request.
+
 ### `GET /api/bucket?prefix=&cursor=` → `{ "objects": BucketObject[], "cursor"? }` **U**
 
 What is in the bucket, to choose from: `{ key, size, lastModified? }`. Igloo's own files are left out, so a page can be short or empty and still have a `cursor`.
@@ -434,3 +438,7 @@ Deletes everything the account stored here, its datasets and tokens in this data
 ## Not under `/api`
 
 `GET /healthz` → `{ "ok": true }`. `GET /oauth/client-metadata.json`, `GET /oauth/jwks.json` and `GET /oauth/callback` are for the account's server.
+
+## What pages may load
+
+The server sends a Content-Security-Policy with every page. Scripts come only from the console itself, and from `cdn.jsdelivr.net` for DuckDB; the one inline script allowed is SvelteKit's own start-up script, by its hash. Images come from the console, `data:` and `cdn.bsky.app`. Requests may go to any `https:` address, because signed links point to the owner's bucket. A page that needs anything else needs a change to `contentSecurityPolicy` in `instance/src/static.ts`.

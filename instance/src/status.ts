@@ -130,9 +130,15 @@ async function warnings(inst: Instance, owner: string): Promise<Warning[]> {
     });
   }
   if (publicUrl) {
+    const exposed = (await listDatasets(inst.db, owner)).filter(
+      (row) => row.private && row.state !== "draft",
+    ).length;
     list.push({
       code: "public-bucket",
-      message: "Your bucket is public, so you can't publish private datasets from this instance.",
+      message:
+        exposed > 0
+          ? `Your bucket is public (IGLOO_S3_PUBLIC_URL), and files of ${exposed} private ${exposed === 1 ? "dataset are" : "datasets are"} in it. Anyone who learns a file's address can read it. Move them to a private bucket.`
+          : "Your bucket is public, so you can't publish private datasets from this instance.",
     });
   } else {
     const { pds } = await inst.identity.resolve(owner).catch(() => ({ pds: null }));
