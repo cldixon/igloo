@@ -26,7 +26,7 @@
     "@internationalized/date": "^3.8.1",
     "@lucide/svelte": "^1.55.0",
     "bits-ui": "^2.19.5",
-    "marked": "^15.0.0"
+    "markdown-it": "^15"
   },
   "peerDependencies": {
     "svelte": "^5.51.0"

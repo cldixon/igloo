@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderMarkdown } from "./markdown.js";
+import { MAX_MARKDOWN_BYTES, renderMarkdown } from "./markdown.js";
 
 describe("renderMarkdown", () => {
   test("renders markdown", () => {
@@ -10,7 +10,7 @@ describe("renderMarkdown", () => {
     const html = renderMarkdown("<script>alert(1)</script>\n\nok <img src=x onerror=alert(1)>");
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<img src=x");
-    expect(html).toContain("&#60;script&#62;");
+    expect(html).toContain("&lt;script&gt;");
   });
 
   test("only http(s), mailto and in-page links survive", () => {
@@ -44,5 +44,83 @@ describe("renderMarkdown", () => {
     expect(html).toContain(">chart</a>");
     expect(html).toContain(">image</a>");
     expect(html).not.toContain("data:image");
+  });
+});
+
+describe("hostile READMEs", () => {
+  const fill = (s: string) => s.repeat(Math.ceil(MAX_MARKDOWN_BYTES / s.length)).slice(0, 49_999);
+  const lines = (n: number, line: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => line(i)).join("\n");
+
+  // Each of these made some Markdown parser take seconds, or fail.
+  const inputs: Record<string, string> = Object.fromEntries(
+    [
+      ..."[]*_`<&\\~|(!",
+      "[a](",
+      "![",
+      "](",
+      "[a][",
+      "*a ",
+      "**a_",
+      "*a_ ",
+      "***a ",
+      "`a``",
+      "> ",
+      "- ",
+      "1. ",
+      "> - ",
+      "<!--",
+      "<a ",
+      "<x@y>",
+      "[a]: b\n",
+      '[a](b "',
+      "~~~",
+      "```\n",
+      "\n",
+      "\t",
+      "https://",
+      "http://a.b/http://a.b/",
+    ].map((s) => [JSON.stringify(s), fill(s)]),
+  );
+  inputs["brackets that close"] = "[".repeat(24_999) + "]".repeat(24_999);
+  inputs["emphasis that closes"] = "*a".repeat(12_000) + "b*".repeat(12_000);
+  inputs["backticks of every length"] = lines(300, (i) => "`".repeat(i + 1));
+  inputs["lists in lists"] = lines(300, (i) => " ".repeat(i) + "- a");
+  inputs["quotes in quotes, again and again"] = `${"> ".repeat(50)}a\n`.repeat(490);
+  inputs["a wide table"] =
+    `|${"a|".repeat(8000)}\n|${"-|".repeat(8000)}\n${"|a\n".repeat(5000)}`.slice(0, 49_999);
+  inputs["many references"] = lines(2000, (i) => `[a${i}]: b`) + "\n\n" + "[a1] ".repeat(3000);
+  inputs["far too long"] = "[a](".repeat(1_000_000);
+
+  for (const [name, input] of Object.entries(inputs)) {
+    test(`answers soon: ${name}`, () => {
+      const start = performance.now();
+      const html = renderMarkdown(input);
+      expect(performance.now() - start).toBeLessThan(900);
+      expect(html).not.toMatch(/<(img|script|!--)|<a (?!href="(https?:|mailto:))/);
+    });
+  }
+
+  test("what is too long is shown whole, as text", () => {
+    const html = renderMarkdown("<b>é</b>".repeat(MAX_MARKDOWN_BYTES / 8));
+    expect(html).toStartWith("<pre");
+    expect(html).not.toContain("<b>");
+  });
+
+  test("a hostile README doesn't affect the next one", () => {
+    renderMarkdown(fill("**a_"));
+    expect(renderMarkdown("*hi*")).toBe("<p><em>hi</em></p>\n");
+  });
+
+  test("addresses in disguise are dropped", () => {
+    const html = renderMarkdown(
+      "[a](java&#115;cript:x) [b](JaVaScRiPt:x) [c](\\\\\\\\evil.test) [d](data:text/html,x) [e][r] <vbscript:x> [f](<java\tscript:x>)\n\n[r]: javascript:x",
+    );
+    expect(html).not.toContain("<a");
+  });
+
+  test("titles and addresses can't leave their attributes", () => {
+    const html = renderMarkdown(`[a](https://a.test/"onclick="x '"onmouseover="x')`);
+    expect(html).not.toMatch(/"\s*on/);
   });
 });

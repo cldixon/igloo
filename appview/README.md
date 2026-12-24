@@ -48,6 +48,6 @@ The index can be rebuilt from the network. The moderation tables (`publishers`, 
 - The public sees only what `src/queries.ts` returns, and it reads only the `visible_*` views. Pages, API and MCP all go through it.
 - Only `src/moderation.ts` writes decisions. Indexing never does, so no rebuild can undo one.
 - What is indexed always comes from the owner's PDS. Hints, from `notifyRecord` or Jetstream, only say where to look.
-- READMEs are formatted only in the reader's browser. Some Markdown takes minutes to parse, which on the server would stop the site.
+- READMEs are formatted only in the reader's browser. Hostile Markdown can take a few hundred milliseconds, which on the server would hold up everyone.
 - Text from records is untrusted: rendered as text, and in MCP answers kept in a marked block.
 - Images in READMEs become links. Avatars are the exception: they load from Bluesky's CDN, at an address built here from the owner's DID and the blob's hash.

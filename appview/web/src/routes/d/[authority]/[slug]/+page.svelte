@@ -136,8 +136,8 @@
 
   {#if current === "readme"}
     {#if data.record.readme}
-      <!-- Some Markdown takes minutes to parse, or can't be. On the server that would stop
-        the whole site, so there it stays text, and only a reader's own browser formats it. -->
+      <!-- Hostile Markdown can take a few hundred milliseconds. On the server that would hold up
+        everyone, so there it stays text, and only a reader's own browser formats it. -->
       {#if inBrowser}
         <svelte:boundary>
           <Markdown text={data.record.readme} />
