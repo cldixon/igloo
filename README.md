@@ -29,8 +29,8 @@ Private datasets are shared by handle, through AT Protocol Spaces.
 ## Status
 
 **Being rebuilt; not released yet.** The instance, main site and tools work together in tests on one
-machine. The container images build and run. Nothing is on PyPI or ghcr.io yet, the console's pages are
-being finished, and the new version hasn't been deployed. An older prototype runs at
+machine. The container images build and run. Nothing is on PyPI or ghcr.io yet, and the new version isn't
+in production. An older prototype runs at
 [igloo.cldixon.dev](https://igloo.cldixon.dev). Record names (`dev.cldixon.igloo.*`) may still change.
 
 ## Read on

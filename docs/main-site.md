@@ -23,9 +23,8 @@ its workings are in [`appview/README.md`](../appview/README.md).
 The rest are in [`appview/README.md`](../appview/README.md#settings). Without `IGLOO_ADMIN_DIDS` nobody
 can approve a publisher, so nothing is ever listed.
 
-Don't change `IGLOO_SECRET` casually: for now it breaks signing in, admins included. The [way
-out](updates-and-backups.md#replace-igloo_secret) is the same as for an instance, with the file
-`/data/main-site.sqlite`. Never start over with an empty disk here.
+Changing `IGLOO_SECRET` only means that the site makes a new signing key; a line in the log says so.
+Never start over with an empty disk here.
 
 ## Looking after it
 
@@ -62,12 +61,8 @@ site could become expensive. So:
   server restarts. The admin pages say so in red.
 - It logs how much it received every few minutes.
 
-The older `/subscribe` address sends every account's changes whatever you ask for: about 14 GB a month,
-none of it Igloo's. Use the newer one. Until the code's own default is changed, set it:
-
-```
-IGLOO_JETSTREAM_URL=wss://jetstream2.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents
-```
+Leave `IGLOO_JETSTREAM_URL` alone. The older `/subscribe` address sends every account's changes whatever
+you ask for: about 14 GB a month, none of it Igloo's.
 
 After turning it on, look at the log after ten minutes and at Railway's network graph the next day.
 Leaving it off loses little: data published from an instance is still announced at once.

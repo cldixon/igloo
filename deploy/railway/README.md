@@ -41,19 +41,23 @@ Needs Railway's CLI, 5.42.1 or later, and `npm install railway` somewhere the fi
 
 For each service: New, GitHub Repo, `cldixon/igloo`, then
 
-| Setting          | Value                                                                               |
-| ---------------- | ----------------------------------------------------------------------------------- |
-| Branch           | the one to run                                                                      |
-| Root directory   | leave empty: the build needs the whole repository                                   |
-| Dockerfile path  | from the table above. Or set the variable `RAILWAY_DOCKERFILE_PATH` to it           |
-| Watch paths      | `deploy/<service>/**`, `packages/**`, `bun.lock`, and `instance/**` or `appview/**` |
-| Volume           | mounted at `/data`; 1 GB is plenty                                                  |
-| Health check     | the path from the table above, 60 seconds                                           |
-| Restart policy   | on failure, 10 times                                                                |
-| Replicas         | 1. SQLite and the disk both allow only one                                          |
-| Serverless/sleep | off                                                                                 |
-| Start command    | leave empty                                                                         |
-| Networking       | Generate Domain, port 8080                                                          |
+| Setting          | Value                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| Branch           | the one to run                                                                       |
+| Root directory   | leave empty: the build needs the whole repository                                    |
+| Dockerfile path  | from the table above, **and** the variable `RAILWAY_DOCKERFILE_PATH` set to the same |
+| Watch paths      | `deploy/<service>/**`, `packages/**`, `bun.lock`, and `instance/**` or `appview/**`  |
+| Volume           | mounted at `/data`; 1 GB is plenty                                                   |
+| Health check     | the path from the table above, 60 seconds                                            |
+| Restart policy   | on failure, 10 times                                                                 |
+| Replicas         | 1. SQLite and the disk both allow only one                                           |
+| Serverless/sleep | off                                                                                  |
+| Start command    | leave empty                                                                          |
+| Networking       | Generate Domain, port 8080                                                           |
+
+**Set the Dockerfile path in both places.** On a real deploy the variable alone left one service on
+Railway's default builder, and its build failed. In the service's settings, choose the Dockerfile builder
+under Build and type the path there. The build log says which builder ran.
 
 The containers start as root only to take over the disk, which Railway hands out owned by root, and
 then become an ordinary user. `RAILWAY_RUN_UID` isn't needed.

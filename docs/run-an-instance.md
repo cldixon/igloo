@@ -4,9 +4,8 @@ To publish datasets you run an **instance**: one small container next to a stora
 stay in your bucket. The names and descriptions live in your AT Protocol account. Nobody else hosts
 either.
 
-> **Being built.** The server, the API and the command line work and are tested. The console's pages
-> for uploading, sharing and making tokens are still being finished, and none of this has been through
-> a full setup on a live deployment yet.
+> **Before the first release.** The server, the console and the command line work together in tests on one
+> machine. There are no released images or downloads yet, so Railway has to build from this repository.
 
 ## You need
 
@@ -87,8 +86,8 @@ second instance, with its own bucket, for those.
 In the console: make a dataset, choose public or private, add files, describe it, publish. The files go
 straight from your browser to the bucket.
 
-**Public or private is fixed at the first publish.** And a published version never changes: publishing
-again makes the next one.
+**Public or private is fixed at the first publish.** To change it, unpublish and publish again. A
+published version never changes: publishing again makes the next one.
 
 ### From the command line
 
@@ -146,7 +145,8 @@ jobs:
       - run: igloo publish out --as lab.edu/usbr --note "Run $GITHUB_RUN_NUMBER"
 ```
 
-If nothing changed, no new version is made. _This works from the first release on, and hasn't been run
+The version has to be one that [was released](https://github.com/cldixon/igloo/releases). If nothing
+changed, no new version is made. _This works from the first release on, and hasn't been run
 in GitHub Actions yet._
 
 ## Share a private dataset

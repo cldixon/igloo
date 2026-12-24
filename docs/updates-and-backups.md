@@ -79,23 +79,8 @@ old key stops at once and Railway restarts the services that use it.
 Only if it leaked. It encrypts your sign-in on the disk, and nothing else uses it: published data,
 tokens and browser sessions don't depend on it.
 
-> **Today, changing it breaks signing in** until you also remove what the old one encrypted, because the
-> instance can't read its own signing key any more. A fix is planned.
-
 1. If it may have leaked together with the disk, first sign out everywhere, or revoke the instance's
    access at your account's server.
-2. Change the variable and restart.
-3. Remove the old encrypted values, then restart once more. With Compose:
-
-   ```sh
-   docker compose exec instance bun -e '
-     const { Database } = require("bun:sqlite");
-     const db = new Database("/data/igloo.sqlite");
-     db.run("DELETE FROM settings WHERE key = ?", ["oauth_signing_jwk"]);
-     db.run("DELETE FROM oauth_sessions");'
-   docker compose restart instance
-   ```
-
-   On Railway, run the `bun -e` part in a shell on the service (`railway ssh`).
-
-4. Sign in again. Until you do, nothing can be published.
+2. Change the variable and restart. The instance can't read its old signing key any more, so it makes a
+   new one and says so in the log.
+3. Sign in again. Until you do, nothing can be published.

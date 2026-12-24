@@ -108,7 +108,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # First install the igloo command: https://github.com/cldixon/igloo
       - run: igloo publish ./data --as ${nameOf(status.account!)}/${dataset}
         env:

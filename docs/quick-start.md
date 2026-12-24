@@ -66,20 +66,20 @@ igloo login you.example.com      # opens your browser
 igloo get lab.edu/drafts
 ```
 
-Only the `igloo` command can read private datasets so far; Python and the MCP server don't use the sign-in
-yet. "Not found, or you do not have access" is one message on purpose:
-Igloo doesn't tell strangers which private datasets exist.
+Python and the MCP server use the same sign-in, so `igloo.load("lab.edu/drafts")` then works too. "Not
+found, or you do not have access" is one message on purpose: Igloo doesn't tell strangers which private
+datasets exist.
 
 ## With an AI agent
 
-`igloo mcp` is a local [MCP](https://modelcontextprotocol.io) server that can find, read and query
-public datasets:
+`igloo mcp` is a local [MCP](https://modelcontextprotocol.io) server that can find, preview and download
+datasets, private ones included once you have signed in:
 
 ```sh
 claude mcp add igloo -- igloo mcp
 ```
 
-More in [its README](../crates/igloo-mcp/README.md).
+The separate `igloo-mcp` program, in the same download, can also run SQL on them. More in [its README](../crates/igloo-mcp/README.md).
 
 ## From source
 

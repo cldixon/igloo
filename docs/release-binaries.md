@@ -7,8 +7,13 @@ Actions yet. The same tag also builds the Python wheels, and
 
 ## What is released
 
-One archive per platform. Each holds `igloo`, `igloo-mcp` (which `igloo mcp` looks for next to
-itself), the README and the licence.
+One archive per platform. Each holds two programs, the README and the licence:
+
+- `igloo`, the command. Its `igloo mcp` is an MCP server without the `query` tool.
+- `igloo-mcp`, the same MCP server with `query`. Its SQL engine makes it more than twice the size.
+
+They are **two separate cargo builds**, `-p igloo-cli` and then `-p igloo-mcp`. Built with one command,
+cargo gives the code they share the features of both, and `igloo` has the SQL engine in it too.
 
 | Target                       | Runner             | Built with                               | Archive                              |
 | ---------------------------- | ------------------ | ---------------------------------------- | ------------------------------------ |
@@ -33,7 +38,7 @@ Before tagging, set the same version in `Cargo.toml`, `instance/package.json` an
 
 The workflow starts on a tag `v*`, checks that it matches the version, and then:
 
-1. **Builds** the table above, runs `igloo --version` (except for macOS on Intel, which the runner may
+1. **Builds** both programs for each row of the table, runs `igloo --version` (except for macOS on Intel, which the runner may
    not be able to run) and packs the archives.
 2. **Drafts a GitHub release** with the archives, `SHA256SUMS` and its signature,
    `SHA256SUMS.sigstore.json`. A person publishes it. Instances announce an update once it is published.

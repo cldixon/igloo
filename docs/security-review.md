@@ -52,11 +52,11 @@ All B unless marked.
 
 ## Open
 
-| Severity | Finding                                                                                                                                                                                                                               | What to do                                              |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Medium   | **The terms are a draft.** No lawyer has read them.                                                                                                                                                                                   | Have them read before uploads are turned on for others. |
-| Low      | Private files stay readable by address if the bucket is made public later. The console warns; it can't undo it.                                                                                                                       | Move them to a private bucket.                          |
-| Low      | A slow PDS can delay the main site's queue: four workers, no limit for all callers together. Nothing is lost.                                                                                                                         | Limit the time per host if it happens.                  |
+| Severity | Finding                                                                                                                                                                                                                    | What to do                                              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Medium   | **The terms are a draft.** No lawyer has read them.                                                                                                                                                                        | Have them read before uploads are turned on for others. |
+| Low      | Private files stay readable by address if the bucket is made public later. The console warns; it can't undo it.                                                                                                            | Move them to a private bucket.                          |
+| Low      | A slow PDS can delay the main site's queue: four workers, no limit for all callers together. Nothing is lost.                                                                                                              | Limit the time per host if it happens.                  |
 | Low      | Advisories remain in development tools (the local test PDS, esbuild) and one in zod 3, which the AT Protocol libraries still need. The zod one concerns large collections; what those libraries parse is capped at 12 MiB. | Update when they do.                                    |
 
 ## Accepted

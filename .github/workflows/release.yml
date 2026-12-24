@@ -88,7 +88,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -qq musl-tools
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET"
-      - run: cargo build --release --locked --target "$TARGET" -p igloo-cli -p igloo-mcp
+      # One at a time. Built together, cargo gives `igloo` the SQL engine of `igloo-mcp` too,
+      # which more than doubles its size.
+      - run: cargo build --release --locked --target "$TARGET" -p igloo-cli
+      - run: cargo build --release --locked --target "$TARGET" -p igloo-mcp
       - if: matrix.runs
         run: '"target/$TARGET/release/igloo" --version'
       - run: |
