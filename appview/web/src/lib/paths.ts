@@ -12,6 +12,11 @@ export const reportPath = (did: string, slug?: string) =>
 export const searchPath = (params: Record<string, string>) =>
   `/search?${new URLSearchParams(params)}`;
 
+/** Formats the query panel can read. */
+export const QUERYABLE = ["parquet", "csv", "tsv", "json", "jsonl"];
+export const canQuery = (d: Pick<DatasetSummary, "latest">) =>
+  d.latest?.formats?.some((f) => QUERYABLE.includes(f)) ?? false;
+
 /** Props for DatasetRow. */
 export const row = (d: DatasetSummary, { withOwner = true } = {}) => ({
   name: d.name,
@@ -24,4 +29,6 @@ export const row = (d: DatasetSummary, { withOwner = true } = {}) => ({
   tagHref: (tag: string) => searchPath({ tag }),
   latest: d.latest,
   updatedAt: d.updatedAt,
+  filesHref: d.latest ? `${datasetPath(d)}?tab=files` : null,
+  queryHref: canQuery(d) ? `${datasetPath(d)}?tab=query` : null,
 });

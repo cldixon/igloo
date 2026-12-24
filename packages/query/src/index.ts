@@ -247,17 +247,21 @@ export function mountQueryPanel(
 
 /** Default styles for the panel; hosts can override with their own variables. */
 export const QUERY_PANEL_CSS = `
-.igloo-query { display: grid; gap: 8px; min-width: 0; }
-.igloo-query textarea { font: 0.82rem/1.5 var(--mono, ui-monospace, monospace); width: 100%; padding: 10px; border-radius: 6px; border: 1px solid var(--line, #ccc); background: var(--sunken, #f6f8fa); color: inherit; resize: vertical; }
-.igloo-query-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.igloo-query-bar button { font: inherit; font-size: 0.85rem; padding: 4px 14px; border-radius: 6px; border: 1px solid var(--line, #ccc); background: var(--surface, #fff); color: inherit; cursor: pointer; }
-.igloo-query-status { font: 0.8rem var(--mono, ui-monospace, monospace); color: var(--muted, #666); }
-.igloo-query-status.error { color: #c0392b; }
-.igloo-query-note { margin: 0; font-size: 0.85rem; color: var(--muted, #666); }
+.igloo-query { display: grid; gap: 14px; min-width: 0; padding: 20px; border-radius: var(--radius-card, 12px); background: var(--ground, #f6f8fa); color: var(--on-ground, inherit); }
+.igloo-query textarea { font: 0.875rem/1.6 var(--mono, ui-monospace, monospace); width: 100%; padding: 12px 14px; border-radius: 8px; border: 1px solid transparent; background: var(--panel, #fff); color: inherit; resize: vertical; }
+.igloo-query textarea:focus-visible { outline: 2px solid var(--ground-link, currentColor); outline-offset: 0; }
+.igloo-query-bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.igloo-query-bar button { font: inherit; font-size: 0.875rem; font-weight: 500; padding: 6px 18px; border-radius: 999px; border: 0; background: var(--brand, #222); color: var(--on-brand, #fff); cursor: pointer; }
+.igloo-query-bar button:disabled { opacity: 0.6; cursor: progress; }
+.igloo-query-bar button:focus-visible { outline: 2px solid var(--on-ground, currentColor); outline-offset: 2px; }
+.igloo-query-status { font: 0.8125rem var(--mono, ui-monospace, monospace); color: var(--on-ground-muted, #666); }
+.igloo-query-status.error { color: #ff8a80; }
+.igloo-query-note { margin: 0; font-size: 0.875rem; color: var(--on-ground-muted, #666); overflow-wrap: anywhere; }
 .igloo-query-output { overflow: auto; max-height: 28rem; }
-.igloo-query-output table { border-collapse: collapse; font: 0.78rem var(--mono, ui-monospace, monospace); }
-.igloo-query-output th, .igloo-query-output td { text-align: left; padding: 3px 10px 3px 0; white-space: nowrap; border-bottom: 1px solid var(--line, #ddd); }
-.igloo-query-output td.null { color: var(--muted, #999); }
+.igloo-query-output table { border-collapse: collapse; font: 0.8125rem var(--mono, ui-monospace, monospace); }
+.igloo-query-output th, .igloo-query-output td { text-align: left; padding: 6px 20px 6px 0; white-space: nowrap; border-bottom: 1px solid var(--panel, #ddd); }
+.igloo-query-output th { font-weight: 400; color: var(--on-ground-muted, #666); }
+.igloo-query-output td.null { color: var(--on-ground-muted, #999); }
 `;
 
 /** The format a file name implies, looking through compression suffixes (data.csv.gz → csv). */

@@ -2,10 +2,8 @@
   import type { Status } from "../types.js";
 
   /**
-   * The status slot: a lit igloo (published, online) or a dark one (draft,
-   * unreachable). For now a filled or hollow square plus a word; the visual
-   * pass swaps the mark for the igloo without touching any page. `compact`
-   * keeps the word for screen readers only.
+   * Published (a mint dot) or not (a hollow one), and the word
+   * for it. `compact` keeps the word for screen readers only.
    */
   let {
     status,
@@ -15,13 +13,15 @@
 </script>
 
 <span
-  class="inline-flex items-center gap-1.5 data whitespace-nowrap text-muted"
+  class="inline-flex items-center gap-1.5 data whitespace-nowrap {status === 'live'
+    ? 'text-fg'
+    : 'text-muted'}"
   data-status={status}
   title={compact ? label : undefined}
 >
   <span
     aria-hidden="true"
-    class="inline-block size-2 shrink-0 border {status === 'live'
+    class="inline-block size-2 shrink-0 rounded-full border {status === 'live'
       ? 'border-live bg-live'
       : status === 'dark'
         ? 'border-dark bg-transparent'

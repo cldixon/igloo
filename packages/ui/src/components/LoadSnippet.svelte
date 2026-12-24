@@ -5,14 +5,14 @@
   let { snippets }: { snippets: { label: string; code: string }[] } = $props();
 </script>
 
-<div class="grid gap-3">
+<div class="grid gap-4">
   {#each snippets as s (s.label)}
-    <div class="grid gap-1">
+    <div class="grid gap-2">
       <div class="flex items-baseline justify-between gap-3">
         <span class="eyebrow">{s.label}</span>
         <span class="text-meta"><CopyButton value={s.code} /></span>
       </div>
-      <pre class="overflow-x-auto bg-sunken p-3 data">{s.code}</pre>
+      <pre class="code-block wrap-anywhere whitespace-pre-wrap">{s.code}</pre>
     </div>
   {/each}
 </div>

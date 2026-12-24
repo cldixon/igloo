@@ -220,7 +220,7 @@ try {
   await step("anyone can see it", async () => {
     const visitor = await newPage();
     await visitor.goto(url);
-    await visitor.getByRole("link", { name: "river-levels" }).click();
+    await visitor.getByRole("link", { name: "River levels", exact: true }).click();
     await visitor.getByRole("heading", { name: "River levels", exact: true }).waitFor();
     await visitor.getByRole("heading", { name: "Levels", exact: true }).waitFor();
     await visitor.getByText('igloo.load("maya.test/river-levels")').waitFor();
@@ -231,7 +231,7 @@ try {
     await phone(visitor, "09-public-files");
     await visitor.getByRole("link", { name: /^Columns/ }).click();
     await visitor.getByRole("cell", { name: "depth" }).waitFor();
-    await visitor.getByRole("link", { name: "Query" }).click();
+    await visitor.getByRole("link", { name: "Query", exact: true }).click();
     await visitor.getByText("Results here are not verified").waitFor();
     if (online) {
       const sql = visitor.getByLabel("SQL query");
@@ -403,7 +403,7 @@ try {
     await visitor.goto(`${url}/d/drafts`);
     await visitor.getByText("Not found", { exact: true }).waitFor();
     await visitor.goto(url);
-    await visitor.getByRole("link", { name: "river-levels" }).waitFor();
+    await visitor.getByRole("link", { name: "River levels, daily", exact: true }).waitFor();
     check((await visitor.getByText("drafts").count()) === 0, "no private names on the front page");
     await visitor.context().close();
   });
@@ -445,7 +445,7 @@ try {
     check(!snippet.includes(secret), "no secret in the snippet");
     await shot(page, "20-token");
     await phone(page, "20-token");
-    await page.getByRole("link", { name: "General" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("link", { name: "Publishing tokens" }).click();
     await page.locator('[data-token="nightly export"]').waitFor();
     check(!(await page.content()).includes(secret), "the secret to be gone");
@@ -455,12 +455,12 @@ try {
   });
 
   await step("settings: name, bucket without its key, rebuild, access log", async () => {
-    await page.getByRole("link", { name: "General" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Rebuild now" }).waitFor();
     await page.getByLabel("Name", { exact: true }).fill("Maya's data");
     await page.getByLabel("Description").fill("River measurements.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("link", { name: "Maya's data" }).waitFor();
+    await page.getByTitle("Maya's data").waitFor();
     await page.getByRole("button", { name: "Rebuild now" }).click();
     await page.getByText(/1 dataset found/).waitFor();
     await shot(page, "21-settings");
@@ -637,7 +637,7 @@ try {
     await guest.getByRole("heading", { name: "Settings" }).waitFor();
     check((await guest.getByText("Publishing tokens").count()) === 0, "no tokens");
     await guest.goto(many);
-    await guest.getByRole("link", { name: "guests" }).waitFor();
+    await guest.getByRole("link", { name: "guests", exact: true }).waitFor();
   });
 
   check(problems.length === 0, `no trouble on the pages, but: ${problems.join("; ")}`);

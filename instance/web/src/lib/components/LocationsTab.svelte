@@ -104,8 +104,7 @@
     description="A copy in another bucket keeps the dataset available when this one isn't."
   >
     <p class="max-w-reading text-meta">First make the copy, with the igloo command:</p>
-    <pre
-      class="max-w-reading overflow-x-auto bg-sunken p-3 data">igloo mirror {name} --to s3://other-bucket/folder</pre>
+    <pre class="code-block max-w-reading">igloo mirror {name} --to s3://other-bucket/folder</pre>
     {#if !published}
       <p class="max-w-reading text-meta text-muted">
         Once the dataset is published, you can list the copy here.

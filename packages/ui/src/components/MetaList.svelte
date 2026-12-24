@@ -9,7 +9,7 @@
     <tbody>
       {#each rows as row (row.label)}
         <tr>
-          <th scope="row" class="w-36 font-normal text-muted">{row.label}</th>
+          <th scope="row" class="w-40 font-normal text-muted">{row.label}</th>
           <td class={row.mono ? "data break-all" : ""}>
             {#if row.href}<a href={row.href}>{row.value}</a>{:else}{row.value}{/if}
           </td>

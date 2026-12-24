@@ -9,6 +9,7 @@
     type LoadedManifest,
     type VersionTarget,
   } from "./files.ts";
+  import { QUERYABLE } from "./paths.ts";
 
   /**
    * The latest version's files, or a SQL panel over them. Both start from the
@@ -19,7 +20,6 @@
   const MAX_ROWS = 500;
   /** Each file becomes a table when the first query runs, so keep it to a few. */
   const MAX_TABLES = 25;
-  const QUERYABLE = ["parquet", "csv", "tsv", "json", "jsonl"];
 
   let loaded = $state<LoadedManifest | null>(null);
   let failure = $state<string | null>(null);

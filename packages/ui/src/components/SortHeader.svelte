@@ -20,7 +20,7 @@
   class={numeric ? "num" : ""}
   aria-sort={active ? (descending ? "descending" : "ascending") : "none"}
 >
-  <button type="button" class="font-semibold" {onclick}
+  <button type="button" class="uppercase hover:text-fg {active ? 'text-fg' : ''}" {onclick}
     >{label}{#if active}<span aria-hidden="true">{descending ? " ↓" : " ↑"}</span>{/if}</button
   >
 </th>

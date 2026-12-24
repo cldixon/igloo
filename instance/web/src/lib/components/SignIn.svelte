@@ -36,7 +36,7 @@
 
 <svelte:window onpageshow={(e) => e.persisted && (busy = false)} />
 
-<div class="grid gap-6">
+<div class="grid gap-8">
   <PageHeader
     title={claiming ? "Set up this instance" : "Sign in"}
     description={claiming

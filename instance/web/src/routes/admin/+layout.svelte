@@ -53,9 +53,7 @@
         This instance's permission to write to your account has ended. What you published is still
         there and still works.
         {#snippet actions()}
-          <button type="button" class="text-meta underline underline-offset-2" onclick={signInAgain}
-            >Sign in again</button
-          >
+          <button type="button" class="text-meta link" onclick={signInAgain}>Sign in again</button>
         {/snippet}
       </Notice>
     {/if}

@@ -36,6 +36,9 @@ export function duration(seconds: number): string {
   return seconds >= 60 && seconds % 60 === 0 ? one(seconds / 60, "minute") : one(seconds, "second");
 }
 
+/** Formats the query panel can read. */
+export const QUERYABLE = ["parquet", "csv", "tsv", "json", "jsonl"];
+
 export const nameOf = (account: { did: string; handle?: string }) => account.handle ?? account.did;
 
 /** Whether the signed-in account can prepare and publish versions in this console. */

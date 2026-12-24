@@ -6,8 +6,10 @@
     $props();
 </script>
 
-<div class="grid justify-items-start gap-2 border border-dashed border-line px-5 py-8">
-  <p class="font-semibold">{title}</p>
+<div
+  class="grid justify-items-start gap-2 rounded-card border border-dashed border-edge px-6 py-10"
+>
+  <p class="text-title font-semibold">{title}</p>
   {#if children}<div class="max-w-reading text-meta text-muted">{@render children()}</div>{/if}
-  {#if action}<div class="pt-1">{@render action()}</div>{/if}
+  {#if action}<div class="pt-2">{@render action()}</div>{/if}
 </div>

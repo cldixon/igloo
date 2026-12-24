@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EmptyState, hostOf } from "@igloo/ui";
+  import { Button, EmptyState, PageHeader, hostOf } from "@igloo/ui";
   import { ownerPath } from "$lib/paths.ts";
 
   let { data } = $props();
@@ -7,37 +7,37 @@
 
 <svelte:head><title>Instances · igloo</title></svelte:head>
 
-<div class="grid gap-6">
-  <div class="grid gap-2">
-    <h1 class="text-page font-semibold">Instances</h1>
-    <p class="max-w-reading text-muted">
-      An instance is an owner's own server: it publishes their datasets and hands out their files.
-      These belong to people with datasets on this site.
-    </p>
-  </div>
+<div class="grid gap-8">
+  <PageHeader
+    title="Instances"
+    description="An instance is an owner's own server, their igloo. It publishes their datasets and hands out the files. These belong to people with datasets on this site."
+  >
+    {#snippet actions()}<Button href="/deploy">Run your own</Button>{/snippet}
+  </PageHeader>
   {#if data.instances.length === 0}
     <EmptyState title="No instances yet">
-      {#snippet action()}<a href="/deploy">Run one</a>{/snippet}
+      {#snippet action()}<Button href="/deploy">Run one</Button>{/snippet}
     </EmptyState>
   {:else}
-    <div class="table-scroll">
-      <table class="table">
-        <thead>
-          <tr><th scope="col">instance</th><th scope="col">owner</th><th scope="col">about</th></tr>
-        </thead>
-        <tbody>
-          {#each data.instances as i (`${i.did} ${i.url}`)}
-            <tr>
-              <td class="min-w-40">
-                <a href={i.url} rel="nofollow noopener">{i.name}</a>
-                <div class="data text-muted">{hostOf(i.url)}</div>
-              </td>
-              <td class="break-all"><a href={ownerPath(i)}>{i.handle ?? i.did}</a></td>
-              <td class="max-w-sm">{i.description ?? ""}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <ul class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      {#each data.instances as i (`${i.did} ${i.url}`)}
+        <li class="card grid content-start gap-3">
+          <div class="grid gap-0.5">
+            <a
+              href={i.url}
+              rel="nofollow noopener"
+              class="text-title font-semibold break-words text-fg no-underline hover:underline"
+              >{i.name}</a
+            >
+            <span class="data break-all text-link">{hostOf(i.url)}</span>
+          </div>
+          {#if i.description}<p class="text-meta break-words text-muted">{i.description}</p>{/if}
+          <p class="text-meta break-all">
+            <span class="text-muted">Run by</span>
+            <a href={ownerPath(i)}>{i.handle ?? i.did}</a>
+          </p>
+        </li>
+      {/each}
+    </ul>
   {/if}
 </div>

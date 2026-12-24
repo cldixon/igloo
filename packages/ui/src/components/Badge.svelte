@@ -6,7 +6,7 @@
 </script>
 
 <span
-  class="inline-block border px-1.5 align-baseline data leading-tight whitespace-nowrap {strong
-    ? 'border-line text-fg'
-    : 'border-line-soft text-muted'}">{@render children()}</span
+  class="inline-block rounded-full px-2.5 py-1 align-baseline font-mono text-label leading-none max-w-full truncate {strong
+    ? 'bg-fg text-bg'
+    : 'bg-sunken text-fg'}">{@render children()}</span
 >

@@ -1,99 +1,116 @@
 /*
- * igloo design tokens and base styles, shared by every instance, the AppView
- * and (later) the docs site. Import it after Tailwind:
+ * igloo design tokens and base styles, shared by every instance and the main
+ * site. Import it after Tailwind:
  *
  *   @import "tailwindcss";
  *   @import "@igloo/ui/igloo.css";
  *
- * Pass 1 is structure only: black on white, system fonts, hairlines, no
- * accent color. Every color and font goes through a token here, so pass 2
- * (the visual direction) changes this file, not the components.
+ * The palette is Borealis (navy and mint), from the Igloo file in Paper. The
+ * main site and every instance share it. Every color and font goes through a
+ * token here, so a page never names one.
  */
+
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
 
 /* Let Tailwind see the classes used inside the shared components. */
 @source "./components";
 
-/* --- Raw tokens ------------------------------------------------------------ */
+/* --- Palette: the only raw colors ------------------------------------------ */
+
+:root {
+  --page: #fff;
+  --ink: #061a3a;
+  --ink-muted: #4d6178;
+  --rule: #dce6ee;
+  --tile: #f1f6fa;
+  --ground: #062a66;
+  --panel: #0f3a7a;
+  --on-ground: #f4f8fb;
+  --on-ground-muted: #9fb3c8;
+  --brand: #34d6a6;
+  --on-brand: #062a66;
+  --page-link: #1450b4;
+  --ground-link: #34d6a6;
+  --accent: #7fc4f2;
+  /* Bars, steps and the aurora, between the brand color and the accent. */
+  --second: #3b9be0;
+  --aurora: linear-gradient(80deg, #3b9be0 35%, #34d6a6 90%);
+}
+
+/* --- Roles: what components use -------------------------------------------- */
 
 :root {
   color-scheme: light;
 
   /* Surfaces */
-  --bg: #fff;
-  --surface: #fff;
-  --sunken: #f3f3f3;
+  --bg: var(--page);
+  --surface: var(--page);
+  --sunken: var(--tile);
 
   /* Text */
-  --fg: #000;
-  --muted: #555;
+  --fg: var(--ink);
+  --muted: var(--ink-muted);
+  --link: var(--page-link);
 
-  /* Lines: structure (strong) and row dividers (soft) */
-  --line: #000;
-  --line-soft: #ccc;
+  /* Lines: a table's header rule (strong), dividers and boxes (soft), and the
+     edge of something you can type in or press. */
+  --line: var(--ink);
+  --line-soft: var(--rule);
+  --edge: color-mix(in srgb, var(--ink-muted) 65%, var(--page));
 
   /* Actions. Primary is the one filled button on a screen. */
-  --primary: #000;
-  --primary-fg: #fff;
-  --focus: #000;
+  --primary: var(--brand);
+  --primary-fg: var(--on-brand);
+  --focus: var(--page-link);
 
-  /* Status. "live" is the lit igloo (published, online); "dark" is a draft
-     or an unreachable instance. Monochrome until the visual pass. */
-  --live: #000;
-  --dark: #888;
-  --danger: #000;
+  /* Status. "live" is published; "dark" is a draft or taken back. */
+  --live: var(--brand);
+  --dark: var(--ink-muted);
+  --danger: #c0262d;
 
   /* Type */
-  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: var(--font-body);
-  --font-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-code: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
   /* Shape */
-  --radius-control: 0px;
-  --radius-panel: 0px;
+  --radius-control: 999px;
+  --radius-input: 8px;
+  --radius-panel: 12px;
+  --radius-card: 20px;
 
   /* Widths */
-  --width-page: 72rem;
-  --width-reading: 44rem;
+  --width-page: 75rem;
+  --width-reading: 47.5rem;
   --width-form: 28rem;
 
   /* Aliases read by @igloo/query's panel CSS */
   --mono: var(--font-code);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #000;
-    --surface: #000;
-    --sunken: #141414;
-    --fg: #fff;
-    --muted: #aaa;
-    --line: #fff;
-    --line-soft: #3a3a3a;
-    --primary: #fff;
-    --primary-fg: #000;
-    --focus: #fff;
-    --live: #fff;
-    --dark: #777;
-    --danger: #fff;
-  }
-}
-
-:root[data-theme="dark"] {
+/*
+ * The dark ground: the top bar, a page's band, cards that stand out, and the
+ * whole console. The same roles get their values for dark, so any component
+ * works inside it unchanged.
+ */
+.ground {
   color-scheme: dark;
-  --bg: #000;
-  --surface: #000;
-  --sunken: #141414;
-  --fg: #fff;
-  --muted: #aaa;
-  --line: #fff;
-  --line-soft: #3a3a3a;
-  --primary: #fff;
-  --primary-fg: #000;
-  --focus: #fff;
-  --live: #fff;
-  --dark: #777;
-  --danger: #fff;
+  --bg: var(--ground);
+  --surface: var(--ground);
+  --sunken: var(--panel);
+  --fg: var(--on-ground);
+  --muted: var(--on-ground-muted);
+  --link: var(--ground-link);
+  --line: color-mix(in srgb, var(--on-ground) 45%, var(--ground));
+  --line-soft: color-mix(in srgb, var(--on-ground) 14%, var(--ground));
+  --edge: color-mix(in srgb, var(--on-ground) 45%, var(--ground));
+  --focus: var(--ground-link);
+  --live: var(--ground-link);
+  --dark: var(--on-ground-muted);
+  --danger: #ff8a80;
+  background: var(--bg);
+  color: var(--fg);
 }
 
 /* --- Tokens as Tailwind utilities (bg-bg, text-muted, border-line-soft…) --- */
@@ -106,6 +123,10 @@
   --color-muted: var(--muted);
   --color-line: var(--line);
   --color-line-soft: var(--line-soft);
+  --color-edge: var(--edge);
+  --color-link: var(--link);
+  --color-accent: var(--accent);
+  --color-second: var(--second);
   --color-primary: var(--primary);
   --color-primary-fg: var(--primary-fg);
   --color-live: var(--live);
@@ -117,7 +138,9 @@
   --font-mono: var(--font-code);
 
   --radius-control: var(--radius-control);
+  --radius-input: var(--radius-input);
   --radius-panel: var(--radius-panel);
+  --radius-card: var(--radius-card);
 
   --container-page: var(--width-page);
   --container-reading: var(--width-reading);
@@ -126,21 +149,27 @@
 
 /* One type scale for every surface. */
 @theme {
-  --text-label: 0.6875rem;
-  --text-label--letter-spacing: 0.08em;
-  --text-label--line-height: 1.2;
+  --text-label: 0.75rem;
+  --text-label--letter-spacing: 0.06em;
+  --text-label--line-height: 1.3;
   --text-data: 0.8125rem;
-  --text-data--line-height: 1.5;
-  --text-meta: 0.8125rem;
+  --text-data--line-height: 1.55;
+  --text-meta: 0.875rem;
   --text-meta--line-height: 1.45;
-  --text-body: 0.9375rem;
-  --text-body--line-height: 1.55;
-  --text-title: 1.125rem;
-  --text-title--line-height: 1.3;
-  --text-page: 1.625rem;
-  --text-page--line-height: 1.15;
-  --text-hero: clamp(2.25rem, 7vw, 4rem);
+  --text-body: 1rem;
+  --text-body--line-height: 1.6;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.35;
+  --text-title--letter-spacing: -0.02em;
+  --text-section: 1.5rem;
+  --text-section--line-height: 1.25;
+  --text-section--letter-spacing: -0.03em;
+  --text-page: clamp(1.875rem, 4.5vw, 2.75rem);
+  --text-page--line-height: 1.1;
+  --text-page--letter-spacing: -0.035em;
+  --text-hero: clamp(2.625rem, 7.5vw, 4.5rem);
   --text-hero--line-height: 1;
+  --text-hero--letter-spacing: -0.045em;
 }
 
 /* --- Base ------------------------------------------------------------------ */
@@ -155,16 +184,25 @@
     color: var(--fg);
     font-family: var(--font-body);
     font-size: var(--text-body);
-    line-height: 1.55;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
   }
-  /* Links stay plain: default underline, inherited color. */
   a {
-    color: inherit;
+    color: var(--link);
     text-decoration: underline;
-    text-underline-offset: 2px;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 3px;
   }
   a:hover {
-    text-decoration-thickness: 2px;
+    text-decoration-color: currentColor;
+  }
+  button:not(:disabled),
+  select,
+  summary {
+    cursor: pointer;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
   }
   /* A grid without explicit columns is one column that never grows past its
      container, so wide tables scroll inside their .table-scroll instead of
@@ -198,6 +236,67 @@
   }
 }
 
+/* --- Page layout ----------------------------------------------------------- */
+
+@layer components {
+  /* Content sits in the middle column; a .band runs edge to edge and lays its
+     own content out on the same column. */
+  .columns,
+  .band {
+    display: grid;
+    grid-template-columns:
+      [full-start] minmax(1rem, 1fr)
+      [content-start] minmax(0, var(--width-page))
+      [content-end] minmax(1rem, 1fr) [full-end];
+  }
+  @media (width >= 48rem) {
+    .columns,
+    .band {
+      grid-template-columns:
+        [full-start] minmax(2.5rem, 1fr)
+        [content-start] minmax(0, var(--width-page))
+        [content-end] minmax(2.5rem, 1fr) [full-end];
+    }
+  }
+  .columns > *,
+  .band > * {
+    grid-column: content;
+  }
+  .band > .aurora {
+    grid-column: full;
+  }
+  .columns > .band {
+    grid-column: full;
+  }
+  main.columns {
+    align-content: start;
+    padding-bottom: 5rem;
+  }
+  main.columns > :not(.band) {
+    margin-top: 2.5rem;
+  }
+
+  /* The northern lights: a halftone sweep from sky to mint. */
+  .aurora {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: min(43rem, 60%);
+    pointer-events: none;
+    background: var(--aurora);
+    mask:
+      url("./assets/aurora.webp") right center / auto 100% no-repeat,
+      linear-gradient(to right, transparent, #000 35%);
+    mask-composite: intersect;
+  }
+  @media (width < 64rem) {
+    .aurora {
+      opacity: 0.3;
+      width: 100%;
+    }
+  }
+}
+
 /* --- Shared building blocks ------------------------------------------------ */
 
 @layer components {
@@ -222,12 +321,18 @@
     display: block;
     width: 100%;
     box-sizing: border-box;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-control);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-input);
     background: var(--surface);
     color: var(--fg);
     font: inherit;
-    padding: 0.375rem 0.625rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .ground .input {
+    background: var(--sunken);
+  }
+  select.input {
+    padding-block: 0.5625rem;
   }
   .input::placeholder {
     color: var(--muted);
@@ -250,6 +355,49 @@
     gap: 0.5rem;
     align-items: baseline;
   }
+  /* A button that reads as a link, inside a sentence or a toolbar. */
+  .link {
+    color: var(--link);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+  .link:disabled {
+    opacity: 0.5;
+  }
+
+  /* A box that groups things; `tile` is the quiet, filled one. */
+  .card {
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-card);
+    padding: 1.5rem;
+  }
+  .tile {
+    border-radius: var(--radius-card);
+    background: var(--sunken);
+    padding: 1.5rem;
+  }
+  .ground.card {
+    border-color: transparent;
+  }
+  /* Code to copy. */
+  .code-block {
+    border-radius: var(--radius-panel);
+    background: var(--ground);
+    color: var(--on-ground);
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    font-family: var(--font-code);
+    font-size: var(--text-data);
+    line-height: 1.6;
+  }
+  .ground .code-block {
+    background: var(--panel);
+  }
+
   .check input {
     accent-color: var(--primary);
     flex: none;
@@ -269,16 +417,23 @@
     width: 100%;
     font-size: var(--text-meta);
   }
+  table.table thead th {
+    font-family: var(--font-code);
+    font-size: var(--text-label);
+    letter-spacing: var(--text-label--letter-spacing);
+    text-transform: uppercase;
+    font-weight: 400;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
   table.table th {
     text-align: left;
-    font-weight: 600;
-    border-bottom: 1px solid var(--line);
-    padding: 0.25rem 0.5rem;
+    padding: 0.5rem 0.75rem;
     white-space: nowrap;
   }
   table.table td {
     border-bottom: 1px solid var(--line-soft);
-    padding: 0.375rem 0.5rem;
+    padding: 0.75rem;
     vertical-align: top;
   }
   table.table th:first-child,
@@ -322,10 +477,12 @@
     margin-top: 0;
   }
   .prose h1 {
-    font-size: 1.375rem;
+    font-size: 1.75rem;
+    letter-spacing: -0.03em;
   }
   .prose h2 {
-    font-size: 1.125rem;
+    font-size: 1.25rem;
+    letter-spacing: -0.02em;
   }
   .prose h3,
   .prose h4 {
@@ -344,11 +501,13 @@
   .prose code {
     font-size: 0.875em;
     background: var(--sunken);
-    padding: 0.05em 0.3em;
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
   }
   .prose pre {
     background: var(--sunken);
-    padding: 0.75rem;
+    border-radius: var(--radius-panel);
+    padding: 1rem;
     overflow-x: auto;
     font-size: var(--text-data);
   }

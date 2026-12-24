@@ -20,7 +20,7 @@
 <button
   type="button"
   onclick={copy}
-  class="inline-flex items-center gap-1 underline underline-offset-2"
+  class="inline-flex items-center gap-1.5 link"
   aria-live="polite"
 >
   {#if copied}<Check size={12} aria-hidden="true" />copied{:else}<Copy

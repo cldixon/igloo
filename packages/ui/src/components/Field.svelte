@@ -30,9 +30,9 @@
   }
 </script>
 
-<div class="grid gap-1">
-  <label class="grid gap-1" {@attach describe}>
-    <span class="text-meta">{label}</span>
+<div class="grid content-start gap-1.5">
+  <label class="grid gap-1.5" {@attach describe}>
+    <span class="text-meta font-medium">{label}</span>
     {@render children()}
   </label>
   {#if typeof hint === "string"}
@@ -40,5 +40,7 @@
   {:else if hint}
     <span id="{id}-hint" class="text-meta text-muted">{@render hint()}</span>
   {/if}
-  {#if error}<span id="{id}-error" class="text-meta font-semibold" role="alert">{error}</span>{/if}
+  {#if error}<span id="{id}-error" class="text-meta font-medium text-danger" role="alert"
+      >{error}</span
+    >{/if}
 </div>

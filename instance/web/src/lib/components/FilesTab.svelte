@@ -94,23 +94,13 @@
     >
       {#snippet actions()}
         {#if detail.draft && (d.state !== "draft" || files.length > 0)}
-          <button
-            type="button"
-            class="underline underline-offset-2"
-            onclick={() => (discarding = true)}>Discard</button
-          >
+          <button type="button" class="link" onclick={() => (discarding = true)}>Discard</button>
         {:else if !detail.draft && latest}
-          <button
-            type="button"
-            class="underline underline-offset-2"
-            disabled={busy}
-            onclick={() => start("latest")}>Start from version {latest.version}</button
+          <button type="button" class="link" disabled={busy} onclick={() => start("latest")}
+            >Start from version {latest.version}</button
           >
-          <button
-            type="button"
-            class="underline underline-offset-2"
-            disabled={busy}
-            onclick={() => start("empty")}>Start empty</button
+          <button type="button" class="link" disabled={busy} onclick={() => start("empty")}
+            >Start empty</button
           >
         {/if}
       {/snippet}
@@ -122,7 +112,7 @@
         <span class="text-muted">Already in the bucket?</span>
         <button
           type="button"
-          class="underline underline-offset-2"
+          class="link"
           aria-expanded={picking}
           onclick={() => (picking = !picking)}
           >{picking ? "Close the bucket" : "Choose files or a folder from it"}</button
@@ -142,11 +132,7 @@
         {#snippet actions()}
           <span class="text-muted">{formatBytes(uploads.sent)} of {formatBytes(uploads.bytes)}</span
           >
-          <button
-            type="button"
-            class="underline underline-offset-2"
-            onclick={() => uploads.cancelAll()}>Cancel all</button
-          >
+          <button type="button" class="link" onclick={() => uploads.cancelAll()}>Cancel all</button>
         {/snippet}
         <Progress value={uploads.bytes ? uploads.sent / uploads.bytes : 0} label="All uploads" />
         <ul class="border-t border-line-soft">
@@ -162,14 +148,11 @@
                 <span class="flex gap-2 text-meta">
                   {#if item.state === "failed"}<button
                       type="button"
-                      class="underline underline-offset-2"
+                      class="link"
                       onclick={() => uploads.retry(item)}
                       >Retry<span class="sr-only"> {item.path}</span></button
                     >{/if}
-                  <button
-                    type="button"
-                    class="underline underline-offset-2"
-                    onclick={() => uploads.cancel(item)}
+                  <button type="button" class="link" onclick={() => uploads.cancel(item)}
                     >{item.state === "failed" ? "Remove" : "Cancel"}<span class="sr-only">
                       {item.path}</span
                     ></button
@@ -180,7 +163,9 @@
                   value={item.sent / item.file.size}
                   label={item.path}
                 />{/if}
-              {#if item.error}<p class="text-meta font-semibold" role="alert">{item.error}</p>{/if}
+              {#if item.error}<p class="text-meta font-medium text-danger" role="alert">
+                  {item.error}
+                </p>{/if}
             </li>
           {/each}
         </ul>
