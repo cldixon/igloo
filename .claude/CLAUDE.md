@@ -42,7 +42,7 @@ private dataset and a missing one answer the same.
 - **Bun** workspace with the isolated linker. `bun run check` at the root runs CI's checks except the
   image. Prettier for formatting. Rust: `cargo fmt`, `clippy -D warnings`, `cargo test`.
 - Tests use real things: a SQLite file and a local S3 server (versitygw, on `PATH` or at
-  `~/go/bin/versitygw`; `go install github.com/versity/versitygw/cmd/versitygw@v1.8.0`).
+  `~/go/bin/versitygw`; `go install github.com/versity/versitygw/cmd/versitygw@v1.12.0`).
 - While fixing, run only what failed.
 - One design system, `@igloo/ui`: tokens in CSS, Svelte 5 components. Pages compose its components
   rather than styling their own.
