@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Store } from "@igloo/storage";
-import { parquetWriteBuffer } from "hyparquet-writer";
+import { ByteWriter, ParquetWriter, parquetWriteBuffer } from "hyparquet-writer";
 import { flowsParquet } from "../../test/sample.ts";
 import { ApiError } from "../errors.ts";
 import { FileSpace } from "../files.ts";
@@ -218,6 +218,56 @@ describe("Parquet", () => {
     bytes.fill(0, 4, bytes.length / 4);
     expect(await why(show("x.parquet", bytes))).toBe("NotATable");
   });
+
+  test("a few bytes that claim to be billions don't take the server along", async () => {
+    // A footer whose schema is a list of 2^30 columns, and then ends.
+    const footer = [0x15, 0x02, 0x19, 0xfc, 0x80, 0x80, 0x80, 0x80, 0x04];
+    const size = [footer.length, 0, 0, 0];
+    const magic = [...new TextEncoder().encode("PAR1")];
+    const bomb = new Uint8Array([...magic, ...footer, ...size, ...magic]);
+    let ticks = 0;
+    const ticking = setInterval(() => ticks++, 10);
+    expect(await why(show("x.parquet", bomb))).toBe("TooLarge");
+    clearInterval(ticking);
+    expect(ticks).toBeGreaterThan(5);
+    expect(process.memoryUsage.rss()).toBeLessThan(768 * 1024 * 1024);
+  }, 40_000);
+
+  test("a column of less than nothing doesn't raise what may be read", async () => {
+    const out = new ByteWriter();
+    const writer = new ParquetWriter({
+      writer: out,
+      schema: [
+        { name: "root", num_children: 2 },
+        { name: "a", type: "INT64", repetition_type: "REQUIRED" },
+        { name: "b", type: "INT64", repetition_type: "REQUIRED" },
+      ],
+    });
+    writer.write({ columnData: ["a", "b"].map((name) => ({ name, data: [1n, 2n] })) });
+    const sizes = [-(10n ** 12n), 10n ** 11n];
+    writer.row_groups[0]!.columns.forEach((column, i) => {
+      column.meta_data!.total_compressed_size = sizes[i]!;
+      column.offset_index_offset = undefined;
+    });
+    writer.finish();
+    const { space, read } = file(new Uint8Array(out.getBuffer()));
+    expect(await why(preview(space, "x.parquet", 1))).not.toBe("fine");
+    expect(read.bytes).toBeLessThan(96 * 1024 * 1024);
+  });
+});
+
+test("a short row in a wide table costs what it holds", async () => {
+  const wide = `${",".repeat(1999)}x\n${"1\n".repeat(400_000)}`;
+  const lines = Array.from({ length: 80_000 }, (_, i) => `{"${i % 2000}":1}`).join("\n");
+  const before = performance.now();
+  for (const [name, text] of [
+    ["x.csv", wide],
+    ["x.jsonl", lines],
+  ] as const) {
+    const { columns, rows } = await show(name, text, 3);
+    expect([columns.length, rows.length, rows[0]!.length]).toEqual([2000, 3, 2000]);
+  }
+  expect(performance.now() - before).toBeLessThan(3000);
 });
 
 test("nothing else is a table, and long texts are cut", async () => {

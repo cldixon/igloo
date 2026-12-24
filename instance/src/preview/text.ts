@@ -1,6 +1,7 @@
 /** Reads the start of a CSV, TSV or JSON Lines file, and measures the types of what it read. */
 import type { Column } from "@igloo/api";
 
+/** `rows` are only as many as were asked for: a short row still has every column. */
 export type Table = { columns: Column[]; rows: unknown[][]; read: number };
 
 const MAX_COLUMNS = 2000;
@@ -74,7 +75,12 @@ function guessDelimiter(text: string): string {
   return best.delimiter;
 }
 
-export function readDelimited(text: string, delimiter: string | undefined, cut: boolean): Table {
+export function readDelimited(
+  text: string,
+  delimiter: string | undefined,
+  cut: boolean,
+  wanted: number,
+): Table {
   const plain = text.replace(/^\uFEFF/, "");
   const records = parseDelimited(plain, delimiter ?? guessDelimiter(plain), cut);
   const width = Math.min(
@@ -83,18 +89,24 @@ export function readDelimited(text: string, delimiter: string | undefined, cut: 
   );
   const first = records[0] ?? [];
   // The first record names the columns, unless all of it is values.
-  const hasNames = first.some((cell) => cell === "" || typeOf(cell) === "VARCHAR");
+  const hasNames = first.some((cell) => (typeOf(cell) ?? "VARCHAR") === "VARCHAR");
   const body = hasNames ? records.slice(1) : records;
   const names = uniqueNames(
     Array.from({ length: width }, (_, i) => (hasNames && first[i]?.trim()) || `column${i}`),
   );
-  const columns = names.map((name, i) => ({ name, type: measure(body.map((r) => r[i])) }));
-  const rows = body.map((r) => columns.map(({ type }, i) => cellValue(r[i], type)));
+  const types = new Types();
+  for (const record of body) {
+    for (let i = 0; i < Math.min(record.length, width); i++) types.add(i, typeOf(record[i]));
+  }
+  const columns = names.map((name, i) => ({ name, type: types.of(i) }));
+  const rows = body
+    .slice(0, wanted)
+    .map((r) => columns.map(({ type }, i) => cellValue(r[i], type)));
   return { columns, rows, read: body.length };
 }
 
 /** One object to a line. Null when it isn't that. */
-export function readJsonLines(text: string, cut: boolean): Table | null {
+export function readJsonLines(text: string, cut: boolean, wanted: number): Table | null {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (cut) lines.pop();
   const objects: Record<string, unknown>[] = [];
@@ -109,16 +121,20 @@ export function readJsonLines(text: string, cut: boolean): Table | null {
     objects.push(isObject(value) ? value : { value });
   }
   const names = [...new Set(objects.flatMap((o) => Object.keys(o)))].slice(0, MAX_COLUMNS);
-  const columns = names.map((name) => ({
-    name,
-    type: measure(
-      objects.map((o) => (Object.hasOwn(o, name) ? o[name] : null)),
-      true,
-    ),
-  }));
-  const rows = objects.map((o) =>
-    columns.map(({ name, type }) => cellValue(Object.hasOwn(o, name) ? o[name] : null, type)),
-  );
+  const places = new Map(names.map((name, i) => [name, i]));
+  const types = new Types();
+  for (const o of objects) {
+    for (const [name, value] of Object.entries(o)) {
+      const i = places.get(name);
+      if (i !== undefined) types.add(i, typeOf(value, true));
+    }
+  }
+  const columns = names.map((name, i) => ({ name, type: types.of(i) }));
+  const rows = objects
+    .slice(0, wanted)
+    .map((o) =>
+      columns.map(({ name, type }) => cellValue(Object.hasOwn(o, name) ? o[name] : null, type)),
+    );
   return { columns, rows, read: objects.length };
 }
 
@@ -144,8 +160,9 @@ const TIMESTAMP =
 const DOUBLE = /^[+-]?((\d+\.?\d*|\.\d+)(e[+-]?\d+)?|inf(inity)?|nan)$/i;
 const LARGEST = 2n ** 63n;
 
-/** In JSON a text is a text: "02139" there isn't a number. */
-function typeOf(value: unknown, json = false): string {
+/** Undefined for an empty value. In JSON a text is a text: "02139" there isn't a number. */
+function typeOf(value: unknown, json = false): string | undefined {
+  if (isEmpty(value)) return undefined;
   if (typeof value === "boolean") return "BOOLEAN";
   if (typeof value === "number") return Number.isSafeInteger(value) ? "BIGINT" : "DOUBLE";
   const text = value instanceof BigText ? value.text : value;
@@ -165,20 +182,23 @@ function typeOf(value: unknown, json = false): string {
 
 const isEmpty = (value: unknown) => value === undefined || value === null || value === "";
 
-/** The narrowest type that every value fits. */
-function measure(values: unknown[], json = false): string {
-  let type: string | undefined;
-  for (const value of values) {
-    if (isEmpty(value)) continue;
-    const mine = typeOf(value, json);
-    type ??= mine;
-    if (type === mine) continue;
-    const both = [type, mine].sort().join();
-    if (both === "BIGINT,DOUBLE") type = "DOUBLE";
-    else if (both === "DATE,TIMESTAMP") type = "TIMESTAMP";
-    else return "VARCHAR";
+/**
+ * The narrowest type that every value of a column fits. Told only the values there are: rows times
+ * columns can be thousands of times more than the file has.
+ */
+class Types {
+  private readonly found: string[] = [];
+
+  add(column: number, type: string | undefined): void {
+    if (type) this.found[column] = both(this.found[column] ?? type, type);
   }
-  return type ?? "VARCHAR";
+  of = (column: number): string => this.found[column] ?? "VARCHAR";
+}
+
+function both(a: string, b: string): string {
+  if (a === b) return a;
+  const pair = [a, b].sort().join();
+  return pair === "BIGINT,DOUBLE" ? "DOUBLE" : pair === "DATE,TIMESTAMP" ? "TIMESTAMP" : "VARCHAR";
 }
 
 /** As JSON: numbers and booleans as themselves; big integers, dates and times as text. */

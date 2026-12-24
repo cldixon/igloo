@@ -21,3 +21,15 @@ export function formatOf(path: string): string | undefined {
 
 export const compressionOf = (path: string): string | undefined =>
   COMPRESSED.exec(path.toLowerCase())?.[1];
+
+/** Longer texts are cut in a preview. */
+const MAX_TEXT = 2000;
+
+export const shortened = (value: unknown): unknown => {
+  if (typeof value === "string" && value.length > MAX_TEXT) return `${value.slice(0, MAX_TEXT)}…`;
+  if (typeof value === "object" && value !== null) {
+    const text = JSON.stringify(value);
+    return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : value;
+  }
+  return value;
+};

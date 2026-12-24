@@ -168,7 +168,8 @@ one if the bucket has none, and otherwise says exactly what to add.
 **Preview.** Parquet: types and row count from the footer, rows from the first row group. CSV, TSV,
 JSONL: from the first 1 MiB, types measured on those rows (BIGINT, DOUBLE, BOOLEAN, DATE, TIMESTAMP,
 else VARCHAR); `"sampled": true` when the file is longer, else its `rowCount`. Every BIGINT is text. `.gz` of those is fine. Other formats: `422
-NotATable`.
+NotATable`. Parquet is read in a process of its own, which is ended after 30 seconds or at 768 MiB
+of memory (`413 TooLarge`): a small file can claim to hold billions of rows.
 
 ## 5. Connecting a bucket
 
