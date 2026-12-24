@@ -248,6 +248,33 @@ figcaption {
   font: 0.8125rem/1.55 var(--font-code);
 }
 
+.page figure {
+  margin: 2.5rem 0 0;
+}
+
+.page img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--line-soft);
+}
+
+.page figcaption {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+/* A whole page is unreadable this small, so show its top left corner. */
+@media (max-width: 40rem) {
+  .page img {
+    height: 32rem;
+    object-fit: cover;
+    object-position: left top;
+  }
+}
+
 .way {
   display: grid;
   gap: 1.25rem;

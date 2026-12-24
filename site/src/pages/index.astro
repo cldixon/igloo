@@ -5,6 +5,8 @@ import "@fontsource-variable/geist/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
 import "../../../packages/ui/src/tokens.css";
 import "../styles/landing.css";
+import { Image } from "astro:assets";
+import dataset from "../assets/dataset.png";
 import Mark from "../components/Mark.astro";
 import { REPO, UNRELEASED } from "../consts";
 import { WAYS } from "../snippets";
@@ -106,10 +108,27 @@ const keys = [
         </div>
       </section>
 
+      <section class="wrap page" aria-labelledby="page">
+        <h2 id="page">A page for every dataset</h2>
+        <p class="intro">
+          Read what it is, look at the first rows, and run SQL on it without leaving the browser. Beside it is
+          the code to load it anywhere else.
+        </p>
+<figure>
+        <Image
+          src={dataset}
+          alt="The page of a dataset called Colorado River flows: its description, the first rows of a file with the columns station, date and flow_cfs, and the DuckDB query that reads the file."
+          widths={[640, 1080, 1600, 2400]}
+          sizes="(min-width: 80rem) 75rem, (min-width: 40rem) 100vw, 34rem"
+          quality={85}
+        />
+<figcaption>Igloo 0.3, with example data.</figcaption></figure>
+      </section>
+
       <section class="wrap ways" aria-labelledby="ways">
         <h2 id="ways">Use it from anywhere</h2>
         <p class="intro">
-          Each dataset has a page in the browser. Everything else reaches it under the same name.
+          Everything reaches a dataset under the same name.
         </p>
         {
           WAYS.map((way) => (

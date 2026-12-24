@@ -9,21 +9,21 @@ Railway is the shortest way to an igloo with a public HTTPS address.
 
 <Pending>The Deploy on Railway button will be here with the first release.</Pending>
 
-The button makes a new, empty bucket and connects it for you. To use a bucket you already have, connect it in
-the browser afterwards.
+Then connect your bucket in the browser. It can be anywhere, not just on Railway.
 
 ## Set it up yourself
 
 Make a service from the image `ghcr.io/cldixon/igloo`, then:
 
-| Setting      | Value                            |
-| ------------ | -------------------------------- |
-| Volume       | Mounted at `/data`               |
-| Networking   | Generate a domain, for port 8080 |
-| Health check | `/healthz`                       |
-| Replicas     | 1                                |
+| Setting      | Value                                                                         |
+| ------------ | ----------------------------------------------------------------------------- |
+| Volume       | Mounted at `/data`                                                            |
+| Networking   | Generate a domain, for port 8080                                              |
+| Health check | `/healthz`                                                                    |
+| Variables    | `IGLOO_PASSWORD`, your password. Without it, you choose one on the setup page |
+| Replicas     | 1                                                                             |
 
-Open the domain. The setup code is in the service's log.
+Open the domain and sign in. If you left the password out, the setup code is in the service's log.
 
 ## Your own domain
 

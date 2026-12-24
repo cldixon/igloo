@@ -24,14 +24,13 @@ You need a bucket with files in it, at any S3-compatible provider, and somewhere
    No settings are needed. To give it a public address, see [Docker](/docs/docker/) or
    [Railway](/docs/railway/).
 
-2. **Choose a password.** Open the address, which is `http://localhost:8080` if you used the command above.
-   It asks for a setup code, which stops a stranger from claiming your igloo first. The code is in the log:
+2. **Choose a password.** Open the address, which is `http://localhost:8080` if you used the command above, and choose **Set it up**. It asks for a setup code, which stops a stranger from claiming your igloo first. The code is in the log:
 
    ```sh
    docker logs igloo
    ```
 
-3. **Connect your bucket.** Pick your provider, and Igloo shows where to make a key that can only read.
+3. **Connect your bucket.** Choose **Connect a bucket** and pick your provider, and Igloo shows where to make a key that can only read.
    Paste in what the provider gives you. Igloo checks the connection step by step, and says what to change
    if something is wrong. [More about this](/docs/connect-a-bucket/).
 

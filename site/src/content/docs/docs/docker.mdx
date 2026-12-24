@@ -18,16 +18,18 @@ there can't be shared.
 
 ## Give it a public address
 
-Put a web server in front that handles HTTPS. With [Caddy](https://caddyserver.com), the whole configuration
-is:
+The simplest way is Docker Compose, with [Caddy](https://caddyserver.com) in front to get the certificate. Point
+your domain's DNS at the machine, open ports 80 and 443, and run:
 
-```text
-data.example.com {
-  reverse_proxy localhost:8080
-}
+```sh
+curl -fsSLO https://raw.githubusercontent.com/cldixon/igloo/main/deploy/compose.yml
+echo "IGLOO_DOMAIN=data.example.com" > .env
+docker compose up -d
+docker compose logs igloo        # the setup code
 ```
 
-Then start Igloo with its address, so that links use it, and keep port 8080 to this machine:
+If you already run a web server, let it handle HTTPS and pass requests on to port 8080 with the
+`X-Forwarded-Proto` header. Tell Igloo its address, and keep the port to this machine:
 
 ```sh
 docker run -d --name igloo --restart unless-stopped \

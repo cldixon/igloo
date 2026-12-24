@@ -13,7 +13,7 @@ A dataset starts **private**: only you can see it. There are three ways to let o
 
 ## Share links
 
-Make one on the dataset's page, or from a terminal:
+In the console, open the dataset and its **Sharing** tab. Or from a terminal:
 
 ```sh
 igloo share flows                        # the whole dataset, for 7 days
@@ -25,27 +25,27 @@ igloo share flows --revoke <id>
 The link opens a page like the dataset's own. Whoever has it can read the data without an account, so send
 it as carefully as the data itself. Igloo shows it once.
 
-Ending a link stops new downloads. A download link that was already given out can work for up to five more
+Revoking a link stops new downloads. A download link that was already given out can work for up to five more
 minutes, and nothing takes back a file that someone has saved.
 
 ## Access tokens
 
-Make them in your igloo's settings. The secret is shown once. Each token has one level:
+Make them in the console, under **Access tokens**. The secret is shown once. Each token has one level:
 
-| Level   | May                                                           |
-| ------- | ------------------------------------------------------------- |
-| `read`  | Read every dataset, private ones too                          |
-| `write` | Also add and edit datasets, upload files and make share links |
-| `admin` | Also connect and change buckets                               |
+| Level                         | May                                                           |
+| ----------------------------- | ------------------------------------------------------------- |
+| **Read** (`read`)             | Read every dataset, private ones too                          |
+| **Read and change** (`write`) | Also add and edit datasets, upload files and make share links |
+| **Everything** (`admin`)      | Also connect and change buckets                               |
 
-You can limit a `read` or `write` token to some datasets. Give each tool a token of its own, with an expiry
+You can limit a token to some datasets, except one that may do everything. Give each tool a token of its own, with an expiry
 date, so that you can take one back without breaking the others.
 
 You rarely need to make a token for your own computer: [`igloo login`](/docs/command-line/#sign-in) does it.
 
 ## Public datasets
 
-Make a dataset public in its settings, or with:
+Make a dataset public on its **Sharing** tab, or with:
 
 ```sh
 igloo edit flows --public

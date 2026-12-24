@@ -1,6 +1,6 @@
 ---
 title: Connect a bucket
-description: How to make a read-only key for Cloudflare R2, Amazon S3, Railway or MinIO, and what to give Igloo.
+description: How to make a read-only key for Cloudflare R2, Amazon S3, Railway, MinIO and others, and what to give Igloo.
 ---
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
@@ -31,7 +31,8 @@ and no mistake or break-in on the server can change a file.
 </TabItem>
 <TabItem label="Amazon S3">
 
-1. In IAM, create a user for Igloo with this policy, using your bucket's name:
+1. In [IAM](https://console.aws.amazon.com/iam/home#/users), create a user called `igloo`. It needs no access to the console.
+2. Open the user. Under **Permissions**, choose **Add permissions**, then **Create inline policy**. Choose **JSON** and paste this, with your bucket's name. Igloo shows it with the name filled in.
 
    ```json
    {
@@ -39,7 +40,7 @@ and no mistake or break-in on the server can change a file.
      "Statement": [
        {
          "Effect": "Allow",
-         "Action": "s3:ListBucket",
+         "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
          "Resource": "arn:aws:s3:::my-bucket"
        },
        {
@@ -51,7 +52,8 @@ and no mistake or break-in on the server can change a file.
    }
    ```
 
-2. Create an access key for that user, and copy its ID and secret.
+3. Under **Security credentials**, choose **Create access key**, then **Application running outside AWS**. Copy both
+   halves.
 
 |          |                                   |
 | -------- | --------------------------------- |
@@ -71,17 +73,56 @@ first. R2 and Railway don't charge for downloads.
 3. Copy the bucket name, endpoint and region from the same tab.
 
 </TabItem>
-<TabItem label="MinIO and others">
+<TabItem label="Backblaze B2">
 
-Make an access key whose policy allows `s3:ListBucket` on the bucket and `s3:GetObject` on its objects,
-as in the Amazon tab.
+1. In [Backblaze](https://secure.backblaze.com/app_keys.htm), under **Application Keys**, choose **Add a New Application Key**.
+2. Under **Allow access to Bucket(s)**, pick your bucket.
+3. Choose **Read Only**, and allow it to list all bucket names.
+4. Choose **Create New Key**, and copy the **keyID** and the **applicationKey**.
 
-|          |                              |
-| -------- | ---------------------------- |
-| Endpoint | The storage server's address |
-| Region   | Often `us-east-1`            |
+The endpoint is shown with your bucket, on the Buckets page. It looks like `s3.us-west-004.backblazeb2.com`.
 
-Backblaze B2, Tigris, DigitalOcean Spaces and Google Cloud Storage work too.
+</TabItem>
+<TabItem label="Tigris">
+
+1. In [Tigris](https://console.storage.dev), under **Access Keys**, choose **Create New Access Key**.
+2. Pick your bucket, and give the key the **ReadOnly** role.
+3. Create it, and copy the access key ID and the secret.
+
+</TabItem>
+<TabItem label="Spaces">
+
+1. In [DigitalOcean Spaces](https://cloud.digitalocean.com/spaces), on the **Access Keys** tab, choose **Create Access Key**.
+2. Choose **Limited access**, tick your bucket, and set its permission to **Read**.
+3. Create it, and copy the access key and the secret.
+
+The region is in the bucket's address, such as `nyc3` or `fra1`.
+
+</TabItem>
+<TabItem label="Google Cloud">
+
+1. Under IAM, make a service account called `igloo`, with no roles.
+2. Open your bucket's **Permissions**, choose **Grant access**, and give that account the **Storage Object Viewer** role.
+3. In Cloud Storage's [settings](https://console.cloud.google.com/storage/settings;tab=interoperability), on the **Interoperability** tab, create a key for that service account. Copy the access key and the secret.
+
+</TabItem>
+<TabItem label="MinIO">
+
+1. Save the policy from the Amazon S3 tab as `igloo.json`, with your bucket's name.
+2. Run this, with the name you gave your server in `mc`:
+
+   ```sh
+   mc admin accesskey create ALIAS --policy igloo.json
+   ```
+
+3. Copy the access key and the secret it prints.
+
+The endpoint is the address of the server's API, as your igloo can reach it. It isn't the console's address.
+
+</TabItem>
+<TabItem label="Another service">
+
+It has to speak the S3 protocol, which most object storage does. Make a key that can list and read one bucket, and copy the service's S3 endpoint. Leave the region empty if your provider doesn't mention one.
 
 </TabItem>
 </Tabs>

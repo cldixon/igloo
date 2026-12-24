@@ -124,3 +124,8 @@ h1#_top {
 mobile-starlight-toc nav {
   background: var(--bg);
 }
+
+/* Provider names stay on one line; the row of tabs scrolls. */
+starlight-tabs [role="tab"] {
+  white-space: nowrap;
+}

@@ -5,7 +5,17 @@ description: The igloo command lists, previews, queries, downloads and shares yo
 
 import Pending from "../../../components/Pending.astro";
 
-<Pending>The downloads for macOS and Linux will be linked here with the first release.</Pending>
+<Pending>The installer works from the first release on.</Pending>
+
+## Install
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://github.com/cldixon/igloo/releases/latest/download/install.sh | sh
+```
+
+It puts `igloo` in `~/.local/bin`, after checking the download. Set `IGLOO_BIN` for another folder.
 
 ## Sign in
 
@@ -52,7 +62,7 @@ igloo get flows -o data                  # somewhere else
 igloo get flows -f 2026/may.parquet      # only some files
 ```
 
-Run it again to continue a download that was cut off, or to fetch what is new.
+Run it again to continue a download that was cut off, or to fetch what is new. A share link works in place of a name.
 
 ## Add and change
 
@@ -68,7 +78,7 @@ itself with `--help`.
 
 ## In scripts
 
-Every command can print JSON with `--json`. In CI, set these instead of signing in:
+Every command can print JSON with `--json`, and `igloo query --csv` prints CSV. In CI, set these instead of signing in:
 
 | Variable         | Value                                           |
 | ---------------- | ----------------------------------------------- |

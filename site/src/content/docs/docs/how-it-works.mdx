@@ -26,9 +26,11 @@ and says that it did.
 3. Igloo answers with a **signed link** to that one file in your bucket. It works for five minutes.
 4. The file comes straight from the bucket.
 
-So large files don't pass through the container, and a small one is enough. There are two exceptions, where
-Igloo passes the bytes along itself: scripts in a web page, so that your bucket needs no CORS rule to be
-read, and storage that readers can't reach.
+So large files don't pass through the container, and a small one is enough. In three cases Igloo passes the bytes along itself:
+
+- **Scripts in a web page**, so that your bucket needs no CORS rule to be read.
+- **Requests with a token** from tools such as DuckDB and curl, which might otherwise send the token on to the bucket. Igloo's own tools don't, so they still download straight from it.
+- **Storage that readers can't reach.**
 
 ## Queries
 
