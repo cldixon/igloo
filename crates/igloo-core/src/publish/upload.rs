@@ -18,7 +18,8 @@ use url::Url;
 
 use super::planning::Stamp;
 use super::{
-    CompleteUpload, CompletedPart, InstanceClient, MultipartUpload, UploadObject, UploadTarget,
+    CompleteUpload, CompletedPart, InstanceClient, MAX_PARTS_PER_REQUEST, MultipartUpload,
+    UploadObject, UploadTarget,
 };
 use crate::error::{Error, Result};
 use crate::hash::{Sha256, blocking};
@@ -43,14 +44,22 @@ pub(super) struct Upload {
     pub source: Source,
 }
 
-impl UploadObject {
-    pub(super) fn size(&self) -> u64 {
-        match self {
-            Self::Blob { size, .. } | Self::Outboard { size, .. } | Self::Manifest { size, .. } => {
-                *size
-            }
+/// Split into requests: at most [`BATCH`] objects, and no more parts than an instance answers for.
+fn batches<T>(items: &[T], parts: impl Fn(&T) -> u64) -> Vec<&[T]> {
+    let mut batches = Vec::new();
+    let (mut start, mut total) = (0, 0);
+    for (i, item) in items.iter().enumerate() {
+        let more = parts(item);
+        if i > start && (i - start == BATCH || total + more > MAX_PARTS_PER_REQUEST) {
+            batches.push(&items[start..i]);
+            (start, total) = (i, 0);
         }
+        total += more;
     }
+    if start < items.len() {
+        batches.push(&items[start..]);
+    }
+    batches
 }
 
 pub(super) struct Uploader<'a> {
@@ -86,7 +95,7 @@ impl<'a> Uploader<'a> {
     /// Upload whatever the bucket does not have yet. Returns the bytes sent.
     pub async fn upload(&self, uploads: Vec<Upload>) -> Result<u64> {
         let mut sent = 0;
-        for batch in uploads.chunks(BATCH) {
+        for batch in batches(&uploads, |upload| upload.object.parts()) {
             // Continue what an earlier run left unfinished, while its links still work.
             let mut rest = Vec::with_capacity(batch.len());
             for upload in batch {
@@ -372,4 +381,32 @@ async fn body(
         }
     });
     Ok(reqwest::Body::wrap_stream(chunks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_stay_within_what_an_instance_answers() {
+        let lengths = |parts: &[u64]| -> Vec<usize> {
+            batches(parts, |n| *n).iter().map(|b| b.len()).collect()
+        };
+        assert!(lengths(&[]).is_empty());
+        assert_eq!(lengths(&[1; 250]), [100, 100, 50]);
+        // Six of the largest files S3 can hold are 60,000 parts.
+        assert_eq!(lengths(&[10_000; 6]), [5, 1]);
+        assert_eq!(lengths(&[MAX_PARTS_PER_REQUEST, 1]), [1, 1]);
+    }
+
+    #[test]
+    fn counts_parts() {
+        let parts = |size| {
+            let sha256 = Sha256::of(b"");
+            UploadObject::Blob { sha256, size }.parts()
+        };
+        let mib = 1024 * 1024;
+        assert_eq!([parts(0), parts(64 * mib), parts(64 * mib + 1)], [1, 1, 2]);
+        assert_eq!(parts(5 * 1024 * 1024 * mib), 10_000);
+    }
 }

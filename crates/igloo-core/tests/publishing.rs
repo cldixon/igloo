@@ -2,7 +2,12 @@
 
 mod common;
 
-use std::{fs, path::Path, path::PathBuf, sync::Arc, sync::atomic::Ordering::SeqCst};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering::SeqCst},
+    time::{Duration, Instant},
+};
 
 use common::{
     World,
@@ -11,7 +16,9 @@ use common::{
 };
 use igloo_core::{
     Client, Error, Slug,
-    publish::{Details, InstanceClient, Meta, Plan, PlanOptions, Published, Target, plan},
+    publish::{
+        Details, InstanceClient, Meta, Plan, PlanOptions, Published, Target, UploadObject, plan,
+    },
 };
 
 struct Setup {
@@ -248,4 +255,72 @@ async fn location_reports() {
     let reports = check().await;
     assert_eq!((reports[0].good_files, reports[0].problems.len()), (2, 1));
     assert_eq!(reports[0].problems[0].what, "a.csv");
+}
+
+#[tokio::test]
+async fn too_many_requests() {
+    let setup = Setup::new().await;
+    // Waits as long as it is told, and tries again.
+    *setup.instance.limited.lock().unwrap() = (1, "1");
+    let began = Instant::now();
+    setup.tools.whoami().await.unwrap();
+    assert!(began.elapsed() >= Duration::from_secs(1));
+
+    // Not forever: neither for too long, nor too often.
+    *setup.instance.limited.lock().unwrap() = (1, "3600");
+    let began = Instant::now();
+    let error = setup.tools.whoami().await.unwrap_err();
+    assert!(began.elapsed() < Duration::from_secs(1));
+    assert!(
+        error.to_string().ends_with("try again in 3600 s"),
+        "{error}"
+    );
+    *setup.instance.limited.lock().unwrap() = (usize::MAX, "0");
+    setup.instance.log();
+    let error = setup.tools.whoami().await.unwrap_err();
+    assert!(matches!(error, Error::RateLimited { .. }), "{error}");
+    assert_eq!(setup.instance.log().len(), 3);
+}
+
+#[tokio::test]
+async fn a_gate_that_limits_requests_is_asked_again() {
+    let setup = Setup::new().await;
+    setup.publish().await.unwrap();
+    *setup.instance.limited.lock().unwrap() = (1, "1");
+    assert_eq!(setup.download().await.len(), 3);
+}
+
+#[tokio::test]
+async fn nothing_is_overwritten() {
+    let setup = Setup::new().await;
+    setup.instance.key_taken.store(true, SeqCst);
+    let error = setup.publish().await.unwrap_err();
+    assert!(matches!(error, Error::KeyTaken(_)), "{error}");
+    assert!(error.to_string().contains("never overwrites"), "{error}");
+    assert!(!error.is_transient());
+    assert_eq!(setup.instance.versions("usbr"), 0);
+}
+
+#[tokio::test]
+async fn the_bucket_checks_outboards_too() {
+    let setup = Setup::new().await;
+    setup.publish().await.unwrap();
+    let sums = setup.instance.checksums.lock().unwrap().clone();
+    // Two files, one outboard and the manifest: every one of them by its sha256.
+    assert_eq!(sums.len(), 4, "{sums:?}");
+    assert!(sums.iter().all(Option::is_some), "{sums:?}");
+}
+
+#[tokio::test]
+async fn too_many_parts_for_one_request() {
+    let setup = Setup::new().await;
+    let slug: Slug = "usbr".parse().unwrap();
+    let object = UploadObject::Blob {
+        sha256: common::sha256(b"x"),
+        size: 5 << 40,
+    };
+    let error = setup.tools.uploads(&slug, vec![object; 6]).await;
+    let error = error.err().unwrap().to_string();
+    assert!(error.contains("60000 parts"), "{error}");
+    assert!(setup.instance.log().is_empty(), "nothing was asked");
 }

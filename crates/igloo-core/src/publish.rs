@@ -105,9 +105,45 @@ pub struct UploadsRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum UploadObject {
-    Blob { sha256: Sha256, size: u64 },
-    Outboard { blake3: Blake3, size: u64 },
-    Manifest { sha256: Sha256, size: u64 },
+    Blob {
+        sha256: Sha256,
+        size: u64,
+    },
+    /// `sha256` is of the outboard itself, so that the bucket can check its bytes too.
+    Outboard {
+        blake3: Blake3,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<Sha256>,
+        size: u64,
+    },
+    Manifest {
+        sha256: Sha256,
+        size: u64,
+    },
+}
+
+/// Objects an instance answers for in one [`InstanceClient::uploads`].
+pub const MAX_OBJECTS_PER_REQUEST: usize = 10_000;
+/// Parts, over all objects, an instance answers for in one [`InstanceClient::uploads`].
+pub const MAX_PARTS_PER_REQUEST: u64 = 50_000;
+/// S3 takes no more parts than this for one object.
+const MAX_PARTS: u64 = 10_000;
+/// Larger objects are uploaded in parts, of this size at least.
+const PART_SIZE: u64 = 64 * 1024 * 1024;
+
+impl UploadObject {
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::Blob { size, .. } | Self::Outboard { size, .. } | Self::Manifest { size, .. } => {
+                *size
+            }
+        }
+    }
+
+    /// How many parts it is uploaded in, at most.
+    pub(crate) fn parts(&self) -> u64 {
+        self.size().div_ceil(PART_SIZE).clamp(1, MAX_PARTS)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -96,6 +96,16 @@ pub enum Error {
         message: Option<String>,
     },
 
+    /// Too many requests (429). `retry_after` is how long the service asks to wait.
+    #[error(
+        "{url} is getting too many requests from here; try again {}",
+        .retry_after.map_or("in a minute".into(), |wait| format!("in {} s", wait.as_secs().max(1)))
+    )]
+    RateLimited {
+        url: String,
+        retry_after: Option<std::time::Duration>,
+    },
+
     #[error("could not reach {url}: {message}")]
     Network { url: String, message: String },
 
@@ -145,6 +155,14 @@ pub enum Error {
     /// Another version was published meanwhile.
     #[error("another version was published meanwhile; the next version is {expected}")]
     VersionConflict { expected: u64 },
+
+    /// The bucket has other bytes where an upload would go, and nothing is ever overwritten.
+    #[error(
+        "the instance's bucket already has a different file where this one would go, and igloo \
+         never overwrites one, so nothing was published; if an earlier upload broke off, delete \
+         that object from the bucket and publish again ({0})"
+    )]
+    KeyTaken(String),
 
     /// Any other refusal of an instance's tool API.
     #[error("{url} answered {status} {code}: {message}")]
@@ -224,9 +242,9 @@ impl Error {
     /// Worth trying the same request again after a pause.
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Network { .. } => true,
+            Self::Network { .. } | Self::RateLimited { .. } => true,
             Self::Http { status, .. } | Self::Instance { status, .. } => {
-                matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
+                matches!(status, 408 | 425 | 500 | 502 | 503 | 504)
             }
             _ => false,
         }

@@ -263,7 +263,7 @@
         </EmptyState>
       {/if}
     {:else if current === "locations"}
-      <LocationsTab dataset={d} {account} {name} />
+      <LocationsTab dataset={d} status={data.status} {name} onchange={show} />
     {:else}
       <ManageTab dataset={d} status={data.status} onchange={show} {uploads} />
     {/if}

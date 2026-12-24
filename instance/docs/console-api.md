@@ -4,23 +4,6 @@ Everything under `/api`: what the owner's pages use. Tools use the [tool API](..
 
 The TypeScript types named below are in [`src/shared/types.ts`](../src/shared/types.ts); pages import them from `@igloo/shared`.
 
-## To do: the pages
-
-The pages in `instance/web/` are the bare minimum: a public list, a public dataset page without README or queries, and sign-in, claiming and a list of names under `/admin`. The earlier version's pages are in git history (`git show 5d5e29e:instance/web/src/routes/admin/...`), written for routes that are gone. To build:
-
-- [ ] **Public dataset page** (`/d/<slug>`): README (`dataset.readme`, Markdown inside the record; render it with `renderMarkdown`, which escapes HTML), schema per file, older versions, the pinned name with a copy button, DuckDB queries on `/igloo/v1/files/...` URLs. In multi mode slugs aren't unique, so the page takes `?owner=<did>`.
-- [ ] **Dataset page in the console**: details, versions, visibility, unpublish, delete.
-- [ ] **New version**: start a draft, upload with progress (single PUT and parts, below), show `processing` and poll, add files from the bucket, rename, remove.
-- [ ] **Measuring CSV and JSON** with DuckDB in the browser (`measureFile` in `@igloo/query`), through a draft file's link.
-- [ ] **First publish**: choose public or private, with a warning that it is fixed while published; `note` for each version.
-- [ ] **Members** of a private dataset, with what `limits` says about people who were removed.
-- [ ] **Tokens**: create (show `secret` once), list, revoke.
-- [ ] **Settings**: name and description, storage, `warnings`, self-test, rebuild, update notice.
-- [ ] **Gate log**.
-- [ ] **AI drafts**, only when `status.account.ai`.
-- [ ] **Multi mode**: hide uploading and publishing when `status.account.uploads` is false; show `GET /api/terms` and accept it when `termsNeeded`; quota; accounts, for admins.
-- [ ] `ServerSignature` in `@igloo/ui` always says "Port 443".
-
 ## Conventions
 
 - JSON in and out. A value that isn't there is left out, never `null`. Unknown fields in a request are ignored.
@@ -40,6 +23,7 @@ Errors any signed-in route can give:
 | `404 NotFound`                                 | No such dataset, version, file, token, account or route                                |
 | `409 ReadOnly`                                 | The bucket key can't write. Every route marked **W** gives it                          |
 | `409 SignedOut`                                | The session is fine, but the instance lost its access to your account. Sign in again   |
+| `429 RateLimited`                              | Too many requests from one address. `retry-after` says how many seconds to wait        |
 | `413 TooLarge`                                 | The body is over 8 MiB                                                                 |
 | `500 Failed`                                   | A bug; details are in the server's log                                                 |
 | `502 StorageFailed`, `502 AccountServerFailed` | The bucket, or the account's PDS, failed or couldn't be reached                        |

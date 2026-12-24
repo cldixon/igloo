@@ -17,6 +17,7 @@ import type {
   RebuildResult,
   SelfTestResult,
   Status,
+  Terms,
   Token,
   TokenAction,
   UpdateCheck,
@@ -45,11 +46,16 @@ export async function request<T>(
   if (!res.ok) {
     // The session ended: ask who is signed in again, which shows the sign-in form.
     if (res.status === 401) void invalidate("igloo:session");
-    throw new ApiError(res.status, {
-      error: "Failed",
-      message: `The server answered ${res.status}`,
-      ...data,
-    });
+    throw new ApiError(
+      res.status,
+      {
+        // A proxy in front of the instance can say this too, in its own words.
+        error: res.status === 429 ? "RateLimited" : "Failed",
+        message: `The server answered ${res.status}`,
+        ...data,
+      },
+      Number(res.headers.get("retry-after")) || undefined,
+    );
   }
   return data as T;
 }
@@ -69,6 +75,8 @@ export const logout = (everywhere = false) =>
   post(`/api/auth/logout${everywhere ? "?everywhere=1" : ""}`);
 export const listPublicDatasets = () => get<{ datasets: PublicDataset[] }>("/api/public/datasets");
 
+export const getTerms = () => get<Terms>("/api/terms");
+
 // --- The instance ---
 
 export const getInstance = () => get<InstanceDetail>("/api/instance");
@@ -77,8 +85,9 @@ export const saveProfile = (profile: { name?: string; description?: string }) =>
 export const selfTest = () => post<SelfTestResult>("/api/instance/self-test");
 export const checkUpdate = () => get<UpdateCheck>("/api/instance/update");
 export const rebuild = () => post<RebuildResult>("/api/instance/rebuild");
-export const acceptTerms = () =>
-  post<{ acceptedAt: string }>("/api/account/terms", { accept: true });
+/** `version` is the one that was on the screen. */
+export const acceptTerms = (version: string) =>
+  post<{ acceptedAt: string; version: string }>("/api/account/terms", { accept: true, version });
 export const gateLog = (query: { dataset?: string; cursor?: string }) => {
   const params = new URLSearchParams(Object.entries(query).filter(([, v]) => v));
   return get<{ entries: GateLogEntry[]; cursor?: string }>(`/api/gate-log?${params}`);
@@ -94,6 +103,10 @@ export const createDataset = (request: { slug: string; private: boolean; title?:
 export const getDataset = (slug: string) => get<DatasetDetail>(at(slug));
 export const changeDataset = (slug: string, change: MetaChange & { private?: boolean }) =>
   request<DatasetDetail>("PATCH", at(slug), change);
+export const changeLocations = (
+  slug: string,
+  change: { add?: { type: "https" | "gate"; url: string }[]; remove?: string[] },
+) => post<DatasetDetail>(at(slug, "/locations"), change);
 export const deleteDataset = (slug: string) => request("DELETE", at(slug));
 export const getVersion = (slug: string, version: number) =>
   get<{ version: Version; files: ManifestFile[] }>(at(slug, `/versions/${version}`));

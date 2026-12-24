@@ -124,6 +124,7 @@ impl InstanceClient {
         };
         match (code.as_str(), expected, status) {
             ("ReadOnly", ..) => Error::ReadOnly,
+            ("KeyTaken", ..) => Error::KeyTaken(explained),
             ("UploadsOff", ..) => Error::UploadsOff(explained),
             ("VersionConflict", Some(expected), _) => Error::VersionConflict { expected },
             (_, _, 401) => Error::Unauthorized {
@@ -245,12 +246,22 @@ impl InstanceClient {
             .await
     }
 
-    /// Ask where to send objects. The answer is in the order of `objects`.
+    /// Ask where to send objects. The answer is in the order of `objects`. An instance answers for
+    /// at most [`MAX_OBJECTS_PER_REQUEST`] objects and [`MAX_PARTS_PER_REQUEST`] parts at a time.
     pub async fn uploads(
         &self,
         dataset: &Slug,
         objects: Vec<UploadObject>,
     ) -> Result<Vec<UploadTarget>> {
+        let parts = objects.iter().map(UploadObject::parts);
+        let parts = parts.fold(0, u64::saturating_add);
+        if objects.len() > MAX_OBJECTS_PER_REQUEST || parts > MAX_PARTS_PER_REQUEST {
+            return Err(Error::Unsupported(format!(
+                "{} objects in {parts} parts are too many for one request; an instance takes \
+                 {MAX_OBJECTS_PER_REQUEST} objects and {MAX_PARTS_PER_REQUEST} parts",
+                objects.len()
+            )));
+        }
         let request = UploadsRequest {
             dataset: dataset.clone(),
             objects,

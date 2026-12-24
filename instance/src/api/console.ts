@@ -146,9 +146,9 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
   app.post("/account/terms", async (c) => {
     const { version } = await readJson(
       c.req.raw,
-      z.object({ accept: z.literal(true), version: z.string().optional() }),
+      z.object({ accept: z.literal(true), version: z.string() }),
     );
-    if (version !== undefined && version !== TERMS.version) {
+    if (version !== TERMS.version) {
       throw new ApiError(409, "TermsChanged", "The terms have changed. Read them again first.");
     }
     const acceptedAt = new Date().toISOString();
@@ -265,7 +265,8 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
   app.post("/datasets/:slug/locations", async (c) => {
     const { owner, slug } = await load(c);
     const change = await readJson(c.req.raw, locationsChange);
-    return c.json(await updateLocations(inst, owner, slug, change));
+    await updateLocations(inst, owner, slug, change);
+    return c.json(await detail(owner, slug));
   });
 
   app.delete("/datasets/:slug", async (c) => {

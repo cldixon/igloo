@@ -24,7 +24,12 @@ use crate::record::{is_allowed_scheme, is_loopback};
 /// The largest JSON answer accepted from an identity or records service.
 pub(crate) const MAX_JSON: u64 = 8 * 1024 * 1024;
 
+/// The longest a request waits, over all its tries, because a service said to with `Retry-After`.
+/// Asked for more, it fails at once and says how long.
+const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+
 /// When to try a failed request again. Only connection problems, 408, 425, 429 and 5xx are.
+/// A 429 is tried again when its `Retry-After` says, if that is within a minute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
     /// Tries per request, including the first. At least 1.
@@ -142,8 +147,24 @@ impl Http {
         mut attempt: impl FnMut() -> F,
     ) -> Result<T> {
         let mut delay = self.retry.base_delay;
+        let mut patience = MAX_RATE_LIMIT_WAIT;
         for _ in 1..self.retry.attempts {
             match attempt().await {
+                Err(Error::RateLimited {
+                    url,
+                    retry_after: Some(wait),
+                }) => {
+                    let Some(left) = patience.checked_sub(wait) else {
+                        return Err(Error::RateLimited {
+                            url,
+                            retry_after: Some(wait),
+                        });
+                    };
+                    patience = left;
+                    tracing::debug!(%url, ?wait, "too many requests, waiting");
+                    // Not a moment sooner, and not all at once.
+                    tokio::time::sleep(wait + jitter(self.retry.base_delay)).await;
+                }
                 Err(error) if error.is_transient() => {
                     tracing::debug!(%error, "retrying");
                     tokio::time::sleep(jitter(delay)).await;
@@ -166,6 +187,9 @@ impl Http {
         let status = response.status();
         if status.is_success() {
             return Ok(response);
+        }
+        if let Some(error) = rate_limited(&response, url) {
+            return Err(error);
         }
         // Services explain themselves as `{ "error", "message" }`. Anything else is not worth showing.
         let body = self
@@ -204,6 +228,9 @@ impl Http {
         self.counts.0.fetch_add(1, Ordering::Relaxed);
         let response = request.send().await.map_err(|e| network(url, e))?;
         let status = response.status();
+        if let Some(error) = rate_limited(&response, url) {
+            return Err(error);
+        }
         let body = self
             .read_body(response, url, MAX_MANIFEST_BYTES * 4)
             .await?;
@@ -281,6 +308,9 @@ impl Http {
         if status.is_success() {
             let etag = response.headers().get(header::ETAG);
             return Ok(etag.and_then(|v| v.to_str().ok()).map(str::to_owned));
+        }
+        if let Some(error) = rate_limited(&response, url) {
+            return Err(error);
         }
         // S3 answers in XML. Only the code is safe to show: the rest can quote the signature.
         let body = self.read_body(response, url, 64 * 1024).await;
@@ -490,6 +520,30 @@ fn network(url: &Url, error: reqwest::Error) -> Error {
     }
 }
 
+/// The error for a 429, from any service.
+fn rate_limited(response: &reqwest::Response, url: &Url) -> Option<Error> {
+    if response.status() != StatusCode::TOO_MANY_REQUESTS {
+        return None;
+    }
+    let after = response.headers().get(header::RETRY_AFTER);
+    Some(Error::RateLimited {
+        url: redact(url),
+        retry_after: after
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| retry_after(value, chrono::Utc::now())),
+    })
+}
+
+/// `Retry-After` is a number of seconds or a date.
+fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some(at.signed_duration_since(now).to_std().unwrap_or_default())
+}
+
 /// 50% to 100% of `delay`, so that parallel requests do not all return at once.
 fn jitter(delay: Duration) -> Duration {
     let nanos = SystemTime::now()
@@ -518,4 +572,21 @@ pub(crate) fn join(base: &Url, path: &str) -> Url {
     let mut url = base.clone();
     url.set_path(&format!("{}/{path}", base.path().trim_end_matches('/')));
     url
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_retry_after() {
+        let now = "2026-12-24T10:00:00Z".parse().unwrap();
+        let read = |value| retry_after(value, now).map(|wait| wait.as_secs());
+        assert_eq!(read("7"), Some(7));
+        assert_eq!(read("Thu, 24 Dec 2026 10:00:30 GMT"), Some(30));
+        assert_eq!(read("Thu, 24 Dec 2026 09:00:00 GMT"), Some(0));
+        for wrong in ["", "-1", "soon", "1.5"] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+    }
 }

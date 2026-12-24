@@ -345,6 +345,7 @@ fn uploads(plan: &Plan) -> Vec<Upload> {
             uploads.push(Upload {
                 object: UploadObject::Outboard {
                     blake3,
+                    sha256: Some(Sha256::of(&file.outboard)),
                     size: outboard.size,
                 },
                 source: Source::Memory(Bytes::from(file.outboard.clone())),

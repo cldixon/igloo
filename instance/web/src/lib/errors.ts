@@ -1,11 +1,13 @@
 import type { ErrorBody } from "@igloo/shared";
-import { formatBytes } from "@igloo/ui/format";
+import { formatBytes, plural } from "@igloo/ui/format";
 
 /** A request the server refused, with its code. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly body: ErrorBody,
+    /** Seconds to wait, when the server said. */
+    readonly retryAfter?: number,
   ) {
     super(body.message);
   }
@@ -41,9 +43,8 @@ const ADVICE: Record<string, string | { text: string } | null> = {
   NoStorage: null,
   // Signing in
   WrongSetupCode: "It is in the server's log, or in IGLOO_SETUP_CODE if you set that.",
-  TooManyAttempts: {
-    text: "Ten wrong setup codes in ten minutes is the limit. Wait ten minutes, then try again with the code from the server's log.",
-  },
+  TooManyAttempts: "Nothing is lost, and waiting is all it needs.",
+  RateLimited: { text: "" }, // Written below, with how long to wait.
   SignInFailed:
     "Check the spelling. It is the handle you use on Bluesky or any other AT Protocol app, such as maya.bsky.social.",
   // Datasets
@@ -70,6 +71,9 @@ const ADVICE: Record<string, string | { text: string } | null> = {
   WrongHash: null,
   NotUploaded: "Try the upload again.",
   IncompleteUpload: "Try the upload again.",
+  KeyTaken: {
+    text: "The bucket already has a different file where this one would go, and igloo never overwrites one. Nothing was changed. If an earlier upload broke off, delete that object in your bucket's own console, then add the file again.",
+  },
   NoSuchUpload: { text: "That upload is no longer known to the server. Add the file again." },
   FileTooLarge: null,
   QuotaExceeded: "Remove files you don't need, or publish from your own instance.",
@@ -80,6 +84,9 @@ const ADVICE: Record<string, string | { text: string } | null> = {
   VersionConflict:
     "Something else published at the same time. Look at the versions, then try again.",
   TermsNeeded: { text: "Accept this site's terms before you publish." },
+  TermsChanged: {
+    text: "The terms changed since you opened this. Read them again, then accept them.",
+  },
   LicenseNeeded: {
     text: "Choose a licence first. This site needs one, so people know what they may do with the data.",
   },
@@ -111,6 +118,8 @@ const FIELDS: Record<string, string> = {
   expiresAt: "The expiry date",
   datasets: "Datasets",
   actions: "What the token may do",
+  add: "That location",
+  remove: "That location",
 };
 
 const sentence = (s: string) => {
@@ -128,6 +137,12 @@ function invalidRequest(message: string): string {
   return sentence(`${label} can't be saved like this: ${field[2]!}`);
 }
 
+function tooMany(seconds = 60): string {
+  const wait =
+    seconds < 90 ? plural(Math.ceil(seconds), "second") : plural(Math.ceil(seconds / 60), "minute");
+  return `That was too many requests in a short time. Wait ${wait}, then try again.`;
+}
+
 /** Any failure as sentences for a person. */
 export function explain(error: unknown): string {
   if (!(error instanceof ApiError)) {
@@ -143,6 +158,7 @@ export function explain(error: unknown): string {
     (_, n: string) => `${formatBytes(Number(n))}B`,
   );
   if (error.code === "InvalidRequest") return invalidRequest(said);
+  if (error.code === "RateLimited") return tooMany(error.retryAfter);
   const advice = ADVICE[error.code];
   if (advice && typeof advice === "object") return advice.text;
   return [sentence(said), advice].filter(Boolean).join(" ");

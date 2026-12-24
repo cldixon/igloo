@@ -28,6 +28,12 @@ pub struct Instance {
     pub actions: Mutex<Vec<&'static str>>,
     pub read_only: AtomicBool,
     pub uploads_off: AtomicBool,
+    /// Refuse uploads as if other bytes were in their place.
+    pub key_taken: AtomicBool,
+    /// The sha256 given with each object that was to be uploaded.
+    pub checksums: Mutex<Vec<Option<String>>>,
+    /// Answer 429 to this many requests, with this `retry-after`.
+    pub limited: Mutex<(usize, &'static str)>,
     /// From before `versions`, `metadata`, `locations` and `whoami.root`.
     pub old: AtomicBool,
     /// Say in `whoami` where the bucket is.
@@ -75,6 +81,9 @@ impl Instance {
             actions: Mutex::new(vec!["publish", "share", "read"]),
             read_only: Default::default(),
             uploads_off: Default::default(),
+            key_taken: Default::default(),
+            limited: Default::default(),
+            checksums: Default::default(),
             old: Default::default(),
             root: Default::default(),
             part_size: AtomicU64::new(64 << 20),
@@ -112,6 +121,12 @@ impl Instance {
             .lock()
             .unwrap()
             .push(format!("{} {path}", request.method));
+        let (left, after) = &mut *self.limited.lock().unwrap();
+        if *left > 0 {
+            *left -= 1;
+            let (status, _, body) = refuse(429, "RateLimited", "Too many requests.");
+            return (status, vec![("retry-after", after.to_string())], body);
+        }
         let parts: Vec<_> = path.split('/').collect();
         match (request.method.as_str(), parts.as_slice()) {
             ("POST", ["links"]) => return self.links(&request.json()),
@@ -272,6 +287,13 @@ impl Instance {
         if self.uploads_off.load(SeqCst) {
             return refuse(403, "UploadsOff", "this server takes no uploads");
         }
+        if self.key_taken.load(SeqCst) {
+            return refuse(
+                409,
+                "KeyTaken",
+                "The bucket already has something else at a/b",
+            );
+        }
         let part_size = self.part_size.load(SeqCst);
         let objects = body["objects"].as_array().unwrap().iter().map(|object| {
             let hash = |name: &str| object[name].as_str().unwrap().to_owned();
@@ -302,6 +324,8 @@ impl Instance {
                 return json!({ "key": key, "exists": false,
                                "upload": { "id": id, "partSize": part_size, "parts": parts } });
             }
+            let sum = object["sha256"].as_str().map(str::to_owned);
+            self.checksums.lock().unwrap().push(sum);
             let (mut url, mut headers) = (self.link(&key), json!({}));
             if let Some(sum) = object["sha256"].as_str() {
                 url += &format!("&checksum={sum}");

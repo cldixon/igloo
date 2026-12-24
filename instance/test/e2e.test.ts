@@ -387,7 +387,11 @@ test("a tool reads versions and edits the description and locations", async () =
   expect(await refusal(maya.post("/datasets/secrets/locations", { add: [mirror] }))).toBe(
     "409 PublicBucket",
   );
-  await maya.post("/datasets/rivers/locations", { remove: [mirror.url] });
+  const removed = await maya.post<DatasetDetail>("/datasets/rivers/locations", {
+    remove: [mirror.url],
+  });
+  expect(removed.dataset.locations).toEqual([{ type: "gate", url: server.url, own: true }]);
+  expect(removed.versions).toHaveLength(3);
   expect((await readRecord(NSID.dataset, "rivers")).value.locations).toEqual([gate]);
 
   for (const [path, body] of [

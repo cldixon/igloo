@@ -1,13 +1,14 @@
 <script lang="ts">
   import { invalidate } from "$app/navigation";
   import { Button, Dialog, Field, Notice, formatBytes, plural } from "@igloo/ui";
-  import type { DatasetDetail, Published, Status } from "@igloo/shared";
-  import { acceptTerms, changeDataset, publish } from "$lib/api";
+  import type { DatasetDetail, Published, Status, Terms } from "@igloo/shared";
+  import { acceptTerms, ApiError, changeDataset, getTerms, publish } from "$lib/api";
   import { describeDiff, type Diff } from "$lib/diff";
   import { instance } from "$lib/instance.svelte";
   import { nameOf } from "$lib/text";
   import LicenseField from "./LicenseField.svelte";
   import Problem from "./Problem.svelte";
+  import TermsField from "./TermsField.svelte";
 
   /** What publishing will do, in full, before it is done. */
   let {
@@ -52,17 +53,32 @@
       diff.removed.length === 0,
   );
 
+  let terms = $state.raw<Terms | null>(null);
+  let termsError = $state<unknown>(null);
+
   $effect(() => {
     if (!open) error = null;
   });
+  $effect(() => {
+    if (open && needsTerms && !terms) void readTerms();
+  });
+  async function readTerms() {
+    accepted = false;
+    termsError = null;
+    try {
+      terms = await getTerms();
+    } catch (e) {
+      termsError = e;
+    }
+  }
 
   async function go(event: SubmitEvent) {
     event.preventDefault();
     busy = true;
     error = null;
     try {
-      if (needsTerms && accepted) {
-        await acceptTerms();
+      if (needsTerms && accepted && terms) {
+        await acceptTerms(terms.version);
         await invalidate("igloo:session");
       }
       if (needsLicense) await changeDataset(d.slug, { license: license.trim() });
@@ -75,6 +91,12 @@
       await onpublished(result);
     } catch (e) {
       error = e;
+      if (e instanceof ApiError && e.code === "TermsChanged") await readTerms();
+      // Accepted before, but the terms changed since this page was loaded.
+      if (e instanceof ApiError && e.code === "TermsNeeded") {
+        terms = null;
+        await invalidate("igloo:session");
+      }
     }
     busy = false;
   }
@@ -122,20 +144,13 @@
     </Field>
     {#if needsLicense}<LicenseField bind:value={license} required />{/if}
     {#if needsTerms}
-      <label class="check">
-        <input type="checkbox" name="terms" bind:checked={accepted} required />
-        <span
-          >I accept this site's
-          {#if status.mainSite}<a href="{status.mainSite}/policy" target="_blank" rel="noopener"
-              >terms</a
-            >{:else}terms{/if}.</span
-        >
-      </label>
+      <Problem error={termsError} title="Couldn't load this site's terms" />
+      {#if terms}<TermsField {terms} bind:accepted />{/if}
     {/if}
     <Problem {error} title="Not published" />
     <div class="flex flex-wrap justify-end gap-2">
       <Button onclick={() => (open = false)}>Cancel</Button>
-      <Button type="submit" variant="primary" disabled={busy}
+      <Button type="submit" variant="primary" disabled={busy || (needsTerms && !terms)}
         >{busy ? "Publishing…" : `Publish version ${next}`}</Button
       >
     </div>

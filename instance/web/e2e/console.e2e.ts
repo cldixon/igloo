@@ -294,8 +294,56 @@ try {
     await page.getByRole("cell", { name: "sites.parquet" }).waitFor();
     await shot(page, "13-versions");
     await page.getByRole("link", { name: "Locations" }).click();
-    await page.getByRole("cell", { name: url }).waitFor();
+    await page.locator(`[data-location="${url}"]`).waitFor();
     await shot(page, "14-locations");
+  });
+
+  await step("a mirror is listed in the record, and taken out again", async () => {
+    const mirror = "https://mirror.example.org/river-levels";
+    const recorded = async () => {
+      const res = await fetch(`${url}/igloo/v1/datasets/${network.owner.did}/river-levels`);
+      const { dataset } = (await res.json()) as { dataset: { locations: { url: string }[] } };
+      return dataset.locations.map((l) => l.url);
+    };
+    check(
+      (await page.getByRole("button", { name: `Remove ${url}` }).count()) === 0,
+      "the instance's own location to stay",
+    );
+    await page.getByLabel("Address").fill("https://user:secret@mirror.example.org/x");
+    await page.getByRole("button", { name: "Add location" }).click();
+    await page.getByRole("alert").filter({ hasText: "Not added" }).waitFor();
+    await shot(page, "14b-location-refused");
+    await page.getByLabel("Address").fill(mirror);
+    await page.getByRole("button", { name: "Add location" }).click();
+    await page.locator(`[data-location="${mirror}"]`).waitFor();
+    check((await recorded()).join() === [url, mirror].join(), "the record to list the mirror");
+    await shot(page, "14c-mirror");
+    await phone(page, "14c-mirror");
+    await page.getByRole("button", { name: `Remove ${mirror}` }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await page.locator(`[data-location="${mirror}"]`).waitFor({ state: "detached" });
+    check((await recorded()).join() === url, "the record to be as it was");
+  });
+
+  await step("too many requests, and a taken place in the bucket, are explained", async () => {
+    await page.route(`${url}/api/datasets/river-levels/locations`, (route: any) =>
+      route.fulfill({
+        status: 429,
+        headers: { "retry-after": "7" },
+        json: { error: "RateLimited", message: "Too many requests. Try again in 7 s." },
+      }),
+    );
+    await page.getByLabel("Address").fill("https://mirror.example.org/x");
+    await page.getByRole("button", { name: "Add location" }).click();
+    await page.getByRole("alert").filter({ hasText: "Wait 7 seconds" }).waitFor();
+    await page.route(`${url}/api/datasets/river-levels/draft/uploads`, (route: any) =>
+      route.fulfill({ status: 409, json: { error: "KeyTaken", message: "…" } }),
+    );
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    await page.getByTestId("files").setInputFiles(csv);
+    await page.getByRole("alert").filter({ hasText: "igloo never overwrites one" }).waitFor();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.getByRole("button", { name: "Remove levels.csv" }).click();
   });
 
   await step("an upload can be cancelled, and a failed one retried", async () => {
@@ -380,6 +428,8 @@ try {
   await step("a token is shown once and works", async () => {
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("link", { name: "Publishing tokens" }).click();
+    // The General tab has a "Name" too, for as long as it is still there.
+    await page.getByRole("heading", { name: "New token" }).waitFor();
     await page.getByLabel("Name", { exact: true }).fill("nightly export");
     await page.getByRole("radio", { name: "Only some" }).check();
     await page.getByRole("checkbox", { name: "river-levels" }).check();
@@ -406,6 +456,7 @@ try {
 
   await step("settings: name, bucket without its key, rebuild, access log", async () => {
     await page.getByRole("link", { name: "General" }).click();
+    await page.getByRole("button", { name: "Rebuild now" }).waitFor();
     await page.getByLabel("Name", { exact: true }).fill("Maya's data");
     await page.getByLabel("Description").fill("River measurements.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -543,6 +594,10 @@ try {
     await measured(guest, "levels.csv").waitFor({ timeout: 60_000 });
     await publish(guest, 1);
     await guest.getByLabel("Licence").fill("CC0-1.0");
+    await guest.getByText("Public means public.").waitFor();
+    const { version } = (await (await fetch(`${many}/api/terms`)).json()) as { version: string };
+    await guest.getByText(`Version ${version}`).waitFor();
+    await guest.getByText("no lawyer has read it").waitFor();
     await guest.getByLabel(/I accept this site's/).check();
     await shot(guest, "30-multi-publish");
     await confirmPublish(guest, 1);

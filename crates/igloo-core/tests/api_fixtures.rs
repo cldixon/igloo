@@ -60,5 +60,5 @@ fn every_api_fixture() {
         );
         seen.insert(name);
     }
-    assert!(seen.len() >= 24, "{seen:?}");
+    assert!(seen.len() >= 29, "{seen:?}");
 }
