@@ -1,15 +1,12 @@
 /** The columns and first rows of one file (docs/spec.md, section 4). */
 import type { Preview } from "@igloo/api";
-import { StorageError } from "@igloo/storage";
 import { ApiError } from "../errors.ts";
 import type { FileSpace } from "../files.ts";
-import { compressionOf, formatOf } from "./format.ts";
-import { readParquet } from "./parquet.ts";
+import { readParquetApart } from "./apart.ts";
+import { compressionOf, formatOf, shortened } from "./format.ts";
 import { readDelimited, readJsonLines } from "./text.ts";
 
 const SAMPLE_BYTES = 1024 * 1024;
-/** Longer texts are cut in a preview. */
-const MAX_TEXT = 2000;
 
 export async function preview(space: FileSpace, path: string, rows: number): Promise<Preview> {
   const format = formatOf(path);
@@ -21,16 +18,14 @@ export async function preview(space: FileSpace, path: string, rows: number): Pro
 
   let answer: Omit<Preview, "path" | "format">;
   if (format === "parquet") {
-    try {
-      const read = (offset: number, length: number) => space.read(path, offset, length);
-      answer = { ...(await readParquet(size, read, rows)), sampled: false };
-    } catch (error) {
-      // The bucket's failures and our own refusals say what they are. The rest is a file that isn't Parquet.
-      if (error instanceof ApiError || error instanceof StorageError) throw error;
+    const read = (offset: number, length: number) => space.read(path, offset, length);
+    const table = await readParquetApart(size, read, rows);
+    if (!table) {
       throw notATable(
         "It can't be read as Parquet, so it may be damaged or use something unusual.",
       );
     }
+    answer = { ...table, sampled: false };
   } else {
     const bytes = await space.read(path, 0, SAMPLE_BYTES);
     const { text, cut } =
@@ -39,20 +34,20 @@ export async function preview(space: FileSpace, path: string, rows: number): Pro
         : { text: decode(bytes), cut: size > bytes.length };
     const table =
       format === "jsonl"
-        ? readJsonLines(text, cut)
-        : readDelimited(text, format === "tsv" ? "\t" : undefined, cut);
+        ? readJsonLines(text, cut, rows)
+        : readDelimited(text, format === "tsv" ? "\t" : undefined, cut, rows);
     if (!table) throw notATable("One of its first lines isn't JSON.");
     if (cut && table.columns.length === 0)
       throw notATable("Its first record is larger than 1 MiB.");
     const { columns, read } = table;
     answer = {
       columns,
-      rows: table.rows.slice(0, rows),
+      rows: table.rows.map((row) => row.map(shortened)),
       ...(!cut && { rowCount: read }),
       sampled: cut,
     };
   }
-  return { path, format, ...answer, rows: answer.rows.map((row) => row.map(shortened)) };
+  return { path, format, ...answer };
 }
 
 /** The start of a gzip file, unpacked up to the same size, however far that goes. */
@@ -84,15 +79,6 @@ async function gunzip(bytes: Uint8Array<ArrayBuffer>, cutAlready: boolean) {
 }
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-
-const shortened = (value: unknown): unknown => {
-  if (typeof value === "string" && value.length > MAX_TEXT) return `${value.slice(0, MAX_TEXT)}…`;
-  if (typeof value === "object" && value !== null) {
-    const text = JSON.stringify(value);
-    return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : value;
-  }
-  return value;
-};
 
 const notATable = (why = "Igloo previews Parquet, CSV, TSV and JSON Lines files.") =>
   new ApiError(422, "NotATable", "This file can't be shown as a table.", { hint: why });

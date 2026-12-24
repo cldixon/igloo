@@ -161,7 +161,7 @@ pub fn etag(bytes: &[u8]) -> String {
 
 fn take(counter: &AtomicUsize) -> bool {
     counter
-        .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+        .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
         .is_ok()
 }
 

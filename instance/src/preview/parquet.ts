@@ -8,7 +8,6 @@ import {
   type FileMetaData,
 } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
-import { ApiError } from "../errors.ts";
 
 type Element = {
   name: string;
@@ -21,26 +20,21 @@ type Element = {
 };
 type Node = { element: Element; children: Node[] };
 
-/** Everything one preview may download. */
-const MAX_BYTES = 96 * 1024 * 1024;
 /** How much of a column to fetch when the file has no index of its pages. */
 const COLUMN_BYTES = 8 * 1024 * 1024;
 
+export type ParquetTable = { columns: Column[]; rows: unknown[][]; rowCount: number };
+
+/** Trusts what the file says about its size, so it is for parquet-child.ts only. */
 export async function readParquet(
   size: number,
-  read: (offset: number, length: number) => Promise<Uint8Array<ArrayBuffer>>,
+  read: (start: number, end: number) => Promise<Uint8Array<ArrayBuffer>>,
   rows: number,
-): Promise<{ columns: Column[]; rows: unknown[][]; rowCount: number }> {
-  let left = MAX_BYTES;
+): Promise<ParquetTable> {
   const file: AsyncBuffer = {
     byteLength: size,
     async slice(start, end = size) {
-      if ((left -= end - start) < 0) {
-        throw new ApiError(413, "TooLarge", "This file's rows are too large to preview.", {
-          hint: "Query it, or download it.",
-        });
-      }
-      const bytes = await read(start, end - start);
+      const bytes = await read(start, end);
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     },
   };

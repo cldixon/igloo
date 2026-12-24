@@ -509,6 +509,22 @@ describe("the bucket from the environment", () => {
     await env.remove();
   });
 
+  test("shows nothing to anyone after it was pointed at another place", async () => {
+    let env = await startInstance(bucket.env);
+    let maya = await signIn(env.url);
+    await addDataset(maya, { slug: "all", bucket: "default", prefix: "", public: true });
+    await maya.post("/datasets/all/shares", { days: 1 });
+    // A new key or region is not another place.
+    env = await env.restart({ IGLOO_S3_REGION: "eu-west-1" });
+    maya = await signIn(env.url);
+    expect((await maya.get<Dataset>("/datasets/all")).public).toBe(true);
+    env = await env.restart({ IGLOO_S3_PREFIX: "other/" });
+    maya = await signIn(env.url);
+    expect((await maya.get<Dataset>("/datasets/all")).public).toBe(false);
+    expect((await maya.get("/datasets/all/shares")).shares).toEqual([]);
+    await env.remove();
+  });
+
   test("one that doesn't work doesn't stop the start", async () => {
     const env = await startInstance({ ...bucket.env, IGLOO_S3_ENDPOINT: "nonsense://x y" });
     const maya = await signIn(env.url);
