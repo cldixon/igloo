@@ -28,12 +28,16 @@ docker compose up -d
 docker compose logs igloo        # the setup code
 ```
 
-If you already run a web server, let it handle HTTPS and pass requests on to port 8080 with the
-`X-Forwarded-Proto` header. Tell Igloo its address, and keep the port to this machine:
+If you already run a web server, let it handle HTTPS and pass requests on to port 8080. It should set the
+`X-Forwarded-Proto` header, and set `X-Forwarded-For` to the visitor's address, replacing whatever the visitor
+sent. Tell Igloo its address, and keep the port to this machine:
 
 ```sh
 docker run -d --name igloo --restart unless-stopped \
   -p 127.0.0.1:8080:8080 -v igloo:/data \
   -e IGLOO_PUBLIC_URL=https://data.example.com \
+  -e IGLOO_CLIENT_IP_HEADER=x-forwarded-for \
   ghcr.io/cldixon/igloo
 ```
+
+With the last setting, a stranger who guesses passwords only locks themselves out, not you.
