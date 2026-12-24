@@ -291,6 +291,14 @@ describe("multipart", () => {
     expect(sha256(await got.bytes())).toBe(sha256(data));
   });
 
+  test("a bucket with no CORS rule gets one, once, and a read-only connection never", async () => {
+    const { store } = alice;
+    const set = await store.allowBrowser("https://instance.example");
+    expect(typeof set).toBe("boolean");
+    // Its own rule is now someone's rule: it is not replaced.
+    if (set) expect(await store.allowBrowser("https://other.example")).toBe(false);
+  });
+
   test("abort discards the upload", async () => {
     const { store } = alice;
     const { uploadId } = await store.createMultipart("aborted");

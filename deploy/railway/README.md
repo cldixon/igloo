@@ -113,7 +113,7 @@ other two services so that they can find them.
 New, Bucket. Railway's buckets are always private and put the bucket's name in the host name, which is
 what Igloo expects: leave `IGLOO_S3_FORCE_PATH_STYLE` and `IGLOO_S3_PUBLIC_URL` unset.
 
-**Browsers need a CORS rule** to upload to it, and to read files for queries. `railway.ts` sets it.
+**Browsers need a CORS rule** to upload to it, and to read files for queries. The instance sets one itself when its self-test finds none (if the key may); otherwise set it by hand. `railway.ts` sets it too.
 Otherwise, with the AWS CLI and the values from the bucket's Credentials tab:
 
 ```sh

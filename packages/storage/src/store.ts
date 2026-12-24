@@ -4,9 +4,11 @@ import {
   CopyObjectCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  GetBucketCorsCommand,
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  PutBucketCorsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -106,6 +108,12 @@ export interface ObjectStore extends ObjectReader {
   ): Promise<{ etag?: string }>;
   /** Drops the parts uploaded so far. Succeeds when the upload is already gone. */
   abortMultipart(key: string, uploadId: string): Promise<void>;
+  /**
+   * Let pages at `origin` upload to the bucket and read from it, by giving the bucket a CORS rule.
+   * Only when the bucket has no rules at all: someone's own rules are never replaced. Answers
+   * whether it set one. Never throws: many keys may not change a bucket's settings.
+   */
+  allowBrowser(origin: string): Promise<boolean>;
 }
 
 /** Listing, for the owner's console only. Kept apart so that it has to be asked for by name. */
@@ -235,6 +243,39 @@ export function openConnection(
       await attempt("delete", key, () => client.send(new DeleteObjectCommand(at(key)))).catch(
         ignoreNotFound,
       );
+    },
+    async allowBrowser(origin) {
+      if (connection.readOnly) return false;
+      try {
+        const existing = await client.send(new GetBucketCorsCommand({ Bucket })).then(
+          (res) => res.CORSRules ?? [],
+          (error: { name?: string; $metadata?: { httpStatusCode?: number } }) => {
+            if (error.name === "NoSuchCORSConfiguration" || error.$metadata?.httpStatusCode === 404)
+              return [];
+            throw error;
+          },
+        );
+        if (existing.length > 0) return false;
+        await client.send(
+          new PutBucketCorsCommand({
+            Bucket,
+            CORSConfiguration: {
+              CORSRules: [
+                {
+                  AllowedOrigins: [origin],
+                  AllowedMethods: ["GET", "HEAD", "PUT"],
+                  AllowedHeaders: ["*"],
+                  ExposeHeaders: ["ETag", "Content-Range", "Accept-Ranges"],
+                  MaxAgeSeconds: 3600,
+                },
+              ],
+            },
+          }),
+        );
+        return true;
+      } catch {
+        return false;
+      }
     },
     async copy(from, to) {
       writable("copy");

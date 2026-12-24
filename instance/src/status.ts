@@ -244,24 +244,32 @@ async function checkBrowserUploads(inst: Instance, owner: string): Promise<Check
   if (!store || store.connection.readOnly) {
     return { name, status: "skip", detail: "this connection is read-only" };
   }
-  try {
-    const { url } = await store.signPut("igloo/v1/self-test/cors", { expiresIn: 60, size: 1 });
-    const res = await fetch(url, {
-      method: "OPTIONS",
-      headers: {
-        origin: inst.settings.publicUrl,
-        "access-control-request-method": "PUT",
-        "access-control-request-headers": "x-amz-checksum-sha256",
-      },
-      signal: AbortSignal.timeout(10_000),
-    });
-    await res.body?.cancel();
-    const origin = res.headers.get("access-control-allow-origin");
-    if (res.ok && (origin === "*" || origin === inst.settings.publicUrl)) {
-      return { name, status: "pass" };
+  const allowed = async (): Promise<boolean> => {
+    try {
+      const { url } = await store.signPut("igloo/v1/self-test/cors", { expiresIn: 60, size: 1 });
+      const res = await fetch(url, {
+        method: "OPTIONS",
+        headers: {
+          origin: inst.settings.publicUrl,
+          "access-control-request-method": "PUT",
+          "access-control-request-headers": "x-amz-checksum-sha256",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      await res.body?.cancel();
+      const origin = res.headers.get("access-control-allow-origin");
+      return res.ok && (origin === "*" || origin === inst.settings.publicUrl);
+    } catch {
+      return false;
     }
-  } catch {
-    // The same advice either way.
+  };
+  if (await allowed()) return { name, status: "pass" };
+  // A bucket with no rule of its own gets ours, so that the owner needn't know what CORS is.
+  if (await store.allowBrowser(inst.settings.publicUrl)) {
+    for (const wait of [0, 1000, 3000]) {
+      await Bun.sleep(wait);
+      if (await allowed()) return { name, status: "pass" };
+    }
   }
   return {
     name,
