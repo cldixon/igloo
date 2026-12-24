@@ -234,7 +234,8 @@ const folder = z
   .refine((p) => p === "" || (p.endsWith("/") && !p.startsWith("/")), 'A folder ends in "/"');
 export const connection = z.object({
   provider: z.enum(PROVIDERS),
-  endpoint: z.url({ protocol: /^https?$/ }).optional(),
+  /** As pasted: the check adds a missing scheme and takes a bucket's name out of the path. */
+  endpoint: z.string().trim().max(2048).optional(),
   region: z.string().trim().max(64).optional(),
   /** Leave out to be told which ones the key can list. */
   bucket: z.string().trim().max(255).optional(),
@@ -282,7 +283,13 @@ export type CheckResult = {
   ok: boolean;
   steps: { step: CheckStep; status: "pass" | "fail" | "skip"; problem?: Problem }[];
   /** What the check worked out or corrected. Save with these. */
-  use: { endpoint?: string; region: string; delivery: Delivery };
+  use: {
+    endpoint?: string;
+    region: string;
+    delivery: Delivery;
+    /** The bucket's name, when it was found in the endpoint. */
+    bucket?: string;
+  };
   /** When no bucket was named, or it wasn't found, and the key may list them. */
   buckets?: string[];
   /** A writable bucket whose own CORS rules don't let the console upload: the rule to add. */

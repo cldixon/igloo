@@ -1,13 +1,15 @@
-//! Arrow record batches from dataset files, and an [`ObjectStore`] over a dataset.
+//! Files as Arrow record batches.
 //!
-//! Parquet is read with verified range requests: only the footer and the chosen columns are
-//! fetched. The other formats are fetched whole.
+//! Of Parquet, only the footer and the chosen columns are fetched. The other formats are fetched
+//! whole, once.
+
+mod infer;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashSet,
     fmt,
     fs::File,
-    io::BufReader,
+    io::{self, BufReader, Read, Seek, SeekFrom},
     ops::Range,
     pin::Pin,
     sync::Arc,
@@ -15,16 +17,10 @@ use std::{
 };
 
 use arrow_array::{RecordBatch, RecordBatchOptions};
+use arrow_cast::cast;
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
-use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::Utc;
 use futures::{FutureExt, Stream, StreamExt, TryStreamExt, future::BoxFuture, stream::BoxStream};
-use object_store::{
-    Attributes, CopyOptions, Extensions, GetOptions, GetResult, GetResultPayload, ListResult,
-    MultipartUpload, ObjectMeta, ObjectStore, PutMultipartOptions, PutOptions, PutPayload,
-    PutResult, path::Path as StorePath,
-};
 use parquet::{
     arrow::{
         ParquetRecordBatchStreamBuilder, ProjectionMask,
@@ -32,36 +28,24 @@ use parquet::{
         async_reader::{AsyncFileReader, MetadataFetch},
     },
     errors::ParquetError,
-    file::metadata::{PageIndexPolicy, ParquetMetaData, ParquetMetaDataReader},
+    file::metadata::{ParquetMetaData, ParquetMetaDataReader},
 };
 
-use crate::error::{Error, Result};
-use crate::hash::blocking;
-use crate::manifest::{Column, Format};
-use crate::read::{Dataset, DatasetFile, segments};
+use crate::{
+    dataset::{RemoteFile, TAIL},
+    error::{Error, Result},
+    store::blocking,
+};
 
-/// Bytes read from the end of a Parquet file to find its footer. One verified group.
-const FOOTER_HINT: usize = 64 * 1024;
+const BATCH: usize = 8192;
 
 /// What to read of a table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScanOptions {
-    /// Only these columns, by name. They come in the file's order. Default: all.
+    /// Only these columns, in this order. Default: all.
     pub columns: Option<Vec<String>>,
     /// Stop after this many rows.
     pub limit: Option<usize>,
-    /// The most rows per batch.
-    pub batch_size: usize,
-}
-
-impl Default for ScanOptions {
-    fn default() -> Self {
-        Self {
-            columns: None,
-            limit: None,
-            batch_size: 8192,
-        }
-    }
 }
 
 /// A stream of record batches that knows its schema.
@@ -81,19 +65,15 @@ impl Scan {
         self.batches.try_collect().await
     }
 
-    fn new(
-        schema: SchemaRef,
-        batches: impl Stream<Item = Result<RecordBatch>> + Send + 'static,
-        limit: Option<usize>,
-    ) -> Self {
-        let Some(limit) = limit else {
-            return Self {
-                schema,
-                batches: batches.boxed(),
-            };
-        };
-        let batches = batches.boxed();
-        let limited = futures::stream::try_unfold((batches, limit), async |(mut batches, left)| {
+    /// Bring batches to `schema`, and stop after `limit` rows.
+    pub(crate) fn shaped(self, schema: SchemaRef, limit: Option<usize>) -> Self {
+        let target = schema.clone();
+        let batches = self
+            .batches
+            .map(move |batch| shape(&batch?, &target).map_err(Error::from))
+            .boxed();
+        let state = (batches, limit.unwrap_or(usize::MAX));
+        let batches = futures::stream::try_unfold(state, async |(mut batches, left)| {
             if left == 0 {
                 return Ok(None);
             }
@@ -104,16 +84,14 @@ impl Scan {
         });
         Self {
             schema,
-            batches: limited.boxed(),
+            batches: batches.boxed(),
         }
     }
 }
 
 impl fmt::Debug for Scan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Scan")
-            .field("schema", &self.schema)
-            .finish_non_exhaustive()
+        write!(f, "Scan({:?})", self.schema)
     }
 }
 
@@ -124,263 +102,235 @@ impl Stream for Scan {
     }
 }
 
-impl Dataset {
-    /// Read one file as record batches: Parquet, CSV, TSV, JSON Lines or an Arrow file.
-    pub async fn scan(&self, path: &str, options: ScanOptions) -> Result<Scan> {
-        self.open(path)?.scan(options).await
-    }
-
-    /// Read one whole file into memory as record batches.
-    pub async fn to_arrow(&self, path: &str) -> Result<Vec<RecordBatch>> {
-        self.scan(path, ScanOptions::default())
-            .await?
-            .collect()
-            .await
-    }
-
-    /// The files that can be read as tables, in the manifest's order.
-    pub fn tables(&self) -> Vec<DatasetFile> {
-        let files = self.files().iter();
-        files
-            .filter_map(|file| self.open(&file.path).ok())
-            .filter(DatasetFile::is_table)
-            .collect()
-    }
-
-    /// This version's files as a read-only object store, for engines that take one. Objects are
-    /// named by their path in the dataset, and every read is verified.
-    pub fn object_store(&self) -> DatasetStore {
-        let paths = self
-            .files()
-            .iter()
-            .map(|file| StorePath::from(file.path.as_str()));
-        DatasetStore {
-            index: paths.zip(0..).collect(),
-            dataset: self.clone(),
+/// The columns of `schema` out of a batch, by name and as its types.
+fn shape(batch: &RecordBatch, schema: &SchemaRef) -> Result<RecordBatch, ArrowError> {
+    let columns = schema.fields().iter().map(|field| {
+        let column = batch.column(batch.schema_ref().index_of(field.name())?);
+        if column.data_type() == field.data_type() {
+            Ok(column.clone())
+        } else {
+            cast(column, field.data_type())
         }
-    }
+    });
+    let columns = columns.collect::<Result<_, _>>()?;
+    let rows = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+    RecordBatch::try_new_with_options(schema.clone(), columns, &rows)
 }
 
-impl DatasetFile {
-    /// The file's format, from the manifest or else its extension.
-    pub fn format(&self) -> Option<Format> {
-        self.entry()
-            .format
-            .or_else(|| Format::from_path(&self.entry().path))
+/// The formats that are tables, with the separator of CSV and TSV.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Parquet,
+    Csv(u8),
+    Jsonl,
+    Arrow,
+}
+
+impl RemoteFile {
+    pub(crate) fn format(&self) -> Option<Format> {
+        let lower = self.path().to_ascii_lowercase();
+        if [".zst", ".bz2", ".xz"]
+            .iter()
+            .any(|end| lower.ends_with(end))
+        {
+            return None;
+        }
+        // The instance looks through this: `sites.csv.gz` is csv to it.
+        let gzip = lower.ends_with(".gz");
+        match self.entry().format.as_deref()? {
+            "csv" => Some(Format::Csv(b',')),
+            "tsv" => Some(Format::Csv(b'\t')),
+            "jsonl" => Some(Format::Jsonl),
+            "parquet" if !gzip => Some(Format::Parquet),
+            "arrow" if !gzip => Some(Format::Arrow),
+            _ => None,
+        }
     }
 
-    /// Whether [`scan`](Self::scan) can read a file of this format.
+    /// Whether [`scan`](Self::scan) can read it: Parquet, CSV, TSV, JSON Lines or an Arrow file.
     pub fn is_table(&self) -> bool {
-        matches!(
-            self.format(),
-            Some(Format::Parquet | Format::Csv | Format::Tsv | Format::Jsonl | Format::Arrow)
-        )
+        self.format().is_some()
+    }
+
+    fn known_format(&self) -> Result<Format> {
+        self.format().ok_or_else(|| {
+            Error::Unsupported(format!(
+                "{} cannot be read as a table; Parquet, CSV, TSV, JSON Lines and Arrow files can",
+                self.path()
+            ))
+        })
+    }
+
+    /// The columns of the file.
+    pub async fn schema(&self) -> Result<SchemaRef> {
+        let format = self.known_format()?;
+        if format == Format::Parquet {
+            let reader = ParquetFile(self.clone());
+            let builder = ParquetRecordBatchStreamBuilder::new(reader).await?;
+            return Ok(builder.schema().clone());
+        }
+        let schema = self.0.schema.get_or_try_init(async || {
+            let copy = self.local().await?;
+            blocking(move || copy.schema(format)).await
+        });
+        schema.await.cloned()
     }
 
     /// Read the file as record batches.
     pub async fn scan(&self, options: ScanOptions) -> Result<Scan> {
-        match self.format() {
-            Some(Format::Parquet) => self.scan_parquet(options).await,
-            Some(Format::Csv) => self.scan_csv(b',', options).await,
-            Some(Format::Tsv) => self.scan_csv(b'\t', options).await,
-            Some(Format::Jsonl) => self.scan_jsonl(options).await,
-            Some(Format::Arrow) => self.scan_ipc(options).await,
-            Some(_) | None => Err(Error::Unsupported(format!(
-                "{} cannot be read as a table: only parquet, csv, tsv, jsonl and arrow can",
-                self.entry().path
-            ))),
+        let format = self.known_format()?;
+        let ScanOptions { columns, limit } = options;
+        if format != Format::Parquet {
+            let all = self.schema().await?;
+            let schema = select(&all, columns.as_deref())?;
+            // To count rows, something has to be read of them.
+            let read = if schema.fields().is_empty() && !all.fields().is_empty() {
+                Arc::new(all.project(&[0])?)
+            } else {
+                schema.clone()
+            };
+            let (copy, wanted) = (self.local().await?, read.clone());
+            let batches = blocking(move || copy.batches(format, all, wanted)).await?;
+            return Ok(on_a_thread(batches, read).shaped(schema, limit));
         }
-    }
-
-    async fn scan_parquet(&self, options: ScanOptions) -> Result<Scan> {
         let mut builder = ParquetRecordBatchStreamBuilder::new(ParquetFile(self.clone())).await?;
-        if let Some(columns) = select(builder.schema(), &options)? {
-            let mask = ProjectionMask::roots(builder.parquet_schema(), columns);
+        let schema = select(builder.schema(), columns.as_deref())?;
+        if columns.is_some() {
+            let indices = schema.fields().iter().map(|f| {
+                let found = builder.schema().index_of(f.name());
+                found.expect("selected from this schema")
+            });
+            let mask = ProjectionMask::roots(builder.parquet_schema(), indices);
             builder = builder.with_projection(mask);
         }
-        if let Some(limit) = options.limit {
+        if let Some(limit) = limit {
             builder = builder.with_limit(limit);
         }
-        let stream = builder.with_batch_size(options.batch_size.max(1)).build()?;
-        Ok(Scan::new(
-            stream.schema().clone(),
-            stream.map_err(Error::from),
-            None,
-        ))
+        let batches = builder.with_batch_size(BATCH).build()?;
+        let scan = Scan {
+            schema: schema.clone(),
+            batches: batches.map_err(Error::from).boxed(),
+        };
+        Ok(scan.shaped(schema, limit))
     }
 
-    async fn scan_csv(&self, delimiter: u8, options: ScanOptions) -> Result<Scan> {
-        let file = self.whole().await?;
-        let columns = self.entry().schema.clone().unwrap_or_default();
-        blocking_scan(options, move |options| {
-            let format = arrow_csv::reader::Format::default()
-                .with_header(true)
-                .with_delimiter(delimiter);
-            let (inferred, _) = format.infer_schema(reader(&file), None)?;
-            let schema = Arc::new(with_measured_types(inferred, &columns));
-            let mut builder = arrow_csv::ReaderBuilder::new(schema.clone())
-                .with_format(format)
-                .with_batch_size(options.batch_size.max(1));
-            if let Some(columns) = select(&schema, options)? {
-                builder = builder.with_projection(columns);
-            }
-            let batches = builder.build_buffered(reader(&file))?;
-            Ok((batches.schema(), Box::new(batches) as _))
+    async fn local(&self) -> Result<Copy> {
+        Ok(Copy {
+            file: self.copy().await?,
+            gzip: self.path().to_ascii_lowercase().ends_with(".gz"),
         })
-        .await
+    }
+}
+
+/// The chosen columns, in the order they were asked for.
+fn select(schema: &SchemaRef, columns: Option<&[String]>) -> Result<SchemaRef> {
+    let Some(columns) = columns else {
+        return Ok(schema.clone());
+    };
+    let mut seen = HashSet::new();
+    let mut indices = Vec::new();
+    for name in columns.iter().filter(|name| seen.insert(*name)) {
+        indices.push(schema.index_of(name).map_err(|_| {
+            let names: Vec<_> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+            Error::Unsupported(format!(
+                "there is no column {name:?}; there are {}",
+                names.join(", ")
+            ))
+        })?);
+    }
+    Ok(Arc::new(schema.project(&indices)?))
+}
+
+type Batches = Box<dyn Iterator<Item = Result<RecordBatch, ArrowError>> + Send>;
+
+/// A file that is on this computer.
+struct Copy {
+    file: Arc<File>,
+    gzip: bool,
+}
+
+impl Copy {
+    fn reader(&self) -> BufReader<Box<dyn Read + Send>> {
+        let cursor = Cursor(self.file.clone(), 0);
+        let reader: Box<dyn Read + Send> = if self.gzip {
+            Box::new(flate2::bufread::MultiGzDecoder::new(BufReader::new(cursor)))
+        } else {
+            Box::new(cursor)
+        };
+        BufReader::with_capacity(256 * 1024, reader)
     }
 
-    async fn scan_jsonl(&self, options: ScanOptions) -> Result<Scan> {
-        let file = self.whole().await?;
-        blocking_scan(options, move |options| {
-            let (mut schema, _) = arrow_json::reader::infer_json_schema(reader(&file), None)?;
-            if let Some(columns) = select(&schema, options)? {
+    fn schema(&self, format: Format) -> Result<SchemaRef> {
+        match format {
+            Format::Csv(delimiter) => infer::csv_schema(self.reader(), delimiter),
+            Format::Jsonl => {
+                let (schema, _) = arrow_json::reader::infer_json_schema(self.reader(), None)?;
+                Ok(Arc::new(schema))
+            }
+            Format::Arrow | Format::Parquet => Ok(self.arrow(None)?.schema()),
+        }
+    }
+
+    fn arrow(
+        &self,
+        columns: Option<Vec<usize>>,
+    ) -> Result<arrow_ipc::reader::FileReader<BufReader<Cursor>>> {
+        let reader = BufReader::new(Cursor(self.file.clone(), 0));
+        Ok(arrow_ipc::reader::FileReader::try_new(reader, columns)?)
+    }
+
+    /// The columns of `wanted`, out of those the file has, in the file's order.
+    fn batches(&self, format: Format, all: SchemaRef, wanted: SchemaRef) -> Result<Batches> {
+        let indices = wanted.fields().iter().map(|f| all.index_of(f.name()));
+        let mut indices: Vec<usize> = indices.collect::<Result<_, _>>()?;
+        indices.sort_unstable();
+        Ok(match format {
+            Format::Csv(delimiter) => {
+                let csv = arrow_csv::ReaderBuilder::new(all)
+                    .with_header(true)
+                    .with_delimiter(delimiter)
+                    .with_batch_size(BATCH)
+                    .with_projection(indices);
+                Box::new(csv.build_buffered(self.reader())?)
+            }
+            Format::Jsonl => {
                 // Keys that are not in the schema are skipped.
-                schema = schema.project(&columns)?;
+                let json = arrow_json::ReaderBuilder::new(wanted).with_batch_size(BATCH);
+                Box::new(json.build(self.reader())?)
             }
-            let schema = Arc::new(schema);
-            let batches = arrow_json::ReaderBuilder::new(schema.clone())
-                .with_batch_size(options.batch_size.max(1))
-                .build(reader(&file))?;
-            Ok((schema, Box::new(batches) as _))
+            Format::Arrow | Format::Parquet => Box::new(self.arrow(Some(indices))?),
         })
-        .await
-    }
-
-    async fn scan_ipc(&self, options: ScanOptions) -> Result<Scan> {
-        let file = self.whole().await?;
-        blocking_scan(options, move |options| {
-            let open = |columns| arrow_ipc::reader::FileReader::try_new(reader(&file), columns);
-            let mut batches = open(None)?;
-            if let Some(columns) = select(&batches.schema(), options)? {
-                batches = open(Some(columns))?;
-            }
-            Ok((batches.schema(), Box::new(batches) as _))
-        })
-        .await
     }
 }
 
-/// Read files one after the other as one table. They must have the same columns.
-pub async fn scan_files(files: Vec<DatasetFile>, options: ScanOptions) -> Result<Scan> {
-    let limit = options.limit;
-    let scans = files.iter().map(|file| {
-        let (file, options) = (file.clone(), options.clone());
-        async move { file.scan(options).await }.boxed()
-    });
-    let scans: Vec<Scan> = futures::stream::iter(scans.collect::<Vec<_>>())
-        .buffered(8)
-        .try_collect()
-        .await?;
-    let schemas: Vec<_> = scans.iter().map(Scan::schema).collect();
-    let schema = common_schema(&files, &schemas)?;
-    let target = schema.clone();
-    let batches = futures::stream::iter(scans).flatten().map(move |batch| {
-        let batch = batch?;
-        let rows = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
-        let columns = batch.columns().to_vec();
-        Ok(RecordBatch::try_new_with_options(
-            target.clone(),
-            columns,
-            &rows,
-        )?)
-    });
-    Ok(Scan::new(schema, batches, limit))
-}
+/// An independent place in a file that other readers share.
+struct Cursor(Arc<File>, u64);
 
-/// The schema of files read as one table, or [`Error::DifferentColumns`]. `schemas` are those of
-/// `files`, in the same order. A column may hold nulls if it may in any of the files; metadata
-/// that says nothing about the data is the first file's.
-pub fn common_schema(files: &[DatasetFile], schemas: &[SchemaRef]) -> Result<SchemaRef> {
-    let [first, rest @ ..] = schemas else {
-        return Err(Error::Unsupported("there is no file to read".into()));
-    };
-    let mut fields: Vec<Field> = first.fields().iter().map(|f| (**f).clone()).collect();
-    for (file, schema) in files.iter().skip(1).zip(rest) {
-        let same = schema.fields().len() == fields.len()
-            && fields
-                .iter()
-                .zip(schema.fields())
-                .all(|(a, b)| a.name() == b.name() && a.data_type() == b.data_type());
-        if !same {
-            return Err(Error::DifferentColumns {
-                first: files[0].entry().path.clone(),
-                path: file.entry().path.clone(),
-            });
-        }
-        for (field, other) in fields.iter_mut().zip(schema.fields()) {
-            field.set_nullable(field.is_nullable() || other.is_nullable());
-        }
-    }
-    let metadata = first.metadata().clone();
-    Ok(Arc::new(Schema::new_with_metadata(fields, metadata)))
-}
-
-/// An independent cursor over a file that other readers share.
-fn reader(file: &Arc<File>) -> BufReader<positioned_io::SizeCursor<Shared>> {
-    BufReader::with_capacity(
-        256 * 1024,
-        positioned_io::SizeCursor::new(Shared(file.clone())),
-    )
-}
-
-struct Shared(Arc<File>);
-
-impl positioned_io::ReadAt for Shared {
-    fn read_at(&self, position: u64, buffer: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read_at(position, buffer)
+impl Read for Cursor {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(&*self.0, buffer, self.1)?;
+        #[cfg(windows)]
+        let read = std::os::windows::fs::FileExt::seek_read(&*self.0, buffer, self.1)?;
+        self.1 += read as u64;
+        Ok(read)
     }
 }
 
-impl positioned_io::Size for Shared {
-    fn size(&self) -> std::io::Result<Option<u64>> {
-        Ok(Some(self.0.metadata()?.len()))
+impl Seek for Cursor {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(by) => self.0.metadata()?.len().checked_add_signed(by),
+            SeekFrom::Current(by) => self.1.checked_add_signed(by),
+        };
+        self.1 = at.ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.1)
     }
 }
-
-/// Indices of the chosen columns in the file's order. `None` for all.
-fn select(schema: &Schema, options: &ScanOptions) -> Result<Option<Vec<usize>>> {
-    let Some(columns) = &options.columns else {
-        return Ok(None);
-    };
-    let indices: Result<BTreeSet<_>, ArrowError> =
-        columns.iter().map(|name| schema.index_of(name)).collect();
-    Ok(Some(indices?.into_iter().collect()))
-}
-
-/// Where the manifest measured a type, trust it over a guess from the text. This is what keeps a
-/// VARCHAR column of ZIP codes from losing its leading zeros.
-fn with_measured_types(inferred: Schema, measured: &[Column]) -> Schema {
-    let measured: HashMap<_, _> = measured
-        .iter()
-        .map(|c| (c.name.as_str(), c.column_type.as_str()))
-        .collect();
-    let fields: Vec<_> = inferred
-        .fields()
-        .iter()
-        .map(|field| {
-            let data_type = match measured.get(field.name().as_str()).copied() {
-                Some("VARCHAR") => DataType::Utf8,
-                Some("BIGINT") => DataType::Int64,
-                Some("DOUBLE") => DataType::Float64,
-                // Dates and times are written in many ways; keep what the text looks like.
-                _ => field.data_type().clone(),
-            };
-            Field::new(field.name(), data_type, true)
-        })
-        .collect();
-    Schema::new(fields)
-}
-
-type Batches = Box<dyn Iterator<Item = std::result::Result<RecordBatch, ArrowError>> + Send>;
 
 /// Run a blocking reader on its own thread, handing over batches as they are asked for.
-async fn blocking_scan(
-    options: ScanOptions,
-    open: impl FnOnce(&ScanOptions) -> Result<(SchemaRef, Batches)> + Send + 'static,
-) -> Result<Scan> {
-    let limit = options.limit;
-    let (schema, batches) = blocking(move || open(&options)).await?;
+fn on_a_thread(batches: Batches, schema: SchemaRef) -> Scan {
     let (send, receive) = tokio::sync::mpsc::channel(2);
     tokio::task::spawn_blocking(move || {
         for batch in batches {
@@ -394,12 +344,94 @@ async fn blocking_scan(
     let batches = futures::stream::unfold(receive, async |mut receive| {
         receive.recv().await.map(|batch| (batch, receive))
     });
-    Ok(Scan::new(schema, batches, limit))
+    Scan {
+        schema,
+        batches: batches.boxed(),
+    }
 }
 
-/// Lets the `parquet` crate read a [`DatasetFile`]. Every byte it sees is verified.
-#[derive(Debug, Clone)]
-pub struct ParquetFile(pub DatasetFile);
+/// Read files one after the other as one table. They must have the same columns.
+pub async fn scan_files(files: Vec<RemoteFile>, options: ScanOptions) -> Result<Scan> {
+    let ScanOptions { columns, limit } = options;
+    let schema = common_schema(&files).await?;
+    let schema = select(&schema, columns.as_deref())?;
+    let names: Vec<_> = schema.fields().iter().map(|f| f.name().clone()).collect();
+    let target = schema.clone();
+    let batches = futures::stream::iter(files).then(move |file| {
+        let options = ScanOptions {
+            columns: Some(names.clone()),
+            limit,
+        };
+        let target = target.clone();
+        async move { Ok::<_, Error>(file.scan(options).await?.shaped(target, None)) }
+    });
+    let all = Scan {
+        schema: schema.clone(),
+        batches: batches.try_flatten().boxed(),
+    };
+    Ok(all.shaped(schema, limit))
+}
+
+/// The schema of files read as one table: the same column names in any order, and types that go
+/// together. Otherwise [`Error::DifferentColumns`].
+pub async fn common_schema(files: &[RemoteFile]) -> Result<SchemaRef> {
+    let schemas = files.iter().map(|file| {
+        let file = file.clone();
+        async move { file.schema().await }.boxed()
+    });
+    let schemas: Vec<SchemaRef> = futures::stream::iter(schemas.collect::<Vec<_>>())
+        .buffered(8)
+        .try_collect()
+        .await?;
+    let [first, rest @ ..] = &*schemas else {
+        return Err(Error::Unsupported("there is no table to read".into()));
+    };
+    // Metadata says nothing about the data, and differs between files that are otherwise alike.
+    let plain = |f: &Field| Field::new(f.name(), f.data_type().clone(), true);
+    let mut fields: Vec<Field> = first.fields().iter().map(|f| plain(f)).collect();
+    for (file, schema) in files.iter().skip(1).zip(rest) {
+        let different = || Error::DifferentColumns {
+            first: files[0].path().into(),
+            path: file.path().into(),
+        };
+        if schema.fields().len() != fields.len() {
+            return Err(different());
+        }
+        for field in &mut fields {
+            let other = schema.field_with_name(field.name());
+            let other = other.map_err(|_| different())?.data_type();
+            let kind = common_type(field.data_type(), other).ok_or_else(different)?;
+            field.set_data_type(kind);
+        }
+    }
+    Ok(Arc::new(Schema::new(fields)))
+}
+
+/// A type that both can be turned into without losing anything.
+fn common_type(a: &DataType, b: &DataType) -> Option<DataType> {
+    use DataType::*;
+    let text = |t: &DataType| matches!(t, Utf8 | LargeUtf8 | Utf8View);
+    let measured = |t: &DataType| matches!(t, Boolean | Date32 | Int64 | Float64 | Timestamp(..));
+    match (a, b) {
+        (a, b) if a == b => Some(a.clone()),
+        // A column with nothing in it yet.
+        (Null, t) | (t, Null) => Some(t.clone()),
+        (a, b) if text(a) && text(b) => Some(Utf8),
+        (a, b) if a.is_integer() && b.is_integer() => {
+            let big = |t: &DataType| matches!(t, UInt64);
+            (!big(a) && !big(b)).then_some(Int64)
+        }
+        (a, b) if a.is_numeric() && b.is_numeric() && !a.is_decimal() && !b.is_decimal() => {
+            Some(Float64)
+        }
+        // Types that were only measured from text can go back to it.
+        (a, b) if (text(a) && measured(b)) || (measured(a) && text(b)) => Some(Utf8),
+        _ => None,
+    }
+}
+
+/// Lets the `parquet` crate read a [`RemoteFile`].
+struct ParquetFile(RemoteFile);
 
 fn external(error: Error) -> ParquetError {
     ParquetError::External(Box::new(error))
@@ -407,30 +439,22 @@ fn external(error: Error) -> ParquetError {
 
 impl AsyncFileReader for ParquetFile {
     fn get_bytes(&mut self, range: Range<u64>) -> BoxFuture<'_, parquet::errors::Result<Bytes>> {
-        async move { self.0.read_range(range).await.map_err(external) }.boxed()
+        async move { self.0.read_part(range).await.map_err(external) }.boxed()
     }
 
     fn get_byte_ranges(
         &mut self,
         ranges: Vec<Range<u64>>,
     ) -> BoxFuture<'_, parquet::errors::Result<Vec<Bytes>>> {
-        async move { self.0.read_ranges(&ranges).await.map_err(external) }.boxed()
+        async move { self.0.read_parts(&ranges).await.map_err(external) }.boxed()
     }
 
     fn get_metadata<'a>(
         &'a mut self,
-        options: Option<&'a ArrowReaderOptions>,
+        _: Option<&'a ArrowReaderOptions>,
     ) -> BoxFuture<'a, parquet::errors::Result<Arc<ParquetMetaData>>> {
         async move {
-            let mut reader = ParquetMetaDataReader::new().with_prefetch_hint(Some(FOOTER_HINT));
-            if let Some(options) = options {
-                reader = reader
-                    .with_metadata_options(Some(options.metadata_options().clone()))
-                    .with_column_index_policy(options.column_index_policy())
-                    .with_offset_index_policy(options.offset_index_policy());
-            } else {
-                reader = reader.with_page_index_policy(PageIndexPolicy::Skip);
-            }
+            let reader = ParquetMetaDataReader::new().with_prefetch_hint(Some(TAIL));
             let size = self.0.size();
             Ok(Arc::new(reader.load_and_finish(Fetch(self), size).await?))
         }
@@ -443,196 +467,5 @@ struct Fetch<'a>(&'a mut ParquetFile);
 impl MetadataFetch for Fetch<'_> {
     fn fetch(&mut self, range: Range<u64>) -> BoxFuture<'_, parquet::errors::Result<Bytes>> {
         self.0.get_bytes(range)
-    }
-}
-
-/// A read-only [`ObjectStore`] over the files of one [`Dataset`] version.
-#[derive(Debug, Clone)]
-pub struct DatasetStore {
-    dataset: Dataset,
-    index: HashMap<StorePath, usize>,
-}
-
-impl fmt::Display for DatasetStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "igloo({})", self.dataset.pinned())
-    }
-}
-
-const STORE: &str = "igloo";
-
-fn read_only<T>() -> object_store::Result<T> {
-    Err(object_store::Error::NotSupported {
-        source: "published datasets are read-only".into(),
-    })
-}
-
-fn store_error(error: Error) -> object_store::Error {
-    object_store::Error::Generic {
-        store: STORE,
-        source: Box::new(error),
-    }
-}
-
-impl DatasetStore {
-    fn meta(&self, location: StorePath, index: usize) -> ObjectMeta {
-        let file = &self.dataset.files()[index];
-        ObjectMeta {
-            location,
-            last_modified: self
-                .dataset
-                .manifest()
-                .created_at
-                .to_datetime()
-                .with_timezone(&Utc),
-            size: file.size,
-            e_tag: Some(format!("\"{}\"", file.sha256)),
-            version: None,
-        }
-    }
-
-    /// Everything below a prefix, in path order.
-    fn below(&self, prefix: Option<&StorePath>) -> Vec<ObjectMeta> {
-        let mut found: Vec<_> = self
-            .index
-            .iter()
-            .filter(|(path, _)| prefix.is_none_or(|p| path.prefix_matches(p) && *path != p))
-            .map(|(path, index)| self.meta(path.clone(), *index))
-            .collect();
-        found.sort_by(|a, b| a.location.cmp(&b.location));
-        found
-    }
-}
-
-#[async_trait]
-impl ObjectStore for DatasetStore {
-    async fn get_opts(
-        &self,
-        location: &StorePath,
-        options: GetOptions,
-    ) -> object_store::Result<GetResult> {
-        let index = *self
-            .index
-            .get(location)
-            .ok_or_else(|| object_store::Error::NotFound {
-                path: location.to_string(),
-                source: Box::new(Error::FileNotFound(location.to_string())),
-            })?;
-        let meta = self.meta(location.clone(), index);
-        options.check_preconditions(&meta)?;
-        let range = match &options.range {
-            Some(range) => range
-                .as_range(meta.size)
-                .map_err(|e| object_store::Error::Generic {
-                    store: STORE,
-                    source: Box::new(e),
-                })?,
-            None => 0..meta.size,
-        };
-        let payload = if options.head {
-            futures::stream::empty().boxed()
-        } else {
-            let path = &self.dataset.files()[index].path;
-            let file = self.dataset.open(path).map_err(store_error)?;
-            if range == (0..meta.size) {
-                // All of it: check the sha256 too, and leave it in the cache.
-                file.whole().await.map_err(store_error)?;
-            }
-            futures::stream::iter(segments(range.clone()))
-                .then(move |part| {
-                    let file = file.clone();
-                    async move { file.read_range(part).await.map_err(store_error) }
-                })
-                .boxed()
-        };
-        Ok(GetResult {
-            payload: GetResultPayload::Stream(payload),
-            meta,
-            range,
-            attributes: Attributes::default(),
-            extensions: Extensions::default(),
-        })
-    }
-
-    async fn get_ranges(
-        &self,
-        location: &StorePath,
-        ranges: &[Range<u64>],
-    ) -> object_store::Result<Vec<Bytes>> {
-        let index = *self
-            .index
-            .get(location)
-            .ok_or_else(|| object_store::Error::NotFound {
-                path: location.to_string(),
-                source: Box::new(Error::FileNotFound(location.to_string())),
-            })?;
-        let file = self
-            .dataset
-            .open(&self.dataset.files()[index].path)
-            .map_err(store_error)?;
-        file.read_ranges(ranges).await.map_err(store_error)
-    }
-
-    fn list(
-        &self,
-        prefix: Option<&StorePath>,
-    ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
-        futures::stream::iter(self.below(prefix).into_iter().map(Ok)).boxed()
-    }
-
-    async fn list_with_delimiter(
-        &self,
-        prefix: Option<&StorePath>,
-    ) -> object_store::Result<ListResult> {
-        let depth = prefix.map_or(0, |prefix| prefix.parts().count());
-        let mut directories = BTreeSet::new();
-        let mut objects = Vec::new();
-        for meta in self.below(prefix) {
-            if meta.location.parts().count() == depth + 1 {
-                objects.push(meta);
-            } else {
-                directories.insert(meta.location.parts().take(depth + 1).collect::<StorePath>());
-            }
-        }
-        Ok(ListResult {
-            common_prefixes: directories.into_iter().collect(),
-            objects,
-            extensions: Extensions::default(),
-        })
-    }
-
-    async fn put_opts(
-        &self,
-        _: &StorePath,
-        _: PutPayload,
-        _: PutOptions,
-    ) -> object_store::Result<PutResult> {
-        read_only()
-    }
-
-    async fn put_multipart_opts(
-        &self,
-        _: &StorePath,
-        _: PutMultipartOptions,
-    ) -> object_store::Result<Box<dyn MultipartUpload>> {
-        read_only()
-    }
-
-    fn delete_stream(
-        &self,
-        locations: BoxStream<'static, object_store::Result<StorePath>>,
-    ) -> BoxStream<'static, object_store::Result<StorePath>> {
-        locations
-            .map(|location| location.and_then(|_| read_only()))
-            .boxed()
-    }
-
-    async fn copy_opts(
-        &self,
-        _: &StorePath,
-        _: &StorePath,
-        _: CopyOptions,
-    ) -> object_store::Result<()> {
-        read_only()
     }
 }

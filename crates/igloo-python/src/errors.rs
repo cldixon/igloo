@@ -1,6 +1,6 @@
 //! Python exceptions for igloo-core's errors.
 
-use igloo_core::{Error, ProblemKind};
+use igloo_core::Error;
 use pyo3::{PyErr, create_exception, exceptions::PyException};
 
 create_exception!(
@@ -13,35 +13,20 @@ create_exception!(
     igloo,
     NotFound,
     IglooError,
-    "A handle, dataset, version or file does not exist, or you do not have access to it."
-);
-create_exception!(
-    igloo,
-    VerificationError,
-    IglooError,
-    "No location could provide bytes that match the published hashes."
+    "A dataset or file does not exist, or you do not have access to it."
 );
 
 pub fn raise(error: Error) -> PyErr {
-    let message = error.to_string();
-    match error.root() {
-        Error::NotFound(_)
-        | Error::FileNotFound(_)
-        | Error::VersionNotFound { .. }
-        | Error::NoVersions(_)
-        | Error::HandleNotFound(_)
-        | Error::DidNotFound(_) => NotFound::new_err(message),
-        Error::Verification { .. } => VerificationError::new_err(message),
-        Error::AllLocationsFailed { problems, .. }
-            if problems.iter().any(|p| p.kind == ProblemKind::Corrupt) =>
-        {
-            VerificationError::new_err(message)
-        }
-        Error::Io(io) if io.raw_os_error().is_some() => {
-            std::io::Error::from_raw_os_error(io.raw_os_error().unwrap_or_default()).into()
-        }
+    let root = error.root();
+    let mut message = root.to_string();
+    if let Some(hint) = root.hint() {
+        message = format!("{message} {hint}");
+    }
+    match root {
+        Error::FileNotFound(_) => NotFound::new_err(message),
+        root if root.code() == Some("NotFound") => NotFound::new_err(message),
         Error::DifferentColumns { .. } => IglooError::new_err(format!(
-            "{message}; pick files that belong together with files=[…]"
+            "{message}; choose files that belong together with files="
         )),
         _ => IglooError::new_err(message),
     }

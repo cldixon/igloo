@@ -9,31 +9,35 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { CreateBucketCommand, S3Client } from "@aws-sdk/client-s3";
-import type { Connection } from "./connections.ts";
-import type { Credentials } from "./credentials.ts";
-import { fromEnv, SINGLE_CONNECTION_ID, type Storage } from "./storage.ts";
-import type { ObjectStore } from "./store.ts";
+import {
+  CreateBucketCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import type { Connection } from "./connection.ts";
+import { openStore, type Store } from "./store.ts";
 
-const INSTALL = "go install github.com/versity/versitygw/cmd/versitygw@latest";
+const INSTALL = "go install github.com/versity/versitygw/cmd/versitygw@v1.8.0";
 
 export interface TestBucket {
-  owner: string;
   bucket: string;
-  /** Reach this bucket and no other on the server. */
-  credentials: Credentials;
-  /** The IGLOO_S3_* settings for it. Add to them for a prefix or a read-only connection. */
-  env: Record<string, string>;
-  storage: Storage;
+  /** Writable, with a key that reaches this bucket and no other on the server. */
   connection: Connection;
-  store: ObjectStore;
+  /** The IGLOO_S3_* settings for it, read-only unless changed. */
+  env: Record<string, string>;
+  store: Store;
+  /** Put files there as their owner would, without Igloo. */
+  put(files: Record<string, string | Uint8Array>): Promise<void>;
+  /** Everything really in it, as "key etag". */
+  contents(): Promise<string[]>;
 }
 
 export interface TestS3Server {
   endpoint: string;
   region: string;
-  /** A new bucket that belongs to `owner` alone, with an access key of its own. */
-  createBucket(owner: string, name?: string): Promise<TestBucket>;
+  /** A new bucket with an access key of its own. */
+  createBucket(name?: string): Promise<TestBucket>;
   /** Stops the server and deletes its files. */
   stop(): Promise<void>;
 }
@@ -93,7 +97,7 @@ export async function startS3Server({
   return {
     endpoint,
     region,
-    async createBucket(owner, name = `bucket-${crypto.randomUUID().slice(0, 8)}`) {
+    async createBucket(name = `bucket-${crypto.randomUUID().slice(0, 8)}`) {
       const credentials = { accessKeyId: `key-${name}`, secretAccessKey: crypto.randomUUID() };
       const { status, stderr, stdout } = spawnSync(
         binary,
@@ -106,27 +110,38 @@ export async function startS3Server({
         { env: { PATH: process.env.PATH }, encoding: "utf8" },
       );
       if (status !== 0) throw new Error(`Couldn't create a test S3 user: ${stderr || stdout}`);
-      const s3 = new S3Client({ endpoint, region, forcePathStyle: true, credentials });
-      await s3.send(new CreateBucketCommand({ Bucket: name }));
-      s3.destroy();
-
-      const settings = {
-        IGLOO_S3_ENDPOINT: endpoint,
-        IGLOO_S3_REGION: region,
-        IGLOO_S3_BUCKET: name,
-        IGLOO_S3_ACCESS_KEY_ID: credentials.accessKeyId,
-        IGLOO_S3_SECRET_ACCESS_KEY: credentials.secretAccessKey,
-        IGLOO_S3_FORCE_PATH_STYLE: "1",
-      };
-      const storage = fromEnv(settings, owner);
-      return {
-        owner,
+      const client = new S3Client({ endpoint, region, forcePathStyle: true, credentials });
+      await client.send(new CreateBucketCommand({ Bucket: name }));
+      const connection: Connection = {
+        endpoint,
+        region,
         bucket: name,
-        credentials,
-        env: settings,
-        storage,
-        connection: (await storage.connections.get(SINGLE_CONNECTION_ID))!,
-        store: (await storage.forOwner(owner))!,
+        prefix: "",
+        pathStyle: true,
+        access: "write",
+        ...credentials,
+      };
+      return {
+        bucket: name,
+        connection,
+        env: {
+          IGLOO_S3_ENDPOINT: endpoint,
+          IGLOO_S3_REGION: region,
+          IGLOO_S3_BUCKET: name,
+          IGLOO_S3_ACCESS_KEY_ID: credentials.accessKeyId,
+          IGLOO_S3_SECRET_ACCESS_KEY: credentials.secretAccessKey,
+          IGLOO_S3_FORCE_PATH_STYLE: "1",
+        },
+        store: openStore(connection),
+        async put(files) {
+          for (const [Key, Body] of Object.entries(files)) {
+            await client.send(new PutObjectCommand({ Bucket: name, Key, Body }));
+          }
+        },
+        async contents() {
+          const { Contents } = await client.send(new ListObjectsV2Command({ Bucket: name }));
+          return (Contents ?? []).map((o) => `${o.Key} ${o.ETag}`).sort();
+        },
       };
     },
     stop,

@@ -1,266 +1,286 @@
-//! Tables: Parquet through verified range requests, the text formats, and the object store.
-#![cfg(feature = "arrow")]
+//! Files as Arrow, and SQL.
 
 mod common;
 
-use std::sync::{Arc, atomic::Ordering::SeqCst};
+use std::{io::Write, sync::Arc, time::Duration};
 
-use arrow_array::{
-    Array, ArrayRef, Int64Array, RecordBatch, StringArray, cast::AsArray, types::Int64Type,
+use arrow_array::{ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray};
+use arrow_cast::display::array_value_to_string;
+use common::{Instance, SHARE, TOKEN};
+use igloo_core::{
+    Client, Error, SignIns, Token,
+    arrow::{ScanOptions, scan_files},
+    sql::{self, Answer},
 };
-use arrow_schema::DataType;
-use common::*;
-use futures::TryStreamExt;
-use igloo_core::arrow::ScanOptions;
-use object_store::{ObjectStore, ObjectStoreExt, path::Path};
-use parquet::arrow::ArrowWriter;
+use parquet::{arrow::ArrowWriter, file::properties::WriterProperties};
 
-/// Two columns of numbers that do not compress, over several row groups.
-fn parquet_file(rows: i64) -> Vec<u8> {
-    let noise = |n: i64, k: i64| (n + k).wrapping_mul(0x5851_F42D_4C95_7F2D).rotate_left(17);
-    let column =
-        |k| Arc::new(Int64Array::from_iter_values((0..rows).map(|n| noise(n, k)))) as ArrayRef;
-    let ids = Arc::new(Int64Array::from_iter_values(0..rows)) as ArrayRef;
-    let batch = RecordBatch::try_from_iter([
-        ("id", ids),
-        ("a", column(1)),
-        ("b", column(2)),
-        ("c", column(3)),
-    ])
-    .unwrap();
-    let properties = parquet::file::properties::WriterProperties::builder()
-        .set_max_row_group_row_count(Some(50_000))
-        .build();
-    let mut bytes = Vec::new();
-    let mut writer = ArrowWriter::try_new(&mut bytes, batch.schema(), Some(properties)).unwrap();
-    writer.write(&batch).unwrap();
-    writer.close().unwrap();
-    bytes
+async fn setup() -> (Arc<Instance>, Client, tempfile::TempDir) {
+    let instance = Instance::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::new(SignIns::new(dir.path(), false))
+        .unwrap()
+        .retry_delay(Duration::from_millis(1))
+        .unwrap()
+        .with_token(instance.url.parse().unwrap(), Token::new(TOKEN).unwrap())
+        .default_instance(instance.url.parse().unwrap());
+    (instance, client, dir)
 }
 
-#[tokio::test]
-async fn one_parquet_column_without_the_whole_file() {
-    let world = World::new().await;
-    let data = parquet_file(200_000);
-    let version = Version::new(1, vec![(entry("t.parquet", &data), data)]);
-    world.publish(&version);
-    let size = version.data[0].len() as u64;
-    // A corrupt byte in the middle must not get in the way.
-    let key = &version.manifest.files[0].key;
-    world
-        .first
-        .flip(&format!("my%20data/{key}"), version.data[0].len() / 2);
-
-    let client = world.client();
-    let dataset = client.resolve("maya.test/usbr").await.unwrap();
-    let before = client.transfer().bytes;
-    let options = ScanOptions {
-        columns: Some(vec!["b".into()]),
-        ..Default::default()
-    };
-    let batches = dataset
-        .scan("t.parquet", options)
-        .await
-        .unwrap()
-        .collect()
-        .await
-        .unwrap();
-    assert_eq!(
-        batches.iter().map(RecordBatch::num_rows).sum::<usize>(),
-        200_000
-    );
-    assert!(batches.iter().all(|b| b.num_columns() == 1));
-    let first = batches[0].column(0).as_primitive::<Int64Type>().value(0);
-    assert_eq!(
-        first,
-        2_i64.wrapping_mul(0x5851_F42D_4C95_7F2D).rotate_left(17)
-    );
-    let fetched = client.transfer().bytes - before;
-    assert!(
-        fetched < size * 6 / 10,
-        "fetched {fetched} of {size} bytes for one of four columns"
-    );
-    assert_eq!(
-        client.cache().unwrap().usage().unwrap().public_files,
-        2,
-        "manifest and outboard"
-    );
-
-    let options = ScanOptions {
-        columns: Some(vec!["id".into()]),
-        limit: Some(60_000),
-        batch_size: 1000,
-    };
-    let batches = dataset
-        .scan("t.parquet", options)
-        .await
-        .unwrap()
-        .collect()
-        .await
-        .unwrap();
-    assert_eq!(
-        batches.iter().map(RecordBatch::num_rows).sum::<usize>(),
-        60_000
-    );
-    let options = ScanOptions {
-        columns: Some(vec!["nope".into()]),
-        ..Default::default()
-    };
-    assert!(dataset.scan("t.parquet", options).await.is_err());
-
-    // Through the object store, as an engine would.
-    let store = dataset.object_store();
-    let ranges = [size - 8..size, 0..4, size / 2 - 5..size / 2 + 5];
-    let parts = store
-        .get_ranges(&Path::from("t.parquet"), &ranges)
-        .await
-        .unwrap();
-    assert_eq!(
-        (&parts[0][4..], &parts[1][..]),
-        (&b"PAR1"[..], &b"PAR1"[..])
-    );
-    let middle = version.data[0].len() / 2;
-    assert_eq!(parts[2], version.data[0][middle - 5..middle + 5]);
-}
-
-#[tokio::test]
-async fn text_and_arrow_files() {
-    let world = World::new().await;
-    let batch = RecordBatch::try_from_iter([
-        ("x", Arc::new(Int64Array::from(vec![1, 2, 3])) as ArrayRef),
+/// Rows of an ID, a site and incompressible padding, in groups of 10,000.
+fn parquet_file(start: i64, rows: i64) -> Vec<u8> {
+    let ids = start..start + rows;
+    let noise = |i: i64| (i.wrapping_mul(0x5DEE_CE66_D1CE_4E5B) ^ (i << 7)) as f64 / 7.0;
+    let columns: [(&str, ArrayRef); 3] = [
+        ("id", Arc::new(ids.clone().collect::<Int64Array>())),
         (
-            "y",
-            Arc::new(StringArray::from(vec!["a", "b", "c"])) as ArrayRef,
+            "Site",
+            Arc::new(StringArray::from_iter_values(
+                ids.clone().map(|i| format!("s{}", i % 3)),
+            )),
         ),
-    ])
-    .unwrap();
-    let mut ipc = Vec::new();
-    let mut writer = arrow_ipc::writer::FileWriter::try_new(&mut ipc, &batch.schema()).unwrap();
+        (
+            "noise",
+            Arc::new(
+                ids.map(noise)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .collect::<Float64Array>(),
+            ),
+        ),
+    ];
+    let batch = RecordBatch::try_from_iter(columns).unwrap();
+    let properties = WriterProperties::builder()
+        .set_max_row_group_row_count(Some(10_000))
+        .build();
+    let mut writer = ArrowWriter::try_new(Vec::new(), batch.schema(), Some(properties)).unwrap();
     writer.write(&batch).unwrap();
-    writer.finish().unwrap();
-    drop(writer);
+    writer.into_inner().unwrap()
+}
 
-    let csv = b"zip,flow,day\n01234,5,2026-01-02\n99999,,2026-01-03\n".to_vec();
-    let mut csv_entry = entry("a.csv", &csv);
-    csv_entry.schema = Some(vec![column("zip", "VARCHAR"), column("flow", "DOUBLE")]);
-    let tsv = b"x\ty\n1\ta\n".to_vec();
-    let jsonl = b"{\"x\":1,\"y\":\"a\"}\n{\"x\":2}\n".to_vec();
-    let text = b"hello".to_vec();
-    let version = Version::new(
-        1,
-        vec![
-            (csv_entry, csv),
-            (entry("b.tsv", &tsv), tsv),
-            (entry("c.jsonl", &jsonl), jsonl),
-            (entry("d.arrow", &ipc), ipc),
-            (entry("e.txt", &text), text),
-        ],
-    );
-    world.publish(&version);
-    let dataset = world.client().resolve("maya.test/usbr").await.unwrap();
+fn text(answer: &Answer) -> Vec<String> {
+    let mut rows = vec![];
+    for batch in &answer.batches {
+        for row in 0..batch.num_rows() {
+            let cells = batch.columns().iter();
+            let cells = cells.map(|c| array_value_to_string(c, row).unwrap());
+            rows.push(cells.collect::<Vec<_>>().join("|"));
+        }
+    }
+    rows
+}
 
-    let table = dataset.to_arrow("a.csv").await.unwrap().remove(0);
-    let types: Vec<_> = table
-        .schema()
-        .fields()
-        .iter()
-        .map(|f| f.data_type().clone())
-        .collect();
-    assert_eq!(types, [DataType::Utf8, DataType::Float64, DataType::Date32]);
-    assert_eq!(
-        table.column(0).as_string::<i32>().value(0),
-        "01234",
-        "the measured type wins"
-    );
-    assert!(table.column(1).is_null(1));
-    assert_eq!(dataset.to_arrow("b.tsv").await.unwrap()[0].num_columns(), 2);
-    assert_eq!(dataset.to_arrow("c.jsonl").await.unwrap()[0].num_rows(), 2);
-    assert_eq!(dataset.to_arrow("d.arrow").await.unwrap(), [batch]);
-    assert!(dataset.to_arrow("e.txt").await.is_err());
+async fn ask(client: &Client, sql: &str) -> Vec<String> {
+    text(
+        &sql::query(client, sql, None, None)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}")),
+    )
+}
 
-    for path in ["a.csv", "c.jsonl", "d.arrow"] {
-        let last = if path == "a.csv" { "flow" } else { "y" };
-        let options = ScanOptions {
-            columns: Some(vec![last.into()]),
-            limit: Some(1),
-            ..Default::default()
-        };
-        let scan = dataset.scan(path, options).await.unwrap();
-        assert_eq!(scan.schema().fields().len(), 1, "{path}");
-        let batches = scan.collect().await.unwrap();
-        assert_eq!((batches.len(), batches[0].num_rows()), (1, 1), "{path}");
-        assert_eq!(batches[0].schema().field(0).name(), last);
+async fn refused(client: &Client, sql: &str) -> String {
+    match sql::query(client, sql, None, None).await {
+        Err(error) => error.to_string(),
+        Ok(answer) => panic!("{sql} worked: {:?}", text(&answer)),
     }
 }
 
 #[tokio::test]
-async fn object_store_view() {
-    let world = World::new().await;
-    let file = |path: &str, size| {
-        let data = sample(size);
-        (entry(path, &data), data)
-    };
-    let version = Version::new(
-        1,
-        vec![
-            file("a/x", 100_000),
-            file("a/y/z", 5),
-            file("b", 6),
-            file("e", 0),
-        ],
+async fn a_dataset_is_a_table() {
+    let (instance, client, _dir) = setup().await;
+    let sql = "select site, SUM(flow) as total from flows group by site order by site";
+    assert_eq!(ask(&client, sql).await, ["a|4.5", "b|2.0", "c|"]);
+    assert_eq!(ask(&client, "select count(*) from flows").await, ["4"]);
+    assert_eq!(
+        ask(&client, "select flow from \"flows/2026/may.csv\" limit 1").await,
+        ["1.5"]
     );
-    world.publish(&version);
-    let store = world
-        .client()
-        .resolve("maya.test/usbr")
-        .await
-        .unwrap()
-        .object_store();
+    let full = format!("select zip from \"{}/drafts\"", instance.host());
+    assert_eq!(ask(&client, &full).await, ["01234"], "a leading zero stays");
+    let share = format!(
+        "select n from \"{}/s/{SHARE}/a b/zip codes.csv\"",
+        instance.url
+    );
+    assert_eq!(ask(&client, &share).await, ["1"]);
+    let join =
+        "with d as (select n from drafts) select f.site from flows f join d on f.flow = d.n + 1";
+    assert_eq!(ask(&client, join).await, ["b"]);
 
-    let all: Vec<_> = store.list(None).try_collect().await.unwrap();
-    assert_eq!(all.len(), 4);
-    let top = store.list_with_delimiter(None).await.unwrap();
-    assert_eq!(top.common_prefixes, [Path::from("a")]);
-    assert_eq!(top.objects.len(), 2);
-    let a = store
-        .list_with_delimiter(Some(&Path::from("a")))
+    let limited = sql::query(&client, "select site from flows", Some(3), None)
         .await
         .unwrap();
-    assert_eq!(a.common_prefixes, [Path::from("a/y")]);
-    assert_eq!(a.objects[0].location, Path::from("a/x"));
+    assert_eq!((limited.rows(), limited.more), (3, true));
+    let all = sql::query(&client, "select site from flows", Some(4), None)
+        .await
+        .unwrap();
+    assert_eq!((all.rows(), all.more), (4, false));
+}
 
-    let x = Path::from("a/x");
-    assert_eq!(store.head(&x).await.unwrap().size, 100_000);
-    assert_eq!(
-        world.first.bytes_sent.load(SeqCst),
-        version.bytes.len() as u64,
-        "head is free"
+#[tokio::test]
+async fn other_formats() {
+    let (instance, client, _dir) = setup().await;
+    let put = |name: &str, bytes: Vec<u8>| instance.bucket.put(name, bytes);
+    instance.add("mixed", true, serde_json::json!({}));
+    put("mixed/a.tsv", b"id\tSite\n1\ta\n".to_vec());
+    put(
+        "mixed/b.jsonl",
+        b"{\"Site\":\"b\",\"id\":2}\n{\"id\":3}\n".to_vec(),
     );
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(b"id,Site\n4,c\n").unwrap();
+    put("mixed/c.csv.gz", gzip.finish().unwrap());
+    let batch = RecordBatch::try_from_iter([
+        ("id", Arc::new(Int64Array::from(vec![5])) as ArrayRef),
+        ("Site", Arc::new(StringArray::from(vec!["d"])) as ArrayRef),
+    ])
+    .unwrap();
+    let mut ipc = arrow_ipc::writer::FileWriter::try_new(Vec::new(), &batch.schema()).unwrap();
+    ipc.write(&batch).unwrap();
+    ipc.finish().unwrap();
+    put("mixed/d.arrow", ipc.into_inner().unwrap());
+    let mut parquet = ArrowWriter::try_new(Vec::new(), batch.schema(), None).unwrap();
+    parquet.write(&batch).unwrap();
+    put("mixed/e.parquet", parquet.into_inner().unwrap());
+
+    let rows = ask(&client, "select id, Site from mixed order by id").await;
+    assert_eq!(rows, ["1|a", "2|b", "3|", "4|c", "5|d", "5|d"]);
+    assert_eq!(ask(&client, "select count(*) from mixed").await, ["6"]);
+
+    let dataset = client.open("mixed").await.unwrap();
+    let options = ScanOptions {
+        columns: Some(vec!["Site".into()]),
+        limit: Some(4),
+    };
+    let scan = scan_files(dataset.tables(), options).await.unwrap();
+    assert_eq!(scan.schema().fields().len(), 1);
+    let batches = scan.collect().await.unwrap();
+    assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 4);
+    let wrong = ScanOptions {
+        columns: Some(vec!["site".into()]),
+        limit: None,
+    };
+    let error = scan_files(dataset.tables(), wrong)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("there are id, Site"), "{error}");
+}
+
+#[tokio::test]
+async fn parquet_costs_only_what_is_needed() {
+    let (instance, client, _dir) = setup().await;
+    instance.add("big", true, serde_json::json!({}));
+    instance
+        .bucket
+        .put("big/a.parquet", parquet_file(0, 100_000));
+    instance
+        .bucket
+        .put("big/b.parquet", parquet_file(100_000, 100_000));
+    let whole: usize = instance
+        .bucket
+        .objects
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with("big/"))
+        .map(|(_, bytes)| bytes.len())
+        .sum();
+    let fetched = || {
+        let mut seen = instance.bucket.seen.lock().unwrap();
+        let bytes = seen.drain(..).map(|request| {
+            let range = request.header("range")[6..]
+                .split_once('-')
+                .map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+            let (from, to) = range.unwrap();
+            to + 1 - from
+        });
+        bytes.sum::<usize>()
+    };
+    assert_eq!(ask(&client, "select count(*) from big").await, ["200000"]);
+    let footers = fetched();
+    assert!(footers <= 2 * 64 * 1024, "{footers}");
+    let sql = "select id, noise is null from big where id = 150005";
+    assert_eq!(ask(&client, sql).await, ["150005|false"]);
+    let bytes = fetched();
+    assert!(bytes < whole / 5, "{bytes} of {whole}");
+
+    let dataset = client.open("big").await.unwrap();
+    let options = ScanOptions {
+        columns: Some(vec!["Site".into(), "id".into()]),
+        limit: Some(5),
+    };
+    let scan = scan_files(dataset.tables(), options).await.unwrap();
     assert_eq!(
-        store.get_range(&x, 5..9).await.unwrap(),
-        version.data[0][5..9]
+        scan.schema().field(0).name(),
+        "Site",
+        "in the order asked for"
     );
-    assert_eq!(
-        store.get(&x).await.unwrap().bytes().await.unwrap(),
-        version.data[0][..]
-    );
+    let batches = scan.collect().await.unwrap();
+    assert_eq!(batches.iter().map(RecordBatch::num_rows).sum::<usize>(), 5);
+    let bytes = fetched();
+    assert!(bytes < whole / 5, "{bytes} of {whole}");
+}
+
+#[tokio::test]
+async fn sql_reaches_nothing_else() {
+    let (instance, client, dir) = setup().await;
+    let secret = dir.path().join("secret.csv");
+    std::fs::write(&secret, "a\n1\n").unwrap();
+    let secret = secret.display();
+    let written = dir.path().join("written.csv");
+    for sql in [
+        format!("select * from '{secret}'"),
+        format!("select * from \"{secret}\""),
+        format!("select * from \"file://{secret}\""),
+        format!("select * from read_csv('{secret}')"),
+        format!("create external table x stored as csv location '{secret}'"),
+        format!("copy (select 1) to '{}'", written.display()),
+        "create table x as select 1".into(),
+        "insert into flows values ('x', 1)".into(),
+        "drop table flows".into(),
+        "set datafusion.execution.batch_size = 1".into(),
+        "select 1; select 2".into(),
+        "select * from information_schema.tables".into(),
+        "select * from \"http://169.254.169.254/latest\"".into(),
+        "select * from \"igloo://files/0\"".into(),
+    ] {
+        refused(&client, &sql).await;
+    }
+    assert!(!written.exists());
+    assert!(instance.requests("POST").is_empty());
+}
+
+#[tokio::test]
+async fn errors_help() {
+    let (instance, client, _dir) = setup().await;
+    let error = refused(&client, "select * from flow").await;
     assert!(
-        store
-            .get(&Path::from("e"))
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap()
-            .is_empty()
+        error.contains("no table \"flow\"") && error.contains("drafts, flows"),
+        "{error}"
     );
+    let error = refused(&client, "select * from \"flows/may.csv\"").await;
+    assert!(error.contains("\"flows/2026/may.csv\""), "{error}");
+    let error = refused(&client, "select * from river-flows").await;
+    assert!(error.contains("double quotes"), "{error}");
+    let error = refused(&client, "select * from data.example.com").await;
+    assert!(error.contains("double quotes"), "{error}");
+    let error = refused(&client, "select nope from flows").await;
+    assert!(error.contains("nope") && error.contains("flow"), "{error}");
+    instance.bucket.put("flows/gauges.csv", "id\n1\n");
+    let error = refused(&client, "select * from flows").await;
+    assert!(
+        error.contains("not one table") && error.contains("\"flows/gauges.csv\""),
+        "{error}"
+    );
+    instance.bucket.put("flows/bad.csv", "a,b\n1\n");
+    let error = refused(&client, "select * from \"flows/bad.csv\"").await;
+    assert!(error.contains("not a CSV file"), "{error}");
+
+    let dataset = client.open("flows").await.unwrap();
+    let error = scan_files(dataset.tables(), ScanOptions::default())
+        .await
+        .unwrap_err();
     assert!(matches!(
-        store.get(&Path::from("nope")).await,
-        Err(object_store::Error::NotFound { .. })
+        error,
+        Error::Unsupported(_) | Error::DifferentColumns { .. }
     ));
-    assert!(matches!(
-        store.put(&x, "new".into()).await,
-        Err(object_store::Error::NotSupported { .. })
-    ));
-    assert!(store.delete(&x).await.is_err());
 }

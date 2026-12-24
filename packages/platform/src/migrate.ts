@@ -10,11 +10,10 @@ export type Migration = { name: string; statements: string[] };
 /**
  * Bring the database up to date with MIGRATIONS.
  *
- * Owners never run a migration command: the first request that needs the
- * database in each process applies whatever is pending (see migratedDb). Each
- * migration runs as one batch (a transaction) that starts by recording its own
- * name, so if two processes race, the loser's batch fails on the primary key and rolls back
- * without touching the schema.
+ * Owners never run a migration command: the server applies whatever is pending
+ * when it starts. Each migration is one transaction that begins by recording its
+ * own name, so if two processes race, the loser's fails on the primary key and
+ * rolls back without touching the schema.
  */
 export async function migrate(db: SqlDatabase, migrations: Migration[]): Promise<string[]> {
   await db
@@ -47,25 +46,4 @@ export async function migrate(db: SqlDatabase, migrations: Migration[]): Promise
     }
   }
   return newlyApplied;
-}
-
-/**
- * Returns a getter for the migrated database. Memoized per process; a failed
- * attempt is forgotten so the next request retries instead of failing forever.
- */
-export function migratedDb(migrations: Migration[]): <T extends SqlDatabase>(db: T) => Promise<T> {
-  // Keyed by database: one per process in production, one per test in tests.
-  const ready = new WeakMap<SqlDatabase, Promise<unknown>>();
-  return async (db) => {
-    let done = ready.get(db);
-    if (!done) {
-      done = migrate(db, migrations).catch((error) => {
-        ready.delete(db);
-        throw error;
-      });
-      ready.set(db, done);
-    }
-    await done;
-    return db;
-  };
 }

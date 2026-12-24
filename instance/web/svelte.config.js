@@ -12,9 +12,6 @@ const config = {
       precompress: false,
       strict: false,
     }),
-    alias: {
-      "@igloo/shared": "../src/shared/index.ts",
-    },
   },
 };
 

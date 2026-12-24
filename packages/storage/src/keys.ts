@@ -3,63 +3,51 @@ import { InvalidKeyError } from "./errors.ts";
 const MAX_KEY_BYTES = 1024;
 
 /**
- * The bucket key for `key`, which is relative to the connection's root.
+ * The bucket key for `key`, which is relative to the connection's prefix.
  *
- * Keys follow the manifest's rules for paths: "/"-separated, no empty, "." or
- * ".." segments, no backslashes or control characters. S3 itself treats keys
- * as opaque, but URL parsers, proxies and disk-backed servers don't, so
- * anything that could be read as leaving the prefix is refused.
+ * S3 treats keys as opaque, but URL parsers, proxies and disk-backed servers
+ * don't, so anything that could be read as leaving the prefix is refused:
+ * empty, "." and ".." segments, backslashes and control characters.
  */
 export function bucketKey(prefix: string, key: string): string {
-  if (typeof key !== "string" || key === "") throw new InvalidKeyError("it is empty");
-  checkCharacters(key);
-  if (key.startsWith("/")) throw new InvalidKeyError("it starts with a slash");
-  for (const segment of key.split("/")) {
-    if (segment === "") throw new InvalidKeyError("it has an empty segment");
-    if (segment === "." || segment === "..") {
-      throw new InvalidKeyError(`it has a "${segment}" segment`);
-    }
-  }
-  const full = prefix ? `${prefix}/${key}` : key;
+  const problem = keyProblem(key);
+  if (problem) throw new InvalidKeyError(problem);
+  const full = prefix + key;
   if (new TextEncoder().encode(full).length > MAX_KEY_BYTES) {
     throw new InvalidKeyError(`it is longer than ${MAX_KEY_BYTES} bytes`);
   }
   return full;
 }
 
-/** Like bucketKey for the start of a key, which may be empty or end anywhere. */
-export function bucketListPrefix(prefix: string, start: string): string {
-  if (start.startsWith("/")) throw new InvalidKeyError("it starts with a slash");
-  checkCharacters(start);
-  if (start.split("/").some((segment) => segment === "." || segment === "..")) {
-    throw new InvalidKeyError("it has a dot segment");
-  }
-  return prefix ? `${prefix}/${start}` : start;
+/** The bucket prefix for a folder relative to the connection's. "" or ends in "/". */
+export function bucketFolder(prefix: string, folder: string): string {
+  if (folder === "") return prefix;
+  if (!folder.endsWith("/")) throw new InvalidKeyError('a folder ends in "/"');
+  return `${bucketKey(prefix, folder.slice(0, -1))}/`;
 }
 
-/** The connection's prefix without outer slashes; "" for the bucket's root. */
-export function normalizePrefix(prefix: string | undefined): string {
-  const trimmed = (prefix ?? "").replace(/^\/+|\/+$/g, "");
-  if (trimmed) bucketKey("", trimmed);
-  return trimmed;
-}
+export const isKey = (key: string): boolean => keyProblem(key) === null;
+export const isFolder = (folder: string): boolean =>
+  folder === "" || (folder.endsWith("/") && isKey(folder.slice(0, -1)));
 
-/** The inverse of bucketKey; null for objects that no valid key names, such as folder markers. */
-export function relativeKey(prefix: string, full: string): string | null {
-  const root = prefix ? `${prefix}/` : "";
-  if (!full.startsWith(root)) return null;
-  const key = full.slice(root.length);
-  try {
-    bucketKey(prefix, key);
-    return key;
-  } catch {
-    return null;
-  }
-}
+/**
+ * Whether an object is one of the owner's files. Folder markers and what macOS
+ * and Igloo itself leave behind aren't, and a key no address can name can't be.
+ */
+export const isFile = (key: string): boolean =>
+  isKey(key) && !/(?:^|\/)\.DS_Store$/.test(key) && !key.startsWith(CHECK_FOLDER);
 
-function checkCharacters(key: string): void {
-  if (/[\\\p{Cc}]/u.test(key)) {
-    throw new InvalidKeyError("it has a backslash or control character");
+/** Where the write test puts its one empty object. */
+export const CHECK_FOLDER = ".igloo-check/";
+
+function keyProblem(key: string): string | null {
+  if (key === "") return "it is empty";
+  if (/[\\\p{Cc}]/u.test(key)) return "it has a backslash or control character";
+  if (/\p{Surrogate}/u.test(key)) return "it is not valid Unicode";
+  if (key.startsWith("/")) return "it starts with a slash";
+  for (const segment of key.split("/")) {
+    if (segment === "") return "it has an empty segment";
+    if (segment === "." || segment === "..") return `it has a "${segment}" segment`;
   }
-  if (/\p{Surrogate}/u.test(key)) throw new InvalidKeyError("it is not valid Unicode");
+  return null;
 }

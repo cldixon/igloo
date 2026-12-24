@@ -22,19 +22,20 @@
     [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" "),
   );
 
-  /** The control is the caller's, so it is told here what describes it. */
-  function describe(field: HTMLLabelElement) {
-    const control = field.querySelector("input, select, textarea");
-    if (described) control?.setAttribute("aria-describedby", described);
-    else control?.removeAttribute("aria-describedby");
+  /** The control is the caller's, so it is told here what names and describes it. */
+  function describe(box: HTMLElement) {
+    const control = box.querySelector("input, select, textarea");
+    if (!control) return;
+    control.id = `${id}-control`;
+    if (described) control.setAttribute("aria-describedby", described);
+    else control.removeAttribute("aria-describedby");
+    control.toggleAttribute("aria-invalid", !!error);
   }
 </script>
 
 <div class="grid content-start gap-1.5">
-  <label class="grid gap-1.5" {@attach describe}>
-    <span class="text-meta font-medium">{label}</span>
-    {@render children()}
-  </label>
+  <label for="{id}-control" class="justify-self-start text-meta font-medium">{label}</label>
+  <div {@attach describe}>{@render children()}</div>
   {#if typeof hint === "string"}
     <span id="{id}-hint" class="text-meta text-muted">{hint}</span>
   {:else if hint}

@@ -1,15 +1,8 @@
-export * from "./connections.ts";
-export * from "./credentials.ts";
+export * from "./check.ts";
+export type * from "./connection.ts";
+export * from "./cors.ts";
 export * from "./errors.ts";
-export * from "./self-test.ts";
-export * from "./storage.ts";
-export type {
-  ObjectBody,
-  ObjectInfo,
-  ObjectLister,
-  ObjectReader,
-  ObjectStore,
-  SignedPut,
-  SignGetOptions,
-  SignPutOptions,
-} from "./store.ts";
+export { isFile, isFolder, isKey } from "./keys.ts";
+export { providerOf } from "./locate.ts";
+export { problemOf } from "./problems.ts";
+export * from "./store.ts";

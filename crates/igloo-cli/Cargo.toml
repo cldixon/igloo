@@ -1,6 +1,6 @@
 [package]
 name = "igloo-cli"
-description = "The igloo command: find, download, verify, publish and share datasets"
+description = "The igloo command: browse, query, download and share the datasets of an Igloo instance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,37 +11,33 @@ repository.workspace = true
 name = "igloo"
 path = "src/main.rs"
 
-[features]
-default = ["tui"]
-# The `query` tool of `igloo mcp`, on DataFusion. It more than doubles the size of the program, so the
-# releases of `igloo` leave it out; the `igloo-mcp` program has it.
-sql = ["igloo-mcp/sql"]
-# `igloo tui`, a browser for datasets in the terminal.
-tui = ["dep:ratatui"]
-
 [dependencies]
-anyhow.workspace = true
+anyhow = "1"
 arrow-array.workspace = true
 arrow-cast.workspace = true
+arrow-csv.workspace = true
 arrow-json.workspace = true
 arrow-schema.workspace = true
-chrono.workspace = true
-clap.workspace = true
-futures.workspace = true
-igloo-core = { workspace = true, features = ["arrow", "publish", "s3", "sign-in"] }
-igloo-mcp = { workspace = true, features = ["publish"] }
-indicatif.workspace = true
-open.workspace = true
-ratatui = { workspace = true, optional = true }
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+dirs = "6"
+gethostname = "1"
+igloo-core.workspace = true
+indicatif = { version = "0.18", default-features = false }
+open = "5"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+rpassword = "7"
+schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
-terminal_size.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
-unicode-width.workspace = true
-url.workspace = true
+terminal_size = "0.4"
+tokio = { workspace = true, features = ["signal"] }
+unicode-width = "0.2"
 
 [dev-dependencies]
-async-trait.workspace = true
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { workspace = true, features = ["net"] }
+axum.workspace = true
+bytes.workspace = true
+futures.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "process"] }
+url.workspace = true

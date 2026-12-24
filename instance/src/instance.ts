@@ -1,111 +1,54 @@
 /** Everything the routes work with, made once at start. */
-import { isLoopback, safeFetch, sealer, type FetchLike, type OAuthClient } from "@igloo/platform";
-import type { SqliteDatabase } from "@igloo/platform/sqlite";
-import { checkDelegation } from "@igloo/spaces";
-import type { Storage } from "@igloo/storage";
+import type { InstanceInfo } from "@igloo/api";
+import { sealer, type SqlDatabase } from "@igloo/platform";
 import pkg from "../package.json";
-import { getAccount, getOwner } from "./auth/accounts.ts";
-import { oauthClient } from "./auth/oauth.ts";
-import { SetupCode } from "./auth/setup-code.ts";
-import { Background, Queue } from "./background.ts";
-import { createLimits, type Limits } from "./client.ts";
-import { findPublished } from "./db/datasets.ts";
-import { migrated } from "./db/migrations.ts";
-import { GateLog } from "./gate-log.ts";
-import { createGate } from "./gate/index.ts";
-import { createIdentity, type Identity } from "./identity.ts";
+import { youAre, type Caller } from "./auth/caller.ts";
+import { DeviceRequests } from "./auth/device.ts";
+import { Owner } from "./auth/owner.ts";
+import { Buckets } from "./buckets.ts";
+import { Counter } from "./counting.ts";
+import { Datasets } from "./datasets.ts";
+import { getSetting, prepareDatabase } from "./db.ts";
+import { Reading } from "./reading.ts";
 import type { Settings } from "./settings.ts";
-import type { RebuildResult } from "./shared/types.ts";
-import { instanceStorage } from "./storage.ts";
-import { Mutex } from "./util.ts";
 
-export const SOFTWARE: string = pkg.version;
+export const VERSION: string = pkg.version;
 
-export type Instance = {
-  settings: Settings;
-  db: SqliteDatabase;
-  storage: Storage;
-  identity: Identity;
-  /** For addresses that people other than the operator choose, such as a PDS. */
-  fetch: FetchLike;
-  limits: Limits;
-  oauth(): Promise<OAuthClient>;
-  setupCode: SetupCode;
-  gate: ReturnType<typeof createGate>;
-  gateLog: GateLog;
-  /** One change to a dataset's records at a time. */
-  locks: Mutex;
-  background: Background;
-  /** Hashing and measuring files. */
-  jobs: Queue;
-  rebuilds: Map<string, { result: RebuildResult; done: Promise<RebuildResult> }>;
-};
+export type Instance = Awaited<ReturnType<typeof createInstance>>;
 
-export type Overrides = {
-  /** For tests that watch what is stored. */
-  wrapStorage?(storage: Storage): Storage;
-};
-
-export async function createInstance(
-  settings: Settings,
-  database: SqliteDatabase,
-  { wrapStorage = (s) => s }: Overrides = {},
-): Promise<Instance> {
-  const db = await migrated(database);
-  sealer(settings.secret); // Refuses a secret that is too short.
-  const storage = wrapStorage(
-    instanceStorage(settings, async (did) =>
-      settings.mode === "single"
-        ? did === (await getOwner(db))
-        : (await getAccount(db, did)) !== null,
-    ),
-  );
-  const fetch = safeFetch({
-    allowLoopback: isLoopback(settings.publicUrl),
-    trusted: [settings.plcUrl, settings.handleResolver, ...settings.trustedOrigins].filter(
-      (origin) => origin !== undefined,
-    ),
-  });
-  const identity = createIdentity({ ...settings, fetch });
-  const gateLog = new GateLog(db);
-  const gate = createGate({
-    published: (owner, dataset) => findPublished(db, owner, dataset),
-    readers: storage.readers,
-    resolvePds: async (did) => (await identity.resolve(did)).pds,
-    checkDelegation: async (request) => {
-      const result = await checkDelegation({ ...request, fetch });
-      // Perhaps the owner moved to another PDS. Look again next time.
-      if (!result.ok && result.reason === "Unavailable") identity.forget(request.ownerDid);
-      return result;
-    },
-    info: async () => {
-      const owner = settings.mode === "single" ? await getOwner(db) : null;
-      return {
-        igloo: 1,
-        software: SOFTWARE,
-        mode: settings.mode,
-        ...(owner && { owner }),
-        uploads: settings.uploads && !settings.bucket.readOnly,
-      };
-    },
-    log: (decision) => gateLog.add(decision),
-    linkSeconds: settings.linkSeconds,
-    stream: settings.stream,
-  });
+export async function createInstance(settings: Settings, secret: string, db: SqlDatabase) {
+  await prepareDatabase(db);
+  const owner = new Owner(db, { ...settings, secret });
+  const counter = new Counter(db, () => buckets);
+  const buckets: Buckets = new Buckets(db, sealer(secret), (name) => void counter.retry(name));
+  const datasets = new Datasets(db, buckets, counter);
   return {
     settings,
     db,
-    storage,
-    identity,
-    fetch,
-    limits: createLimits(),
-    oauth: () => oauthClient(db, settings, fetch),
-    setupCode: new SetupCode(settings.setupCode),
-    gate,
-    gateLog,
-    locks: new Mutex(),
-    background: new Background(),
-    jobs: new Queue(2),
-    rebuilds: new Map(),
+    owner,
+    buckets,
+    datasets,
+    counter,
+    reading: new Reading(db, datasets, buckets),
+    devices: new DeviceRequests(),
+    async start(): Promise<void> {
+      await owner.start();
+      await buckets.start(settings.bucket, settings.publicUrl);
+      await counter.resume();
+    },
+    async stop(): Promise<void> {
+      buckets.stop();
+      await counter.stop();
+    },
+    async info(caller: Caller): Promise<InstanceInfo> {
+      const description = await getSetting(db, "description");
+      return {
+        igloo: 1,
+        version: VERSION,
+        name: (await getSetting(db, "name")) ?? "Igloo",
+        ...(description && { description }),
+        you: youAre(caller),
+      };
+    },
   };
 }

@@ -1,68 +1,58 @@
 # ❄ igloo
 
-**A public layer over data that people keep in their own storage.**
+**A clean layer over the files already in your object storage.**
 
-University labs once shared datasets by pointing a web server at a folder. Igloo brings that back, with
-names, versions, search, permissions and good tools, while the owner keeps the files.
+Igloo is one small container you run yourself. Connect a bucket, read-only, and pick some folders. Each
+one becomes a dataset with an address, a page, an API, a command line and an MCP server. Your files stay
+where they are: nothing is copied, moved or uploaded.
 
-```python
-import igloo
-
-table = igloo.load("cldixon.com/usbr")
+```sql
+-- any tool that reads a URL can read a file
+SELECT * FROM read_parquet('https://data.example.com/flows/2026/may.parquet');
 ```
 
-That name gives the same, verified data wherever it is stored. `cldixon.com` is an
-[AT Protocol](https://atproto.com) handle, the kind Bluesky uses, so there are no Igloo accounts.
+```sh
+igloo query "select site, avg(flow) from flows group by site"
+```
 
-## The three parts
+## Run it
 
-- **An instance**, for each publisher. One small container beside your own bucket: a console for
-  publishing, and a gate that gives readers links to the files. Descriptions live in your AT Protocol
-  account and files in your bucket, so losing the instance loses nothing you published.
-- **The main site.** An index of public datasets, with search, pages, an API and MCP. It never holds
-  files, and loading a name you know never needs it.
-- **The tools**, for reading and publishing: the `igloo` command, the `igloo-data` Python package and a
-  local MCP server for AI agents. They check every byte against what the owner published.
+```sh
+docker run -d --name igloo -p 8080:8080 -v igloo:/data ghcr.io/cldixon/igloo
+docker logs igloo      # shows the setup code
+```
 
-Private datasets are shared by handle, through AT Protocol Spaces.
+Open http://localhost:8080, choose a password and connect a bucket: Cloudflare R2, Amazon S3, Railway,
+Backblaze B2, Tigris, DigitalOcean Spaces, Google Cloud Storage, MinIO, or anything else that speaks S3.
+For a server of your own with https, there is [a Compose file](deploy/compose.yml). For Railway, see
+[deploy/README.md](deploy/README.md).
 
-## Status
+## Use it
 
-**Being rebuilt; not released yet.** The instance, main site and tools work together in tests on one
-machine. The container images build and run. Nothing is on PyPI or ghcr.io yet, and the new version isn't
-in production. An older prototype runs at
-[igloo.cldixon.dev](https://igloo.cldixon.dev). Record names (`dev.cldixon.igloo.*`) may still change.
+- **Command line:** `curl -fsSL https://github.com/cldixon/igloo/releases/latest/download/install.sh | sh`,
+  then `igloo login data.example.com`. [More](crates/igloo-cli/README.md)
+- **AI tools:** `claude mcp add igloo -- igloo mcp`, or the instance's own `https://data.example.com/mcp`.
+- **Python:** `pip install igloo-data`, then `igloo.load("data.example.com/flows")`.
+  [More](crates/igloo-python/README.md)
+- **HTTP:** `https://data.example.com/api/v1`. [All of it](docs/spec.md#4-http-api)
 
-## Read on
+Datasets start private. Make one public, or share it with a link that expires.
 
-| For               |                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| Loading data      | [Quick start](docs/quick-start.md)                                                             |
-| Publishing data   | [Run an instance](docs/run-an-instance.md), [updates and backups](docs/updates-and-backups.md) |
-| Security          | [Who holds which key](docs/security.md)                                                        |
-| Deploying         | [Railway](deploy/railway/README.md), [Docker Compose](deploy/compose/README.md)                |
-| Running the index | [The main site](docs/main-site.md)                                                             |
-| The exact format  | [The spec](docs/spec/format.md)                                                                |
+## Safe by design
 
-## Working on it
+- Connections are read-only until you say otherwise, and Igloo never deletes your files.
+- Bucket keys are encrypted, and never shown again, logged or sent to a browser.
+- Queries run on your computer or in your browser, not on the server.
 
-| Path        | What                                                                                                         |
-| ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `crates/`   | Rust: the library, the `igloo` command, the MCP server and the Python package                                |
-| `instance/` | The instance's server and console ([API](instance/docs/console-api.md), [gate](instance/src/gate/README.md)) |
-| `appview/`  | The main site ([README](appview/README.md))                                                                  |
-| `packages/` | TypeScript shared by both                                                                                    |
-| `deploy/`   | Container images and recipes                                                                                 |
-| `spec/`     | Test files that both languages must pass                                                                     |
+## Work on it
 
-You need [Bun](https://bun.sh), Node 22.22.3 or later, Rust 1.95 or later, and, for the storage tests,
-`go install github.com/versity/versitygw/cmd/versitygw@latest`. The Python part uses
-[uv](https://docs.astral.sh/uv/).
+Needs [Bun](https://bun.sh), [Rust](https://rustup.rs) and
+[versitygw](https://github.com/versity/versitygw) (a local S3 server for the tests).
 
 ```sh
 bun install
-bun run check                         # everything CI runs, or check:ts, check:rust, check:python
-bun run --cwd instance dev --local    # an instance with a bucket and accounts on this machine
+bun run --cwd instance dev      # a server with sample data
+bun run check                   # everything CI checks
 ```
 
-[MIT licensed](LICENSE).
+[docs/spec.md](docs/spec.md) says exactly how everything behaves. Released under the [MIT licence](LICENSE).

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 # object_store 0.14 needs 1.95.
 rust-version = "1.95"
@@ -11,143 +11,46 @@ license = "MIT"
 repository = "https://github.com/cldixon/igloo"
 
 [workspace.dependencies]
-igloo-core = { path = "crates/igloo-core", default-features = false }
-igloo-mcp = { path = "crates/igloo-mcp", default-features = false }
+igloo-core = { path = "crates/igloo-core" }
 
 async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 bytes = "1"
-base64 = "0.22"
-csv = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-ignore = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
-http = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "rt", "sync", "time"] }
-tracing = { version = "0.1", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
 url = "2"
 
-# HTTP. Built in one place so every crate gets the same lean feature set: rustls, no native-tls,
-# no response decompression (bytes must arrive exactly as stored).
-reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream", "system-proxy"] }
-
-# AT Protocol sign-in. See docs/spec/rust-atproto.md; these stay inside igloo-core.
-atrium-api = { version = "0.27", default-features = false, features = ["agent"] }
-atrium-common = { version = "0.1", default-features = false }
-atrium-identity = { version = "0.3", default-features = false }
-atrium-oauth = { version = "0.3", default-features = false }
-# Each platform's own keychain. On Linux, the Secret Service over D-Bus, without linking libdbus.
-keyring = { version = "3", default-features = false, features = ["apple-native", "async-secret-service", "crypto-rust", "tokio", "windows-native"] }
-
-# The command line.
-anyhow = "1"
-clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
-indicatif = { version = "0.18", default-features = false }
-open = "5"
-ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-terminal_size = "0.4"
-unicode-width = "0.2"
-
-# Hashing. The three BLAKE3 crates must agree on versions.
-bao-tree = { version = "0.17", default-features = false }
-blake3 = "1.8"
-positioned-io = { version = "0.3.5", default-features = false }
-sha2 = "0.11"
-
-# Arrow. Keep these on one major version, and object_store on the one parquet uses.
+# Arrow. Keep these on one major version, the one DataFusion uses.
 arrow-array = { version = "60", default-features = false }
+arrow-cast = { version = "60", default-features = false }
 arrow-csv = { version = "60", default-features = false }
-arrow-ipc = { version = "60", default-features = false, features = ["lz4", "zstd"] }
 arrow-json = { version = "60", default-features = false }
 arrow-schema = { version = "60", default-features = false }
-object_store = { version = "0.14", default-features = false }
-parquet = { version = "60", default-features = false, features = ["arrow", "async", "brotli", "flate2-zlib-rs", "lz4", "simdutf8", "snap", "zstd"] }
 
-# Used by igloo-mcp and igloo-python.
-arrow-cast = { version = "60", default-features = false, features = ["prettyprint"] }
-datafusion = { version = "56", default-features = false }
-pyo3 = { version = "0.30", features = ["abi3-py310"] }
-rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
-schemars = "1"
+# Quick builds; backtraces still have line numbers.
+[profile.dev]
+debug = "line-tables-only"
 
-[profile.dev.package]
-# Hashing in tests is painfully slow without optimisation.
-blake3 = { opt-level = 3 }
-sha2 = { opt-level = 3 }
-bao-tree = { opt-level = 3 }
-
-# Programs people download: smaller matters more here than a quick build.
+# A program people download: smaller matters more than a quick build.
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = true
+opt-level = "s"
 
-# The SQL engine is by far the largest part of `igloo-mcp`. Most of its time goes to the arrow and
-# parquet crates, which stay at full speed. Cargo has no patterns here, so each crate is named.
-[profile.release.package.datafusion]
-opt-level = "s"
-[profile.release.package.datafusion-catalog]
-opt-level = "s"
-[profile.release.package.datafusion-catalog-listing]
-opt-level = "s"
-[profile.release.package.datafusion-common]
-opt-level = "s"
-[profile.release.package.datafusion-common-runtime]
-opt-level = "s"
-[profile.release.package.datafusion-datasource]
-opt-level = "s"
-[profile.release.package.datafusion-datasource-arrow]
-opt-level = "s"
-[profile.release.package.datafusion-datasource-csv]
-opt-level = "s"
-[profile.release.package.datafusion-datasource-json]
-opt-level = "s"
-[profile.release.package.datafusion-datasource-parquet]
-opt-level = "s"
-[profile.release.package.datafusion-doc]
-opt-level = "s"
-[profile.release.package.datafusion-execution]
-opt-level = "s"
-[profile.release.package.datafusion-expr]
-opt-level = "s"
-[profile.release.package.datafusion-expr-common]
-opt-level = "s"
-[profile.release.package.datafusion-functions]
-opt-level = "s"
-[profile.release.package.datafusion-functions-aggregate]
-opt-level = "s"
-[profile.release.package.datafusion-functions-aggregate-common]
-opt-level = "s"
-[profile.release.package.datafusion-functions-nested]
-opt-level = "s"
-[profile.release.package.datafusion-functions-table]
-opt-level = "s"
-[profile.release.package.datafusion-functions-window]
-opt-level = "s"
-[profile.release.package.datafusion-functions-window-common]
-opt-level = "s"
-[profile.release.package.datafusion-macros]
-opt-level = "s"
-[profile.release.package.datafusion-optimizer]
-opt-level = "s"
-[profile.release.package.datafusion-physical-expr]
-opt-level = "s"
-[profile.release.package.datafusion-physical-expr-adapter]
-opt-level = "s"
-[profile.release.package.datafusion-physical-expr-common]
-opt-level = "s"
-[profile.release.package.datafusion-physical-optimizer]
-opt-level = "s"
-[profile.release.package.datafusion-physical-plan]
-opt-level = "s"
-[profile.release.package.datafusion-pruning]
-opt-level = "s"
-[profile.release.package.datafusion-session]
-opt-level = "s"
-[profile.release.package.datafusion-sql]
-opt-level = "s"
-[profile.release.package.sqlparser]
-opt-level = "s"
+# Where the time goes when reading data.
+[profile.release.package]
+arrow-arith = { opt-level = 3 }
+arrow-array = { opt-level = 3 }
+arrow-buffer = { opt-level = 3 }
+arrow-csv = { opt-level = 3 }
+arrow-ord = { opt-level = 3 }
+arrow-row = { opt-level = 3 }
+arrow-select = { opt-level = 3 }
+parquet = { opt-level = 3 }
+snap = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }

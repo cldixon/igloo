@@ -1,84 +1,49 @@
 [package]
 name = "igloo-core"
-description = "Names, records, manifests, and verified reads for Igloo datasets"
+description = "Read, query, download and upload the datasets of an Igloo instance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[features]
-default = ["arrow"]
-# Arrow record batches from dataset files, and an `object_store::ObjectStore` over a dataset.
-arrow = [
-  "dep:arrow-array",
-  "dep:arrow-csv",
-  "dep:arrow-ipc",
-  "dep:arrow-json",
-  "dep:arrow-schema",
-  "dep:object_store",
-  "dep:parquet",
-]
-# Publishing: walk, hash and measure files, then upload them through an instance.
-publish = ["arrow", "dep:csv", "dep:ignore"]
-# Work on a bucket with the caller's own credentials: publish files in place, and mirror.
-s3 = ["publish", "object_store/aws"]
-# Saved sign-ins, to read private datasets.
-sign-in = [
-  "dep:atrium-api",
-  "dep:atrium-common",
-  "dep:atrium-identity",
-  "dep:atrium-oauth",
-  "dep:base64",
-  "dep:http",
-  "dep:keyring",
-  "tokio/net",
-]
-
 [dependencies]
 async-trait.workspace = true
-atrium-api = { workspace = true, optional = true }
-atrium-common = { workspace = true, optional = true }
-atrium-identity = { workspace = true, optional = true }
-atrium-oauth = { workspace = true, optional = true }
-base64 = { workspace = true, optional = true }
-bao-tree.workspace = true
-blake3.workspace = true
 bytes.workspace = true
-chrono.workspace = true
-csv = { workspace = true, optional = true }
+chrono = { workspace = true, features = ["serde"] }
+csv = "1"
 dirs = "6"
-ignore = { workspace = true, optional = true }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures.workspace = true
-http = { workspace = true, optional = true }
-keyring = { workspace = true, optional = true }
-positioned-io.workspace = true
-reqwest.workspace = true
+# Each platform's own keychain. On Linux, the Secret Service over D-Bus, without linking libdbus.
+keyring = { version = "3", default-features = false, features = ["apple-native", "async-secret-service", "crypto-rust", "tokio", "windows-native"] }
+# rustls, and no response decompression: bytes must arrive exactly as stored.
+reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream", "system-proxy"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
-thiserror.workspace = true
+thiserror = "2"
 tokio.workspace = true
-tracing.workspace = true
 url.workspace = true
 
-arrow-array = { workspace = true, optional = true }
-arrow-csv = { workspace = true, optional = true }
-arrow-ipc = { workspace = true, optional = true }
-arrow-json = { workspace = true, optional = true }
-arrow-schema = { workspace = true, optional = true }
-object_store = { workspace = true, optional = true }
-parquet = { workspace = true, optional = true }
+arrow-array.workspace = true
+arrow-cast.workspace = true
+arrow-csv.workspace = true
+arrow-ipc = { version = "60", default-features = false, features = ["lz4", "zstd"] }
+arrow-json.workspace = true
+arrow-schema.workspace = true
+datafusion = { version = "56", default-features = false, features = [
+  "datetime_expressions",
+  "math_expressions",
+  "parquet",
+  "regex_expressions",
+  "sql",
+  "string_expressions",
+  "unicode_expressions",
+] }
+object_store = { version = "0.14", default-features = false }
+parquet = { version = "60", default-features = false, features = ["arrow", "async", "brotli", "flate2-zlib-rs", "lz4", "simdutf8", "snap", "zstd"] }
 
 [dev-dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
-
-[[test]]
-name = "publishing"
-required-features = ["s3"]
-
-[[test]]
-name = "signing_in"
-required-features = ["publish", "sign-in"]
+axum.workspace = true
+tokio = { workspace = true, features = ["net"] }

@@ -1,7 +1,7 @@
 /** Files picked or dropped in the browser, with their paths inside the dataset. */
 export type PickedFile = { path: string; file: File };
 
-/** What file managers leave in folders, which nobody means to publish. */
+/** What file managers leave in folders, which nobody means to upload. */
 const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/;
 
 /**

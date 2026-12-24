@@ -16,7 +16,7 @@
     "build": "bun run --cwd instance build",
     "test": "bun test",
     "check:ts": "bun run format:check && bun run typecheck && bun run build && bun run test",
-    "check:rust": "cargo fmt --all --check && cargo clippy --workspace --exclude igloo-mcp --all-targets -- -D warnings && cargo clippy -p igloo-mcp --no-default-features --features publish --all-targets -- -D warnings && cargo test --workspace --exclude igloo-mcp && cargo test -p igloo-mcp --no-default-features --features publish",
+    "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
     "check:python": "cd crates/igloo-python && uv venv --allow-existing && uv pip install --group test pyarrow && uv run --no-sync maturin develop && uv run --no-sync pytest",
     "check": "bun run check:ts && bun run check:rust && bun run check:python"
   },

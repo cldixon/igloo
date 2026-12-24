@@ -1,71 +1,90 @@
-import { describe, expect, test } from "bun:test";
-import { readSettings, SettingsError, type Env } from "./settings.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readSettings, secretOf, SettingsError, type Env } from "./settings.ts";
 
-const good: Env = {
-  IGLOO_PUBLIC_URL: "https://data.example.com",
-  IGLOO_SECRET: "0123456789abcdef0123456789abcdef",
-  IGLOO_S3_ENDPOINT: "https://s3.example.com",
+const s3: Env = {
+  IGLOO_S3_ENDPOINT: "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
   IGLOO_S3_BUCKET: "files",
   IGLOO_S3_ACCESS_KEY_ID: "id",
   IGLOO_S3_SECRET_ACCESS_KEY: "s3cr3t-value",
 };
-
-const problems = async (change: Env): Promise<string[]> =>
-  readSettings({ ...good, ...change }).then(
-    () => [],
-    (error) => (error as SettingsError).problems,
-  );
+const problems = (env: Env): string[] => {
+  try {
+    readSettings(env);
+    return [];
+  } catch (error) {
+    return (error as SettingsError).problems;
+  }
+};
 
 describe("readSettings", () => {
-  test("the defaults", async () => {
-    const settings = await readSettings(good);
-    expect(settings).toMatchObject({
-      publicUrl: "https://data.example.com",
-      dataDir: "/data",
-      port: 8080,
-      mode: "single",
-      uploads: true,
-      linkSeconds: 300,
-      stream: false,
-      mainSite: "https://igloo.cldixon.dev",
-      bucket: { bucket: "files", region: "auto", readOnly: false },
+  test("nothing is required", () => {
+    expect(readSettings({})).toEqual({ dataDir: "/data", port: 8080 });
+  });
+
+  test("Railway's own variables fill in the address and the proxy's header", () => {
+    const env = { RAILWAY_PUBLIC_DOMAIN: "x.up.railway.app", RAILWAY_ENVIRONMENT_ID: "1" };
+    expect(readSettings(env)).toMatchObject({
+      publicUrl: "https://x.up.railway.app",
+      clientIpHeader: "x-real-ip",
+    });
+    const own = { ...env, IGLOO_PUBLIC_URL: "https://data.example.com/" };
+    expect(readSettings(own).publicUrl).toBe("https://data.example.com");
+  });
+
+  test("a bucket is read-only unless it says write", () => {
+    expect(readSettings(s3).bucket).toMatchObject({ provider: "r2", access: "read", prefix: "" });
+    const more = { IGLOO_S3_ACCESS: "write", IGLOO_S3_PREFIX: "/data", IGLOO_S3_ENDPOINT: "" };
+    expect(readSettings({ ...s3, ...more, IGLOO_S3_REGION: "eu-west-1" }).bucket).toMatchObject({
+      provider: "s3",
+      access: "write",
+      prefix: "data/",
     });
   });
 
-  test("in multi mode uploads are off unless turned on", async () => {
-    expect((await readSettings({ ...good, IGLOO_MODE: "multi" })).uploads).toBe(false);
-    const on = { ...good, IGLOO_MODE: "multi", IGLOO_UPLOADS: "on" };
-    expect((await readSettings(on)).uploads).toBe(true);
-  });
-
-  test("an empty main site turns notifying off", async () => {
-    expect((await readSettings({ ...good, IGLOO_MAIN_SITE: "" })).mainSite).toBeUndefined();
-  });
-
   test.each([
-    [{ IGLOO_SECRET: undefined }, "IGLOO_SECRET is not set"],
-    [{ IGLOO_SECRET: "x".repeat(31) }, "IGLOO_SECRET is too short"],
-    [{ IGLOO_PUBLIC_URL: undefined }, "IGLOO_PUBLIC_URL is not set"],
-    [{ IGLOO_PUBLIC_URL: "http://data.example.com" }, "IGLOO_PUBLIC_URL must be an https origin"],
-    [{ IGLOO_PUBLIC_URL: "https://data.example.com/igloo" }, "IGLOO_PUBLIC_URL must be"],
-    [{ IGLOO_PUBLIC_URL: "http://localhost:8080" }, "IGLOO_PUBLIC_URL must use 127.0.0.1"],
-    [{ IGLOO_S3_BUCKET: undefined }, "IGLOO_S3_BUCKET is not set"],
-    [{ IGLOO_S3_READ_ONLY: "yes" }, "IGLOO_S3_READ_ONLY must be 1 or 0"],
-    [{ IGLOO_MODE: "many" }, "IGLOO_MODE must be single or multi"],
-    [{ IGLOO_UPLOADS: "yes" }, "IGLOO_UPLOADS must be off or on"],
-    [{ IGLOO_LINK_SECONDS: "3601" }, "IGLOO_LINK_SECONDS must be"],
+    [{ IGLOO_SECRET: "x".repeat(31) }, "IGLOO_SECRET must be at least 32"],
+    [{ IGLOO_PASSWORD: "short" }, "IGLOO_PASSWORD must be at least 10"],
     [{ IGLOO_SETUP_CODE: "1234" }, "IGLOO_SETUP_CODE must be at least 8"],
-    [{ IGLOO_ADMIN_DIDS: "maya.test" }, "IGLOO_ADMIN_DIDS must be DIDs"],
+    [{ IGLOO_PUBLIC_URL: "https://data.example.com/igloo" }, "IGLOO_PUBLIC_URL must be"],
+    [{ IGLOO_PUBLIC_URL: "data.example.com" }, "IGLOO_PUBLIC_URL must be"],
     [{ PORT: "eighty" }, "PORT must be"],
-  ] as [Env, string][])("%p is refused", async (change, message) => {
-    const found = await problems(change);
+    [{ ...s3, IGLOO_S3_ACCESS: "Write" }, "IGLOO_S3_ACCESS must be read or write"],
+    [{ ...s3, IGLOO_S3_BUCKET: "" }, "To connect a bucket, also set IGLOO_S3_BUCKET"],
+    [{ ...s3, IGLOO_S3_ENDPOINT: "" }, "To connect a bucket, also set IGLOO_S3_ENDPOINT"],
+    [{ IGLOO_CLIENT_IP_HEADER: "x real ip" }, "IGLOO_CLIENT_IP_HEADER must be"],
+  ] as [Env, string][])("%p is refused", (env, message) => {
+    const found = problems(env);
     expect(found).toHaveLength(1);
     expect(found[0]).toStartWith(message);
+    expect(found[0]).not.toContain("s3cr3t-value");
   });
 
-  test("every problem is reported at once, without repeating secrets", async () => {
-    const found = await problems({ IGLOO_SECRET: "short-secret", IGLOO_S3_BUCKET: "", PORT: "-1" });
-    expect(found).toHaveLength(3);
-    expect(new SettingsError(found).message).not.toContain("short-secret");
+  test("every problem is reported at once", () => {
+    expect(problems({ IGLOO_SECRET: "short", IGLOO_PASSWORD: "short", PORT: "-1" })).toHaveLength(
+      3,
+    );
+  });
+});
+
+describe("secretOf", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "igloo-secret-"));
+  afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+
+  test("is made once, for the owner of the file alone", () => {
+    const secret = secretOf({ dataDir, port: 0 });
+    expect(secret.length).toBeGreaterThanOrEqual(32);
+    expect(statSync(join(dataDir, "secret")).mode & 0o777).toBe(0o600);
+    expect(secretOf({ dataDir, port: 0 })).toBe(secret);
+    expect(readFileSync(join(dataDir, "secret"), "utf8").trim()).toBe(secret);
+    expect(secretOf({ dataDir, port: 0, secret: "from outside" })).toBe("from outside");
+  });
+
+  test("a damaged file or an unwritable folder stops the start", () => {
+    writeFileSync(join(dataDir, "secret"), "");
+    expect(() => secretOf({ dataDir, port: 0 })).toThrow("damaged");
+    expect(() => secretOf({ dataDir: "/proc/nowhere", port: 0 })).toThrow("can't be written");
   });
 });

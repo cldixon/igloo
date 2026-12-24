@@ -1,82 +1,37 @@
 # @igloo/storage
 
-S3 storage for the instance, built around owners and connections. A **connection** is one owner's
-bucket, or a folder in one. Every file operation goes through a connection, and every lookup names
-an owner; there is no global bucket.
+S3-compatible storage for the server. A **connection** is one bucket, or a folder in one, with the key
+that opens it.
 
 ```ts
-import { fromEnv, selfTest } from "@igloo/storage";
+import { checkConnection, openStore } from "@igloo/storage";
 
-const storage = fromEnv(process.env, ownerDid); // IGLOO_S3_* settings, one owner
-const store = await storage.forOwner(ownerDid); // ObjectStore, or null for anyone else
-
-await store.put("igloo/v1/manifests/….json", bytes);
-const url = await store.signGet(key, { expiresIn: 300 });
-const { body } = await store.get(key, { range: { offset: 0, length: 1024 } });
+const { result, connection } = await checkConnection(input); // steps, and what it corrected
+const store = openStore(connection!);
+await store.list({ folder: "flows/", level: true });
+const res = await store.get("flows/may.csv", { range: { suffix: 1024 } });
 ```
 
-## Interfaces
+- **Nothing here deletes a file.** `Store` has no such method, and with `access: "read"` every write
+  throws `ReadOnlyError` before anything is sent.
+- **Keys** are relative to the connection's prefix. Empty, `.` or `..` segments, backslashes and
+  control characters throw `InvalidKeyError`; listings leave such objects out.
+- **Errors** are `StorageError`s with the provider's code. They never carry a key, a signature or an
+  address. `problemOf` turns one into words for the owner.
+- **`checkConnection`** tries each step, corrects the region and the address style, and explains what
+  it can't. `locate` makes sense of whatever endpoint was pasted, before anything is sent.
+- **`allowUploads`** asks the bucket the way a browser would, and sets a CORS rule only where there is
+  none.
 
-| Interface            | What it is for                                                                                                                                      |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Connection`         | Where the files are and whose they are. No credentials in it.                                                                                       |
-| `ConnectionResolver` | `forOwner(did)` and `get(connectionId)`. `staticConnections([...])` is a fixed list.                                                                |
-| `CredentialSource`   | Finds the credential for a connection: `staticCredentials`, `defaultCredentials` (AWS roles). `EncryptedCredentialStore` is an interface for later. |
-| `Storage`            | Joins the two. `createStorage(connections, credentials)`, or `fromEnv` for a single owner.                                                          |
-| `ObjectReader`       | `head`, `exists`, `get`, `signGet`. **Give the gate `storage.readers`**, which yields only these.                                                   |
-| `ObjectStore`        | Reader plus `put`, `delete`, `copy`, `signPut` and multipart.                                                                                       |
-| `ObjectLister`       | `list`, for the owner's console only: `storage.listerForOwner(did)`.                                                                                |
-
-- **Keys** are relative to the connection's root and follow the manifest's path rules. Absolute keys,
-  empty, `.` or `..` segments, backslashes and control characters throw `InvalidKeyError`.
-- **Errors** are `StorageError`s with a `code`: `NotFoundError`, `AccessDeniedError`,
-  `ReadOnlyError`, `InvalidKeyError`. They never carry credentials or signatures.
-- **`signPut`** returns `{ url, headers }`. The size is always enforced. With `sha256` the bucket also
-  checks the content, but only because the uploader has to send the returned header; pass it on.
-- **Limits**: `put` and `copy` take at most 5 GB (S3's limit for one request). Parts are at least
-  5 MiB, except the last.
-- **`selfTest(store)`** writes, reads and deletes a file, reads part of one and checks that strangers
-  are refused. On a read-only connection, name an `existingKey` for it to read.
-
-It uses the AWS SDK v3, because it has presigning, multipart and the default credential chain (roles)
-in one maintained library. Bun's built-in S3 client and `aws4fetch` lack the credential chain.
-
-## Providers
-
-- **Cloudflare R2**: endpoint `https://<account id>.r2.cloudflarestorage.com`, region `auto`. Public
-  access is a separate URL (`IGLOO_S3_PUBLIC_URL`). No egress fees.
-- **Railway buckets**: always private, so never set `IGLOO_S3_PUBLIC_URL`. Addresses put the bucket in
-  the host name, the default here; leave `IGLOO_S3_FORCE_PATH_STYLE` unset.
-- **Amazon S3**: leave the endpoint unset and set the region. With no key, the AWS default chain is
-  used, so a role works. Links signed by a role stop when its session does, even if they were meant to
-  last longer. Without `s3:ListBucket`, S3 answers 403 instead of 404 for missing objects, so `exists`
-  throws `AccessDeniedError`; grant it. Egress is billed for every download.
-- **MinIO, versitygw and other self-hosted servers**: usually need `IGLOO_S3_FORCE_PATH_STYLE=1`.
-
-Browsers that upload to, or read parts of files from, signed links also need a CORS rule on the
-bucket. This package does not set one.
+It signs with the AWS SDK and sends with Bun's `fetch` (`client.ts`).
 
 ## Tests
 
-The tests run against [versitygw](https://github.com/versity/versitygw), a real S3 server, with two
-owners who have a bucket and an access key each. It needs Go 1.26 or later, but not Docker:
+They run against [versitygw](https://github.com/versity/versitygw), a real S3 server:
 
 ```sh
-go install github.com/versity/versitygw/cmd/versitygw@latest
+go install github.com/versity/versitygw/cmd/versitygw@v1.8.0
 bun test packages/storage
 ```
 
-It is found on `PATH`, in `$GOBIN` or in `~/go/bin`, or through `VERSITYGW=/path/to/versitygw`.
-Without it the tests fail and say so.
-
-Other packages can use the same server:
-
-```ts
-import { startS3Server } from "@igloo/storage/testing";
-
-const server = await startS3Server();
-const alice = await server.createBucket("did:plc:…"); // { store, storage, env, credentials, … }
-await server.stop();
-```
-
-`alice.env` holds the `IGLOO_S3_*` settings, ready for a server process.
+`startS3Server()` from `@igloo/storage/testing` gives other packages the same server.

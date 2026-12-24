@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Crumb } from "../types.js";
 
-  /** Where this page sits: instance / data dir / tab. Monospace, like a path. */
+  /** Where this page sits: instance / dataset / folder. Monospace, like a path. */
   let { items }: { items: Crumb[] } = $props();
 </script>
 

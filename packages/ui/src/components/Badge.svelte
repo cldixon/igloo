@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  /** One word about a thing: public, private, draft, added. `strong` stands out in a list. */
+  /** One word about a thing: public, private, parquet. `strong` stands out in a list. */
   let { strong = false, children }: { strong?: boolean; children: Snippet } = $props();
 </script>
 

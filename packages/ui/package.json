@@ -1,7 +1,7 @@
 {
   "name": "@igloo/ui",
   "version": "0.1.0",
-  "description": "igloo's shared design system: tokens, base styles and Svelte components for the server's pages and the docs site",
+  "description": "Igloo's design system: tokens, base styles and Svelte components for the instance's pages",
   "type": "module",
   "private": true,
   "svelte": "./src/index.ts",
@@ -12,11 +12,11 @@
       "default": "./src/index.ts"
     },
     "./format": "./src/format.ts",
-    "./types": "./src/types.ts",
     "./igloo.css": {
       "style": "./src/igloo.css",
       "default": "./src/igloo.css"
-    }
+    },
+    "./tokens.css": "./src/tokens.css"
   },
   "scripts": {
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
@@ -24,7 +24,6 @@
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
-    "@igloo/query": "workspace:*",
     "@internationalized/date": "^3.8.1",
     "@lucide/svelte": "^1.55.0",
     "bits-ui": "^2.19.5",
@@ -36,7 +35,7 @@
   "devDependencies": {
     "@types/bun": "^1.2.0",
     "svelte": "^5.63.0",
-    "svelte-check": "^4.3.6",
+    "svelte-check": "^4.8.2",
     "typescript": "^5.9.3"
   }
 }

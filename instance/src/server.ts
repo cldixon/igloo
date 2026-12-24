@@ -3,34 +3,35 @@ import { openDatabase } from "@igloo/platform/sqlite";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp } from "./app.ts";
-import { getOwner } from "./auth/accounts.ts";
-import { resumeProcessing, sweepUploads } from "./data/drafts.ts";
-import { createInstance, SOFTWARE, type Instance, type Overrides } from "./instance.ts";
-import { readSettings, SettingsError, type Env } from "./settings.ts";
+import { createInstance, VERSION, type Instance } from "./instance.ts";
+import { Pages } from "./pages.ts";
+import { readSettings, secretOf, SettingsError, type Env } from "./settings.ts";
 
 const WEB = fileURLToPath(new URL("../web/build", import.meta.url));
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type RunningServer = {
+  /** Where this process answers. */
   url: string;
   instance: Instance;
-  /** Finish the requests and background work under way, then close the database. */
+  /** Finish the requests under way, then close the database. */
   stop(): Promise<void>;
 };
 
-export async function startServer(env: Env, overrides?: Overrides): Promise<RunningServer> {
-  const settings = await readSettings(env);
-  const db = openDatabase(join(settings.dataDir, "igloo.sqlite"));
+export async function startServer(env: Env, webDirectory = WEB): Promise<RunningServer> {
+  const settings = readSettings(env);
+  const secret = secretOf(settings);
+  const db = openDatabase(join(settings.dataDir, "igloo.db"));
   let instance: Instance;
   let server: ReturnType<typeof Bun.serve>;
   try {
-    instance = await createInstance(settings, db, overrides);
-    const app = createApp(instance, WEB);
+    instance = await createInstance(settings, secret, db);
+    await instance.start();
+    const app = createApp(instance, new Pages(webDirectory, db));
     server = Bun.serve({
       port: settings.port,
       fetch: (request, server) =>
         app.fetch(request, { address: server.requestIP(request)?.address }),
-      // The longest Bun allows: publishing checks every file before it answers.
+      // The longest Bun allows: joining the parts of a large upload takes a while.
       idleTimeout: 255,
     });
   } catch (error) {
@@ -38,45 +39,38 @@ export async function startServer(env: Env, overrides?: Overrides): Promise<Runn
     throw error;
   }
 
-  const { background, setupCode } = instance;
-  if (settings.mode === "single" && !(await getOwner(db))) {
+  const address = settings.publicUrl ?? `http://localhost:${server.port}`;
+  console.log(`Igloo ${VERSION} is running. Open ${address}`);
+  if ((await instance.owner.passwordFrom()) === null) {
+    const { madeCode } = instance.owner;
     console.log(
-      setupCode.generated
-        ? `This instance has no owner yet. Open ${settings.publicUrl}/admin and enter this setup code: ${setupCode.generated}`
-        : `This instance has no owner yet. Open ${settings.publicUrl}/admin and enter IGLOO_SETUP_CODE.`,
+      `Nobody has set it up yet. On that page, choose a password with ${
+        madeCode ? `this setup code: ${madeCode}` : "the setup code in IGLOO_SETUP_CODE."
+      }`,
     );
   }
-  void background.run("Resuming uploads", () => resumeProcessing(instance));
-  const sweep = () => void background.run("Sweeping uploads", () => sweepUploads(instance));
-  const sweeper = setInterval(sweep, DAY_MS);
-  sweep();
-  console.log(`igloo ${SOFTWARE} listening on port ${server.port}`);
 
   let stopping: Promise<void> | undefined;
   return {
-    url: settings.publicUrl,
+    url: `http://127.0.0.1:${server.port}`,
     instance,
     stop: () =>
       (stopping ??= (async () => {
-        clearInterval(sweeper);
         await server.stop();
-        await instance.jobs.stop();
-        await background.idle();
-        await instance.gateLog.flush();
+        await instance.stop();
         db.close();
       })()),
   };
 }
 
 /** Give up on requests that won't end, before the platform kills the process anyway. */
-const GRACE_MS = 10_000;
+const GRACE_MS = 8_000;
 
 if (import.meta.main) {
   try {
     const running = await startServer(process.env);
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
       process.on(signal, () => {
-        console.log("Stopping");
         setTimeout(() => process.exit(0), GRACE_MS).unref();
         void running.stop().then(() => process.exit(0));
       });

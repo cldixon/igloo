@@ -1,12 +1,10 @@
 /*
- * igloo design tokens and base styles, shared by every instance and the main
- * site. Import it after Tailwind:
+ * igloo design tokens and base styles, for the instance's pages. Import it after Tailwind:
  *
  *   @import "tailwindcss";
  *   @import "@igloo/ui/igloo.css";
  *
- * The palette is Borealis (navy and mint), from the Igloo file in Paper. The
- * main site and every instance share it. Every color and font goes through a
+ * The palette is Borealis (navy and mint), from the Igloo file in Paper. Every color and font goes through a
  * token (tokens.css), so a page never names one.
  */
 
@@ -303,9 +301,40 @@
   }
 
   .check input {
-    accent-color: var(--primary);
+    appearance: none;
     flex: none;
-    transform: translateY(1px);
+    width: 1rem;
+    height: 1rem;
+    border: 1px solid var(--edge);
+    border-radius: 0.25rem;
+    background: center / 100% no-repeat;
+    transform: translateY(2px);
+  }
+  .check input[type="radio"] {
+    border-radius: 50%;
+  }
+  .check input:checked {
+    border-color: var(--primary);
+    background-color: var(--primary);
+  }
+  .check input:checked[type="checkbox"] {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23062a66' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 8.4 2.7 2.7L12 5.4'/%3E%3C/svg%3E");
+  }
+  .check input:indeterminate[type="checkbox"] {
+    border-color: var(--primary);
+    background-image: linear-gradient(var(--primary), var(--primary));
+    background-size: 60% 2px;
+  }
+  .check input:disabled {
+    opacity: 0.5;
+  }
+  .check input:checked[type="radio"] {
+    box-shadow: inset 0 0 0 3px var(--bg);
+  }
+  @media (forced-colors: active) {
+    .check input {
+      appearance: auto;
+    }
   }
 
   /* Data tables: strong header rule, soft row dividers, numbers on the right. */

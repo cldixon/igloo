@@ -3,13 +3,11 @@
  * server signs. A queue belongs to a dataset, not to a page, so uploads go on
  * while the owner looks at other pages of the console.
  */
-import { relativePath } from "@igloo/lexicon";
-import type { DraftFile, UploadInstruction } from "@igloo/shared";
-import { sha256Hex, type PickedFile } from "@igloo/ui";
-import { completeUpload, explain, removeFile, requestUploads } from "./api.ts";
+import { filePath, type UploadTarget } from "@igloo/api";
+import type { PickedFile } from "@igloo/ui";
+import { completeUpload, refreshDataset, requestUploads } from "./api.ts";
+import { ApiError, explain } from "./errors.ts";
 
-/** Hashing first lets the server skip what the bucket has. Only for what fits in memory. */
-const MAX_HASHED_BYTES = 64 * 1024 * 1024;
 /** Links for one file work for an hour, so don't ask for more than are sent soon. */
 const BATCH_FILES = 50;
 const BATCH_BYTES = 1024 ** 3;
@@ -17,19 +15,18 @@ const FILES_AT_ONCE = 3;
 const PARTS_AT_ONCE = 4;
 const ATTEMPTS = 4;
 
-export type UploadState = "waiting" | "hashing" | "sending" | "finishing" | "failed";
-
 export class Upload {
   readonly path: string;
   readonly file: File;
-  state = $state<UploadState>("waiting");
+  state = $state<"waiting" | "sending" | "finishing" | "done" | "failed">("waiting");
   sent = $state(0);
   error = $state<string | null>(null);
-  /** The draft's file, once the server knows it. */
-  id: string | null = null;
+  /** A file is there already, and it may only be replaced when the owner says so. */
+  exists = $state(false);
+  overwrite = false;
   abort = new AbortController();
 
-  constructor({ path, file }: PickedFile) {
+  constructor(path: string, file: File) {
     this.path = path;
     this.file = file;
   }
@@ -37,31 +34,24 @@ export class Upload {
 
 class UploadQueue {
   items = $state<Upload[]>([]);
-  /** Goes up whenever the server's list of files changed. */
-  changes = $state(0);
   #running = false;
 
   constructor(readonly slug: string) {}
 
   get active() {
-    return this.items.some((i) => i.state !== "failed");
-  }
-  get bytes() {
-    return this.items.reduce((sum, i) => sum + i.file.size, 0);
-  }
-  get sent() {
-    return this.items.reduce((sum, i) => sum + i.sent, 0);
+    return this.items.some((i) => i.state !== "failed" && i.state !== "done");
   }
 
-  add(files: PickedFile[]) {
-    for (const picked of files) {
-      const again = this.items.find((i) => i.path === picked.path);
-      if (again) this.#drop(again);
-      const item = new Upload(picked);
-      const allowed = relativePath.safeParse(picked.path);
-      if (!allowed.success) {
+  /** `folder` is "" or ends in "/". */
+  add(files: PickedFile[], folder: string) {
+    this.items = this.items.filter((i) => i.state !== "done");
+    for (const { path, file } of files) {
+      const item = new Upload(folder + path, file);
+      const again = this.items.find((i) => i.path === item.path);
+      if (again) this.cancel(again);
+      if (!filePath.safeParse(item.path).success) {
         item.state = "failed";
-        item.error = "This name has characters igloo can't use in a path. Rename the file first.";
+        item.error = "This name has characters that can't be in a path. Rename the file first.";
       }
       this.items.push(item);
     }
@@ -69,6 +59,8 @@ class UploadQueue {
   }
 
   retry(item: Upload) {
+    item.overwrite = item.exists;
+    item.exists = false;
     item.abort = new AbortController();
     item.error = null;
     item.sent = 0;
@@ -76,117 +68,86 @@ class UploadQueue {
     void this.#run();
   }
 
-  async cancel(item: Upload) {
-    this.#drop(item);
-    await this.#forget(item);
-  }
-
-  async cancelAll() {
-    const items = [...this.items];
-    for (const item of items) this.#drop(item);
-    await Promise.all(items.map((item) => this.#forget(item)));
-  }
-
-  /** Stop, without telling the server: the draft itself is gone. */
-  clear() {
-    for (const item of [...this.items]) this.#drop(item);
-  }
-
-  #drop(item: Upload) {
+  cancel(item: Upload) {
     item.abort.abort();
     this.items = this.items.filter((i) => i.abort !== item.abort);
   }
 
-  async #forget(item: Upload) {
-    if (!item.id) return;
-    await removeFile(this.slug, item.id).catch(() => {});
-    this.changes++;
+  clear() {
+    for (const item of [...this.items]) this.cancel(item);
   }
 
   async #run() {
     if (this.#running) return;
     this.#running = true;
+    let sent = false;
     try {
-      for (;;) {
-        const batch = this.#next();
-        if (batch.length === 0) return;
+      for (let batch = this.#next(); batch.length > 0; batch = this.#next()) {
         await this.#send(batch);
+        sent ||= batch.some((item) => item.state === "done");
       }
     } finally {
       this.#running = false;
     }
+    // Its files and size have changed. If this fails, the server counts again later by itself.
+    if (sent) await refreshDataset(this.slug).catch(() => {});
   }
 
+  /** The next files to ask links for: all to replace what is there, or none. */
   #next(): Upload[] {
     const batch: Upload[] = [];
     let bytes = 0;
     for (const item of this.items) {
       if (item.state !== "waiting") continue;
-      if (batch.length > 0 && bytes + item.file.size > BATCH_BYTES) break;
+      if (batch.length > 0) {
+        if (bytes + item.file.size > BATCH_BYTES || batch.length === BATCH_FILES) break;
+        if (item.overwrite !== batch[0]!.overwrite) continue;
+      }
       batch.push(item);
       bytes += item.file.size;
-      if (batch.length === BATCH_FILES) break;
     }
     return batch;
   }
 
   async #send(batch: Upload[]) {
-    const hashes = new Map<Upload, string>();
-    await eachLimit(batch, 2, async (item) => {
-      item.state = "hashing";
-      if (item.file.size > MAX_HASHED_BYTES) return;
-      try {
-        hashes.set(item, await sha256Hex(await item.file.arrayBuffer()));
-      } catch {
-        // The browser can't read it, as when it was moved after it was chosen.
-        this.#fail(item, new Error("The file can't be read. It may have been moved or changed"));
-      }
-    });
-    // Cancelled ones are gone from the list, and unreadable ones have failed.
-    const ready = batch.filter((i) => !i.abort.signal.aborted && i.state === "hashing");
-    if (ready.length === 0) return;
-    let instructions: UploadInstruction[];
+    let targets: UploadTarget[];
     try {
-      const wanted = ready.map((item) => ({
-        path: item.path,
-        size: item.file.size,
-        ...(hashes.has(item) && { sha256: hashes.get(item) }),
-      }));
-      instructions = (await requestUploads(this.slug, wanted)).uploads;
+      const files = batch.map((item) => ({ path: item.path, size: item.file.size }));
+      targets = (await requestUploads(this.slug, files, batch[0]!.overwrite)).uploads;
     } catch (error) {
-      for (const item of ready) this.#fail(item, error);
+      const exists = error instanceof ApiError && error.code === "FileExists";
+      // One name that is taken refuses the whole batch, so find out which it is.
+      if (exists && batch.length > 1) {
+        await eachLimit(batch, FILES_AT_ONCE, (item) => this.#send([item]));
+        return;
+      }
+      for (const item of batch) {
+        item.exists = exists;
+        fail(item, exists ? new Error("There is already a file with this name.") : error);
+      }
       return;
     }
-    this.changes++;
-    const jobs = ready.map((item, i) => ({ item, to: instructions[i]! }));
+    const jobs = batch.map((item) => ({ item, to: targets.find((t) => t.path === item.path) }));
     await eachLimit(jobs, FILES_AT_ONCE, async ({ item, to }) => {
-      item.id = to.file.id;
-      if (item.abort.signal.aborted) return this.#forget(item);
+      if (item.abort.signal.aborted) return;
       try {
-        if (!to.exists) {
-          item.state = "sending";
-          const parts = await sendBytes(item, to);
-          item.state = "finishing";
-          const { file } = await completeUpload(this.slug, to.file.id, parts);
-          this.#done(item, file);
-        } else this.#done(item, to.file);
+        if (!to) throw new Error("The server gave no address to send this file to.");
+        item.state = "sending";
+        const parts = await sendBytes(item, to);
+        item.state = "finishing";
+        if (parts) await completeUpload(this.slug, to, parts);
+        item.state = "done";
       } catch (error) {
-        if (!item.abort.signal.aborted) this.#fail(item, error);
+        if (!item.abort.signal.aborted) fail(item, error);
       }
     });
   }
+}
 
-  #done(item: Upload, _file: DraftFile) {
-    // From here on the server's list shows it, also when hashing it there failed.
-    this.items = this.items.filter((i) => i.abort !== item.abort);
-    this.changes++;
-  }
-
-  #fail(item: Upload, error: unknown) {
-    item.state = "failed";
-    item.error = explain(error);
-    this.changes++;
-  }
+function fail(item: Upload, error: unknown) {
+  const { message, hint } = explain(error);
+  item.state = "failed";
+  item.error = [message, hint].filter(Boolean).join(" ");
 }
 
 const queues = new Map<string, UploadQueue>();
@@ -207,26 +168,27 @@ export function stopUploads() {
   queues.clear();
 }
 
-async function sendBytes(item: Upload, { url, headers = {}, upload }: UploadInstruction) {
+/** Sends the file, and answers with its parts when it went in more than one. */
+async function sendBytes(item: Upload, { url, multipart }: UploadTarget) {
   const { file, abort } = item;
   if (url) {
     // A Blob with a type makes the browser add a header the link doesn't cover.
-    await put(url, file.slice(), headers, abort.signal, (sent) => (item.sent = sent));
+    await put(url, file.slice(), abort.signal, (sent) => (item.sent = sent));
     return undefined;
   }
-  if (!upload) throw new Error("The server gave no address to send this file to");
-  const { partSize, parts } = upload;
+  if (!multipart) throw new Error("The server gave no address to send this file to.");
+  const { partSize, parts } = multipart;
   const sent = new Array<number>(parts.length).fill(0);
   const done: { n: number; etag: string }[] = [];
   await eachLimit(parts, PARTS_AT_ONCE, async ({ n, url }, i) => {
     const slice = file.slice((n - 1) * partSize, Math.min(n * partSize, file.size));
-    const etag = await put(url, slice, {}, abort.signal, (bytes) => {
+    const etag = await put(url, slice, abort.signal, (bytes) => {
       sent[i] = bytes;
       item.sent = sent.reduce((a, b) => a + b, 0);
     });
     if (!etag) {
       throw new Error(
-        "The bucket's CORS rule has to expose ETag for large uploads. The self-test in Settings has the rule",
+        "The bucket's CORS rule has to expose ETag for large files. Check the bucket again under Buckets to see the rule to add.",
       );
     }
     done.push({ n, etag });
@@ -240,13 +202,12 @@ class Refused extends Error {}
 async function put(
   url: string,
   body: Blob,
-  headers: Record<string, string>,
   signal: AbortSignal,
   onprogress: (sent: number) => void,
 ): Promise<string | null> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await putOnce(url, body, headers, signal, onprogress);
+      return await putOnce(url, body, signal, onprogress);
     } catch (error) {
       if (signal.aborted || error instanceof Refused || attempt === ATTEMPTS) throw error;
       onprogress(0);
@@ -259,24 +220,22 @@ async function put(
 function putOnce(
   url: string,
   body: Blob,
-  headers: Record<string, string>,
   signal: AbortSignal,
   onprogress: (sent: number) => void,
 ): Promise<string | null> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(new Refused("Cancelled"));
+    if (signal.aborted) return reject(new Refused("Cancelled."));
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     signal.addEventListener("abort", abort);
     xhr.onloadend = () => signal.removeEventListener("abort", abort);
     xhr.open("PUT", url);
-    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => onprogress(e.loaded);
-    xhr.onabort = () => reject(new Refused("Cancelled"));
+    xhr.onabort = () => reject(new Refused("Cancelled."));
     xhr.onerror = () =>
       reject(
         new Error(
-          "Couldn't send this to the bucket from the browser. Either the connection dropped, or the bucket doesn't allow this page (CORS): the self-test in Settings can tell",
+          "The file couldn't be sent to the bucket. Either the connection dropped, or the bucket doesn't allow this page. Check the bucket again under Buckets to find out.",
         ),
       );
     xhr.onload = () => {
@@ -284,13 +243,9 @@ function putOnce(
         onprogress(body.size);
         resolve(xhr.getResponseHeader("etag"));
       } else if (xhr.status >= 500 || xhr.status === 429 || xhr.status === 408) {
-        reject(new Error(`The bucket is having trouble (HTTP ${xhr.status}). Try again`));
+        reject(new Error(`The bucket is having trouble (HTTP ${xhr.status}). Try again.`));
       } else {
-        reject(
-          new Refused(
-            `The bucket refused the file (HTTP ${xhr.status}). The link may have expired. Try again`,
-          ),
-        );
+        reject(new Refused(`The bucket refused the file (HTTP ${xhr.status}). Try again.`));
       }
     };
     xhr.send(body);

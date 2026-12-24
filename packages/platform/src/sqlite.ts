@@ -30,7 +30,7 @@ export function openDatabase(path: string, { busyTimeoutMs = 5000 }: OpenOptions
     // First, so that the switch to WAL waits for other openers too.
     raw.run(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     raw.run("PRAGMA journal_mode = WAL");
-    // Survive power loss: a lost OAuth refresh token means signing in again.
+    // Survive power loss: names, tokens and connections are kept nowhere else.
     raw.run("PRAGMA synchronous = FULL");
     raw.run("PRAGMA foreign_keys = ON");
   } catch (error) {

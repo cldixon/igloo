@@ -1,9 +1,15 @@
 <script lang="ts">
   import { Notice } from "@igloo/ui";
-  import { explain } from "$lib/api";
+  import { explain } from "$lib/errors";
 
-  /** Something failed: what happened, and what to do, in words. Nothing without an error. */
+  /** Something failed: what happened, and what to do about it. Nothing without an error. */
   let { error, title }: { error: unknown; title?: string } = $props();
+  let said = $derived(error ? explain(error) : null);
 </script>
 
-{#if error}<Notice tone="error" {title}>{explain(error)}</Notice>{/if}
+{#if said}
+  <Notice tone="error" {title}>
+    <p>{said.message}</p>
+    {#if said.hint}<p class="text-muted">{said.hint}</p>{/if}
+  </Notice>
+{/if}

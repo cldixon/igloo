@@ -1,751 +1,448 @@
-//! The entry point: turn a name into a [`Dataset`].
+//! Talking to instances.
 
-use std::{path::PathBuf, sync::Arc};
+use std::time::Duration;
 
-use bytes::Bytes;
-use futures::{StreamExt, TryStreamExt, future::join, stream};
+use reqwest::{Method, StatusCode};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use url::Url;
 
-use crate::cache::{Cache, CacheKey, Visibility};
-use crate::error::{Error, Result};
-use crate::hash::{Sha256, blocking};
-use crate::http::{Http, RetryPolicy, Transfer, loopback_from_env};
-use crate::identity::{AtProto, DidDocument, HttpAtProto, IdentityConfig, Session, resolve_handle};
-use crate::index::PrivateIndex;
-use crate::location::{FileSelection, GateClient, LinksRequest, Source};
-use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
-use crate::name::{Authority, Did, Handle, Name, Ref, Slug};
-use crate::read::{Attempts, Dataset, Inner, Problems, ReadContext, store};
-use crate::record::{
-    DATASET_COLLECTION, DatasetRecord, INSTANCE_COLLECTION, InstanceRecord, Location, ManifestRef,
-    Record, VERSION_COLLECTION, VersionRecord, version_rkey,
+use crate::{
+    api::{self, *},
+    dataset::Dataset,
+    error::{Error, Result},
+    http::{Http, parse},
+    name::{Address, Kind, Place},
+    store::{SignIns, Token},
 };
-use crate::site::DatasetSummary;
 
-/// Configures a [`Client`]. Everything has a default.
-pub struct ClientBuilder {
-    identity: IdentityConfig,
-    atproto: Option<Arc<dyn AtProto>>,
-    session: Option<Arc<dyn Session>>,
-    cache_dir: Option<PathBuf>,
-    cache: bool,
-    cache_downloads: bool,
-    retry: RetryPolicy,
-    allow_loopback: bool,
-    concurrency: usize,
-    whole_file_limit: u64,
-}
-
-impl Default for ClientBuilder {
-    fn default() -> Self {
-        Self {
-            identity: IdentityConfig::from_env(),
-            atproto: None,
-            session: None,
-            cache_dir: None,
-            cache: true,
-            cache_downloads: true,
-            retry: RetryPolicy::default(),
-            allow_loopback: loopback_from_env(),
-            concurrency: 8,
-            whole_file_limit: 256 * 1024 * 1024,
-        }
-    }
-}
-
-impl ClientBuilder {
-    /// Where to look identities up. Default: the public network, or the `IGLOO_*` variables.
-    pub fn identity(mut self, config: IdentityConfig) -> Self {
-        self.identity = config;
-        self
-    }
-
-    /// Replace the AT Protocol implementation altogether.
-    pub fn atproto(mut self, atproto: Arc<dyn AtProto>) -> Self {
-        self.atproto = Some(atproto);
-        self
-    }
-
-    /// Act for a signed-in account, which can open private datasets shared with it.
-    pub fn session(mut self, session: Arc<dyn Session>) -> Self {
-        self.session = Some(session);
-        self
-    }
-
-    /// Default: `IGLOO_CACHE_DIR`, or `igloo` in the platform's cache directory.
-    pub fn cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.cache_dir = Some(dir.into());
-        self
-    }
-
-    /// Keep nothing on disk between runs.
-    pub fn without_cache(mut self) -> Self {
-        self.cache = false;
-        self
-    }
-
-    /// Whether [`DatasetFile::download_to`](crate::DatasetFile::download_to) and
-    /// [`Dataset::fetch_all`] also leave a copy in the cache. Default: yes. Turn it off for large
-    /// downloads that are only needed once.
-    pub fn cache_downloads(mut self, keep: bool) -> Self {
-        self.cache_downloads = keep;
-        self
-    }
-
-    pub fn retry(mut self, retry: RetryPolicy) -> Self {
-        self.retry = retry;
-        self
-    }
-
-    /// Requests for file data in flight at once, over all reads of this client. Default 8.
-    pub fn concurrency(mut self, requests: usize) -> Self {
-        self.concurrency = requests.max(1);
-        self
-    }
-
-    /// The largest file fetched whole to read a part of it, when the part cannot be verified on
-    /// its own. Default 256 MiB.
-    pub fn whole_file_limit(mut self, bytes: u64) -> Self {
-        self.whole_file_limit = bytes;
-        self
-    }
-
-    /// Follow locations and PDS addresses on this computer (`http://localhost`), for local
-    /// development. Default: only with `IGLOO_ALLOW_LOOPBACK=1`, because a stranger's record could
-    /// otherwise make this client call services that only this computer can reach.
-    pub fn allow_loopback(mut self, allow: bool) -> Self {
-        self.allow_loopback = allow;
-        self
-    }
-
-    pub fn build(self) -> Result<Client> {
-        let http = Http::new(self.retry, self.concurrency, self.allow_loopback)?;
-        let atproto = match self.atproto {
-            Some(atproto) => atproto,
-            None => Arc::new(HttpAtProto::with_http(&self.identity, http.clone())?),
-        };
-        let cache = self
-            .cache
-            .then(|| Cache::new(self.cache_dir.unwrap_or_else(Cache::default_dir)));
-        Ok(Client {
-            atproto,
-            session: self.session,
-            ctx: ReadContext {
-                http,
-                cache,
-                cache_downloads: self.cache_downloads,
-                concurrency: self.concurrency,
-                whole_file_limit: self.whole_file_limit,
-            },
-        })
-    }
-}
-
-/// Resolves names and reads datasets. Cheap to clone; clones share connections and limits.
-///
-/// ```no_run
-/// # async fn example() -> igloo_core::Result<()> {
-/// let client = igloo_core::Client::builder().build()?;
-/// let dataset = client.resolve("cldixon.com/usbr").await?;
-/// println!("{}", dataset.pinned());
-/// for file in dataset.files() {
-///     println!("{} ({} bytes)", file.path, file.size);
-/// }
-/// let start = dataset.open("flows.csv")?.read_range(0..10).await?;
-/// # Ok(()) }
-/// ```
+/// Finds the instance a name is in, and the token for it.
 #[derive(Clone)]
 pub struct Client {
-    atproto: Arc<dyn AtProto>,
-    session: Option<Arc<dyn Session>>,
-    ctx: ReadContext,
-}
-
-/// What resolving found out about the owner.
-struct Owner {
-    did: Did,
-    handle: Option<Handle>,
-    document: DidDocument,
-}
-
-impl Owner {
-    fn pds(&self) -> Result<Url> {
-        self.document
-            .pds()
-            .ok_or_else(|| Error::NoPds(self.did.clone()))
-    }
-}
-
-/// A verified manifest.
-struct FoundManifest {
-    reference: ManifestRef,
-    manifest: Manifest,
-    bytes: Bytes,
-}
-
-/// A dataset whose record is known, on the way to its manifest.
-struct Found<'a> {
-    did: &'a Did,
-    record: &'a DatasetRecord,
-    sources: &'a [Source],
-    problems: &'a Problems,
+    http: Http,
+    sign_ins: SignIns,
+    /// Used for names without an address, before the saved ones.
+    default: Option<Address>,
+    /// A token from outside, and the one instance it is for.
+    token: Option<(Address, Token)>,
 }
 
 impl Client {
-    pub fn builder() -> ClientBuilder {
-        ClientBuilder::default()
-    }
-
-    /// This client, acting for another account, or for none. Connections, cache and limits are
-    /// shared.
-    pub fn with_session(&self, session: Option<Arc<dyn Session>>) -> Self {
-        Self {
-            session,
-            ..self.clone()
-        }
-    }
-
-    /// The AT Protocol implementation in use.
-    pub fn atproto(&self) -> &dyn AtProto {
-        &*self.atproto
-    }
-
-    /// The cache, unless it is off.
-    pub fn cache(&self) -> Option<&Cache> {
-        self.ctx.cache.as_ref()
-    }
-
-    /// Requests made and bytes received so far, for progress displays.
-    pub fn transfer(&self) -> Transfer {
-        self.ctx.http.transfer()
-    }
-
-    async fn owner(&self, authority: &Authority) -> Result<Owner> {
-        Ok(match authority {
-            Authority::Handle(handle) => {
-                let (did, document) = resolve_handle(&*self.atproto, handle).await?;
-                Owner {
-                    did,
-                    handle: Some(handle.clone()),
-                    document,
-                }
-            }
-            Authority::Did(did) => {
-                let document = self.atproto.did_document(did).await?;
-                Owner {
-                    did: did.clone(),
-                    handle: None,
-                    document,
-                }
-            }
+    pub fn new(sign_ins: SignIns) -> Result<Self> {
+        Ok(Self {
+            http: Http::new(Duration::from_millis(250))?,
+            sign_ins,
+            default: None,
+            token: None,
         })
     }
 
-    /// The DID behind a handle (checked in both directions) or DID.
-    pub async fn identify(&self, authority: &Authority) -> Result<Did> {
-        match authority {
-            Authority::Did(did) => Ok(did.clone()),
-            Authority::Handle(_) => self.owner(authority).await.map(|owner| owner.did),
+    /// With the saved sign-ins, `IGLOO_INSTANCE` as the default instance, and `IGLOO_TOKEN` as its
+    /// token.
+    pub fn from_env() -> Result<Self> {
+        let read = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+        let mut client = Self::new(SignIns::from_env())?;
+        if let Some(instance) = read("IGLOO_INSTANCE") {
+            client = client.default_instance(instance.parse()?);
         }
-    }
-
-    /// Where an owner's instances are, from their public records. Records that make no sense are
-    /// left out.
-    pub async fn instances(&self, authority: &Authority) -> Result<Vec<InstanceRecord>> {
-        let owner = self.owner(authority).await?;
-        self.instance_records(&owner.did, &owner.pds()?).await
-    }
-
-    async fn instance_records(&self, did: &Did, pds: &Url) -> Result<Vec<InstanceRecord>> {
-        let entries = self
-            .atproto
-            .list_records(pds, did, INSTANCE_COLLECTION)
-            .await?;
-        let parse = |entry: crate::identity::RecordEntry| {
-            let rkey = entry.rkey().to_owned();
-            InstanceRecord::parse(entry.value, Some(&rkey))
-                .inspect_err(|error| tracing::debug!(%error, "skipping an instance record"))
-                .ok()
-        };
-        Ok(entries.into_iter().filter_map(parse).collect())
-    }
-
-    /// The records of a dataset's versions, newest first, at most `limit`. One request each.
-    pub async fn versions(&self, dataset: &Dataset, limit: usize) -> Result<Vec<VersionRecord>> {
-        let newest = match &dataset.record().latest {
-            Some(latest) => latest.version.max(dataset.version().version),
-            None => dataset.version().version,
-        };
-        let numbers = (1..=newest).rev().take(limit);
-        let records: Vec<_> = if dataset.is_private() {
-            let gate = dataset.0.sources.iter().find(|source| source.is_gate());
-            let Some(gate) = gate else {
-                return Ok(vec![dataset.version().clone()]);
-            };
-            let asks: Vec<_> = numbers.map(|number| gate.version(number)).collect();
-            stream::iter(asks).buffered(4).try_collect().await?
-        } else {
-            let pds = self
-                .atproto
-                .did_document(dataset.owner())
-                .await?
-                .pds()
-                .ok_or_else(|| Error::NoPds(dataset.owner().clone()))?;
-            let asks: Vec<_> = numbers
-                .map(|number| self.read_version(&pds, dataset.owner(), dataset.slug(), number))
-                .collect();
-            stream::iter(asks).buffered(8).try_collect().await?
-        };
-        Ok(records.into_iter().flatten().collect())
-    }
-
-    /// Find a dataset by name, such as `cldixon.com/usbr` or `cldixon.com/usbr@3`, and fetch its
-    /// manifest.
-    pub async fn resolve(&self, name: &str) -> Result<Dataset> {
-        self.resolve_name(&name.parse()?).await
-    }
-
-    /// [`resolve`](Self::resolve) for a name that is already parsed.
-    pub async fn resolve_name(&self, name: &Name) -> Result<Dataset> {
-        let owner = self.owner(&name.authority).await?;
-        let pds = owner.pds()?;
-        let slug = name.dataset.as_str();
-        let entry = self
-            .atproto
-            .get_record(&pds, &owner.did, DATASET_COLLECTION, slug)
-            .await?;
-        match entry {
-            Some(entry) => {
-                let record = DatasetRecord::parse(entry.value, Some(slug))?;
-                self.resolve_public(name, owner, &pds, record).await
-            }
-            None => self.resolve_private(name, owner, &pds).await,
-        }
-    }
-
-    async fn resolve_public(
-        &self,
-        name: &Name,
-        owner: Owner,
-        pds: &Url,
-        record: DatasetRecord,
-    ) -> Result<Dataset> {
-        let problems = Problems::default();
-        let sources = self.sources(&record.locations, &owner.did, &record, None, &problems);
-        let found = Found {
-            did: &owner.did,
-            record: &record,
-            sources: &sources,
-            problems: &problems,
-        };
-
-        let (found_manifest, version) = match name.reference {
-            Ref::Version(number) => {
-                let version = self
-                    .version_record(pds, &found, number)
-                    .await?
-                    .ok_or_else(|| Error::VersionNotFound {
-                        name: format!("{}/{}", name.authority, name.dataset),
-                        version: number,
-                    })?;
-                let manifest = self
-                    .manifest(
-                        &found,
-                        version.manifest.sha256,
-                        Some(version.manifest.size),
-                        false,
-                    )
-                    .await?;
-                (manifest, Ok(Some(version)))
-            }
-            Ref::Latest => {
-                let latest = record
-                    .latest
-                    .as_ref()
-                    .ok_or_else(|| Error::NoVersions(name.to_string()))?;
-                // The version record only adds details here, so do not wait for it first.
-                let (manifest, version) = join(
-                    self.manifest(
-                        &found,
-                        latest.manifest.sha256,
-                        Some(latest.manifest.size),
-                        false,
-                    ),
-                    self.version_record(pds, &found, latest.version),
-                )
-                .await;
-                let found = manifest?;
-                if found.manifest.version != latest.version {
-                    return Err(Error::InvalidManifest(format!(
-                        "it is version {}, but the dataset record says {}",
-                        found.manifest.version, latest.version
-                    )));
-                }
-                (found, version)
-            }
-            Ref::Manifest(sha256) => {
-                let manifest = self.manifest(&found, sha256, None, false).await?;
-                let number = manifest.manifest.version;
-                let version = self.version_record(pds, &found, number).await;
-                (manifest, version)
-            }
-        };
-        let (reference, manifest) = (found_manifest.reference, &found_manifest.manifest);
-
-        // The manifest is what the hash vouches for. A version record that is missing or about
-        // another manifest cannot change what is read, so describe the version from the manifest.
-        let version = match version {
-            Ok(Some(version)) if version.manifest == reference => version,
-            Ok(Some(_)) if matches!(name.reference, Ref::Version(_)) => {
-                return Err(Error::InvalidManifest(
-                    "it is not the size its record says".into(),
+        if let Some(token) = read("IGLOO_TOKEN") {
+            let Some(instance) = client.default.clone() else {
+                return Err(Error::SignIn(
+                    "IGLOO_TOKEN is set, but not which instance it is for; set IGLOO_INSTANCE too"
+                        .into(),
                 ));
-            }
-            other => {
-                if let Err(error) = other {
-                    tracing::warn!(%error, "could not read the version record");
-                }
-                VersionRecord::for_manifest(manifest, reference, None)
-            }
-        };
-        if let Ref::Version(number) = name.reference
-            && manifest.version != number
-        {
-            return Err(Error::InvalidManifest(format!(
-                "it is version {}, but its record says {number}",
-                manifest.version
-            )));
-        }
-        Ok(self.dataset(
-            owner,
-            false,
-            record,
-            version,
-            found_manifest,
-            sources,
-            problems,
-        ))
-    }
-
-    /// Ask the owner's instances. A missing dataset and a refusal look the same, on purpose.
-    async fn resolve_private(&self, name: &Name, owner: Owner, pds: &Url) -> Result<Dataset> {
-        let not_found = || Error::NotFound(format!("{}/{}", name.authority, name.dataset));
-        let session = self.session.as_ref().ok_or_else(not_found)?;
-        let request = LinksRequest {
-            owner: owner.did.clone(),
-            dataset: name.dataset.clone(),
-            manifest: match name.reference {
-                Ref::Manifest(sha256) => Some(sha256),
-                _ => None,
-            },
-            version: match name.reference {
-                Ref::Version(number) => Some(number),
-                _ => None,
-            },
-            files: FileSelection::Paths(Vec::new()),
-            outboards: false,
-            delegation_token: None,
-        };
-
-        let mut failure = None;
-        for instance in self.instance_records(&owner.did, pds).await? {
-            let gate = match GateClient::with_http(&instance.url, self.ctx.http.clone()) {
-                Ok(gate) => gate,
-                Err(error) => {
-                    failure = Some(error);
-                    continue;
-                }
             };
-            match gate.links(&request, Some(&**session)).await {
-                Ok(answer) => {
-                    return self.open_private(name, owner, &instance.url, answer).await;
+            client = client.with_token(instance, Token::new(token)?);
+        }
+        Ok(client)
+    }
+
+    /// The instance of names without an address.
+    pub fn default_instance(mut self, instance: Address) -> Self {
+        self.default = Some(instance);
+        self
+    }
+
+    /// Use this token for this instance, whatever is saved.
+    pub fn with_token(mut self, instance: Address, token: Token) -> Self {
+        self.token = Some((instance, token));
+        self
+    }
+
+    /// Wait this long before trying a failed request again, and longer each time.
+    pub fn retry_delay(mut self, delay: Duration) -> Result<Self> {
+        self.http = Http::new(delay)?;
+        Ok(self)
+    }
+
+    pub fn sign_ins(&self) -> &SignIns {
+        &self.sign_ins
+    }
+
+    /// The address of the default instance, if there is one.
+    pub async fn default_address(&self) -> Result<Option<Address>> {
+        match &self.default {
+            Some(address) => Ok(Some(address.clone())),
+            None => Ok(self.sign_ins.instances().await?.into_iter().next()),
+        }
+    }
+
+    /// An instance, or the default one, with the token there is for it.
+    pub async fn instance(&self, address: Option<&Address>) -> Result<Instance> {
+        let address = match address {
+            Some(address) => address.clone(),
+            None => self.default_address().await?.ok_or_else(|| {
+                Error::SignIn(
+                    "not signed in; use `igloo login data.example.com`, or give the instance's \
+                     address too, as in data.example.com/flows"
+                        .into(),
+                )
+            })?,
+        };
+        let token = match &self.token {
+            Some((instance, token)) if *instance == address => Some(token.clone()),
+            _ => self.sign_ins.token(&address).await?,
+        };
+        Ok(Instance {
+            http: self.http.clone(),
+            address,
+            token,
+        })
+    }
+
+    /// An instance without any token.
+    pub fn anonymous(&self, address: Address) -> Instance {
+        Instance {
+            http: self.http.clone(),
+            address,
+            token: None,
+        }
+    }
+
+    /// The dataset or share link of a place, without asking for it yet.
+    pub async fn handle(&self, place: &Place) -> Result<Handle> {
+        let mut instance = self.instance(place.instance.as_ref()).await?;
+        if matches!(place.kind, Kind::Share(_)) {
+            // The link is all it needs.
+            instance.token = None;
+        }
+        Ok(Handle {
+            instance,
+            kind: place.kind.clone(),
+        })
+    }
+
+    /// Open a dataset by name: its description and list of files.
+    pub async fn open(&self, name: &str) -> Result<Dataset> {
+        let place = name.parse::<Place>()?.without_path()?;
+        self.handle(&place).await?.open().await
+    }
+}
+
+/// One instance, and maybe a token for it.
+#[derive(Clone)]
+pub struct Instance {
+    pub(crate) http: Http,
+    address: Address,
+    pub(crate) token: Option<Token>,
+}
+
+impl Instance {
+    pub fn address(&self) -> &Address {
+        &self.address
+    }
+
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    pub fn with_token(mut self, token: Token) -> Self {
+        self.token = Some(token);
+        self
+    }
+
+    /// Say what to do about an error, where the instance did not.
+    pub(crate) fn explain(&self, mut error: Error) -> Error {
+        if let Error::Api { code, hint, .. } = &mut error {
+            let login = format!("igloo login {}", self.address);
+            match code.as_str() {
+                "SignInNeeded" => *hint = Some(format!("Sign in with `{login}`.")),
+                "InvalidToken" => {
+                    *hint = Some(format!(
+                        "The token may have expired or been revoked. Sign in again with `{login}`."
+                    ));
                 }
-                Err(Error::NotFound(_)) => {}
-                // Another instance may still have it. If none does, this is what to report.
-                Err(error) => failure = Some(error),
+                "NotFound" if self.token.is_none() && hint.is_none() => {
+                    *hint = Some(format!("If it is private, sign in first: `{login}`."));
+                }
+                _ => {}
             }
         }
-        if failure.is_none() && name.reference == Ref::Latest {
-            // Also when access was taken away: do not go on listing it.
-            self.forget_private(&owner.did, &name.dataset).await;
-        }
-        Err(failure.unwrap_or_else(not_found))
+        error
     }
 
-    async fn open_private(
+    async fn send(
         &self,
-        name: &Name,
-        owner: Owner,
-        gate_url: &str,
-        answer: crate::location::LinksResponse,
-    ) -> Result<Dataset> {
-        let (record, version) = (answer.dataset, answer.version);
-        let invalid = |reason: &str| Error::InvalidResponse {
-            url: gate_url.into(),
-            reason: reason.into(),
-        };
-        record.validate()?;
-        version.validate()?;
-        let reference = version.manifest;
-        if record.name != name.dataset || version.dataset != name.dataset {
-            return Err(invalid("the gate answered for another dataset"));
-        }
-        let asked = match name.reference {
-            Ref::Manifest(sha256) => sha256 == reference.sha256,
-            Ref::Latest => true,
-            Ref::Version(number) => number == version.version,
-        };
-        if !asked || answer.manifest.sha256 != reference.sha256 {
-            return Err(invalid("the gate answered for another version"));
-        }
-
-        // Start with the gate that just answered, even if the record forgot to list it.
-        let answered = Location::Gate {
-            url: gate_url.into(),
-        };
-        let same = |location: &&Location| match location {
-            Location::Gate { url } => url.trim_end_matches('/') == gate_url.trim_end_matches('/'),
-            Location::Https { .. } => false,
-        };
-        let others = record
-            .locations
-            .iter()
-            .filter(|location| !same(location))
-            .cloned();
-        let locations: Vec<_> = std::iter::once(answered).chain(others).collect();
-        let problems = Problems::default();
-        let session = self.session.clone();
-        let sources = self.sources(&locations, &owner.did, &record, session, &problems);
-        let found = Found {
-            did: &owner.did,
-            record: &record,
-            sources: &sources,
-            problems: &problems,
-        };
-        let found_manifest = self
-            .manifest(&found, reference.sha256, Some(reference.size), true)
-            .await?;
-        if found_manifest.manifest.version != version.version {
-            return Err(invalid("the manifest is of another version"));
-        }
-        self.remember_private(&owner, &record, &version, &locations)
-            .await;
-        Ok(self.dataset(
-            owner,
-            true,
-            record,
-            version,
-            found_manifest,
-            sources,
-            problems,
-        ))
+        method: Method,
+        path: &[&str],
+        query: &[(&str, &str)],
+        body: Option<&(impl Serialize + Sync)>,
+    ) -> Result<(Url, StatusCode, bytes::Bytes)> {
+        let url = self
+            .address
+            .join(["api", "v1"].iter().chain(path).copied(), query);
+        let answer = self.http.api(method, &url, self.token.as_ref(), body).await;
+        let (status, body) = answer.map_err(|e| self.explain(e))?;
+        Ok((url, status, body))
     }
 
-    /// A verified manifest from the cache, public or private.
-    #[cfg(feature = "publish")]
-    pub(crate) async fn cached_manifest(&self, reference: ManifestRef) -> Option<Manifest> {
-        let cache = self.ctx.cache.clone()?;
-        let key = CacheKey::Manifest(reference.sha256);
-        let found = blocking(move || {
-            Ok([Visibility::Public, Visibility::Private]
-                .into_iter()
-                .filter_map(|visibility| cache.read(visibility, &key))
-                .find_map(|bytes| {
-                    Manifest::parse_verified(&bytes, reference.sha256, Some(reference.size)).ok()
-                }))
-        });
-        found.await.ok().flatten()
+    async fn get<T: DeserializeOwned>(&self, path: &[&str], query: &[(&str, &str)]) -> Result<T> {
+        let (url, _, body) = self.send(Method::GET, path, query, None::<&()>).await?;
+        parse(&url, &body)
     }
 
-    /// Keep the manifest of a version that was just published.
-    #[cfg(feature = "publish")]
-    pub(crate) async fn remember_manifest(
+    async fn call<T: DeserializeOwned>(
         &self,
-        private: bool,
-        reference: ManifestRef,
-        bytes: Bytes,
-    ) {
-        let visibility = if private {
-            Visibility::Private
-        } else {
-            Visibility::Public
-        };
-        let key = CacheKey::Manifest(reference.sha256);
-        store(&self.ctx.cache, visibility, key, bytes).await;
+        method: Method,
+        path: &[&str],
+        body: Option<&(impl Serialize + Sync)>,
+    ) -> Result<T> {
+        let (url, _, body) = self.send(method, path, &[], body).await?;
+        parse(&url, &body)
     }
 
-    fn sources(
-        &self,
-        locations: &[Location],
-        did: &Did,
-        record: &DatasetRecord,
-        session: Option<Arc<dyn Session>>,
-        problems: &Problems,
-    ) -> Vec<Source> {
-        locations
-            .iter()
-            .filter_map(|location| {
-                Source::new(location, &self.ctx.http, did, &record.name, session.clone())
-                    .inspect_err(|error| problems.skipped(location.url(), error))
-                    .ok()
-            })
-            .collect()
+    async fn delete(&self, path: &[&str], query: &[(&str, &str)]) -> Result<()> {
+        let sent = self.send(Method::DELETE, path, query, None::<&()>).await;
+        sent.map(drop)
     }
 
-    /// Add to the list of private datasets that searches on this computer look through.
-    async fn remember_private(
+    /// A list inside `{ "<key>": [ … ] }`.
+    async fn list<T: DeserializeOwned>(
         &self,
-        owner: &Owner,
-        record: &DatasetRecord,
-        version: &VersionRecord,
-        locations: &[Location],
-    ) {
-        let Some(index) = self.private_index() else {
-            return;
-        };
-        let version = record
-            .latest
-            .as_ref()
-            .is_none_or(|latest| latest.version == version.version)
-            .then_some(version);
-        let handle = owner.handle.clone();
-        let mut summary = DatasetSummary::new(&owner.did, handle, record, version);
-        summary.locations = locations.to_vec();
-        if let Err(error) = blocking(move || index.remember(vec![summary])).await {
-            tracing::debug!(%error, "could not add to the private index");
+        path: &[&str],
+        query: &[(&str, &str)],
+        key: &str,
+    ) -> Result<Vec<T>> {
+        let (url, _, body) = self.send(Method::GET, path, query, None::<&()>).await?;
+        let mut answer: Value = parse(&url, &body)?;
+        let items = answer.get_mut(key).map(Value::take).unwrap_or_default();
+        serde_json::from_value(items).map_err(|e| crate::http::unexpected(&url, e.to_string()))
+    }
+
+    pub async fn info(&self) -> Result<InstanceInfo> {
+        self.get(&[], &[]).await
+    }
+
+    /// The datasets that may be read, or those that match `query`.
+    pub async fn datasets(&self, query: Option<&str>) -> Result<Vec<api::Dataset>> {
+        let query: Vec<_> = query.map(|q| ("q", q)).into_iter().collect();
+        self.list(&["datasets"], &query, "datasets").await
+    }
+
+    /// One dataset, without asking for it yet.
+    pub fn dataset(&self, slug: &str) -> Handle {
+        Handle {
+            instance: self.clone(),
+            kind: Kind::Dataset(slug.into()),
         }
     }
 
-    async fn forget_private(&self, did: &Did, slug: &Slug) {
-        let (did, slug) = (did.clone(), slug.clone());
-        if let Some(index) = self.private_index() {
-            let _ = blocking(move || index.forget(&did, &slug)).await;
-        }
+    pub async fn create_dataset(&self, new: &CreateDataset) -> Result<DatasetDetail> {
+        self.call(Method::POST, &["datasets"], Some(new)).await
     }
 
-    /// The private datasets this computer has seen. `None` without a cache.
-    pub fn private_index(&self) -> Option<PrivateIndex> {
-        self.cache().map(PrivateIndex::of)
-    }
-
-    async fn version_record(
+    pub async fn update_dataset(
         &self,
-        pds: &Url,
-        found: &Found<'_>,
-        version: u64,
-    ) -> Result<Option<VersionRecord>> {
-        self.read_version(pds, found.did, &found.record.name, version)
+        slug: &str,
+        changes: &UpdateDataset,
+    ) -> Result<DatasetDetail> {
+        self.call(Method::PATCH, &["datasets", slug], Some(changes))
             .await
     }
 
-    async fn read_version(
-        &self,
-        pds: &Url,
-        did: &Did,
-        slug: &Slug,
-        version: u64,
-    ) -> Result<Option<VersionRecord>> {
-        let rkey = version_rkey(slug, version);
-        let entry = self
-            .atproto
-            .get_record(pds, did, VERSION_COLLECTION, &rkey)
-            .await?;
-        entry
-            .map(|entry| VersionRecord::parse(entry.value, Some(&rkey)))
-            .transpose()
+    /// Forget a dataset. Its files stay where they are.
+    pub async fn forget_dataset(&self, slug: &str) -> Result<()> {
+        self.delete(&["datasets", slug], &[]).await
     }
 
-    /// Get a manifest from the cache or the first location that has it, and check that it belongs
-    /// to this dataset.
-    async fn manifest(
+    pub(crate) async fn request_uploads(
         &self,
-        found: &Found<'_>,
-        sha256: Sha256,
-        size: Option<u64>,
-        private: bool,
-    ) -> Result<FoundManifest> {
-        let visibility = if private {
-            Visibility::Private
+        slug: &str,
+        request: &RequestUploads,
+    ) -> Result<UploadsResponse> {
+        self.call(Method::POST, &["datasets", slug, "uploads"], Some(request))
+            .await
+    }
+
+    pub(crate) async fn complete_upload(&self, slug: &str, done: &CompleteUpload) -> Result<()> {
+        let path = ["datasets", slug, "uploads", "complete"];
+        self.send(Method::POST, &path, &[], Some(done))
+            .await
+            .map(drop)
+    }
+
+    pub async fn shares(&self, slug: &str) -> Result<Vec<Share>> {
+        self.list(&["datasets", slug, "shares"], &[], "shares")
+            .await
+    }
+
+    pub async fn create_share(&self, slug: &str, new: &CreateShare) -> Result<CreatedShare> {
+        self.call(Method::POST, &["datasets", slug, "shares"], Some(new))
+            .await
+    }
+
+    pub async fn revoke_share(&self, id: &str) -> Result<()> {
+        self.delete(&["shares", id], &[]).await
+    }
+
+    pub async fn buckets(&self) -> Result<Vec<Bucket>> {
+        self.list(&["buckets"], &[], "buckets").await
+    }
+
+    /// Try a connection without saving it. A failed check is an answer, not an error.
+    pub async fn check_connection(&self, connection: &Connection) -> Result<CheckResult> {
+        self.call(Method::POST, &["buckets", "check"], Some(connection))
+            .await
+    }
+
+    pub async fn create_bucket(&self, new: &CreateBucket) -> Result<Bucket> {
+        self.call(Method::POST, &["buckets"], Some(new)).await
+    }
+
+    pub async fn check_bucket(&self, name: &str) -> Result<CheckResult> {
+        self.call(Method::POST, &["buckets", name, "check"], None::<&()>)
+            .await
+    }
+
+    /// Forget a bucket, and with `datasets` the datasets in it. Its files stay.
+    pub async fn forget_bucket(&self, name: &str, datasets: bool) -> Result<()> {
+        let query: &[_] = if datasets {
+            &[("datasets", "forget")]
         } else {
-            Visibility::Public
+            &[]
         };
-        let key = CacheKey::Manifest(sha256);
-        let cached = match self.ctx.cache.clone() {
-            Some(cache) => blocking(move || Ok(cache.read(visibility, &key))).await?,
-            None => None,
-        };
-        let cached = cached.and_then(|bytes| {
-            let manifest = Manifest::parse_verified(&bytes, sha256, size).ok()?;
-            Some((Bytes::from(bytes), manifest))
-        });
-        let (bytes, manifest) = match cached {
-            Some(cached) => cached,
-            None => {
-                let (bytes, manifest) = self.fetch_manifest(found, sha256, size).await?;
-                store(&self.ctx.cache, visibility, key, bytes.clone()).await;
-                (bytes, manifest)
-            }
-        };
-        if manifest.owner != *found.did || manifest.dataset != found.record.name {
-            return Err(Error::InvalidManifest(format!(
-                "it belongs to {}/{}",
-                manifest.owner, manifest.dataset
-            )));
-        }
-        Ok(FoundManifest {
-            reference: ManifestRef {
-                sha256,
-                size: bytes.len() as u64,
-            },
-            manifest,
-            bytes,
-        })
+        self.delete(&["buckets", name], query).await
     }
 
-    async fn fetch_manifest(
-        &self,
-        found: &Found<'_>,
-        sha256: Sha256,
-        size: Option<u64>,
-    ) -> Result<(Bytes, Manifest)> {
-        let limit = size.unwrap_or(MAX_MANIFEST_BYTES).min(MAX_MANIFEST_BYTES);
-        let mut attempts = Attempts::new(found.sources, found.problems, "manifest");
-        while let Some(source) = attempts.next() {
-            let checked = match source.manifest(&self.ctx.http, &sha256, limit).await {
-                Ok(bytes) => Manifest::parse_verified(&bytes, sha256, size).map(|m| (bytes, m)),
-                Err(error) => Err(error),
-            };
-            match checked {
-                Ok(good) => return Ok(good),
-                Err(error) => attempts.failed(source, error)?,
-            }
+    /// All of one level of a bucket.
+    pub async fn objects(&self, bucket: &str, folder: &str) -> Result<BucketObjects> {
+        let path = ["buckets", bucket, "objects"];
+        let mut all: BucketObjects = self.get(&path, &[("folder", folder)]).await?;
+        while let Some(cursor) = all.cursor.take() {
+            let query = [("folder", folder), ("cursor", &*cursor)];
+            let next: BucketObjects = self.get(&path, &query).await?;
+            all.folders.extend(next.folders);
+            all.files.extend(next.files);
+            all.cursor = next.cursor.filter(|next| *next != cursor);
         }
-        Err(attempts.exhausted())
+        Ok(all)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn dataset(
-        &self,
-        owner: Owner,
-        private: bool,
-        record: DatasetRecord,
-        version: VersionRecord,
-        manifest: FoundManifest,
-        sources: Vec<Source>,
-        problems: Problems,
-    ) -> Dataset {
-        Dataset(Arc::new(Inner {
-            ctx: self.ctx.clone(),
-            did: owner.did,
-            handle: owner.handle,
-            private,
-            record,
-            version,
-            manifest: manifest.manifest,
-            manifest_bytes: manifest.bytes,
-            manifest_ref: manifest.reference,
-            sources,
-            problems,
-        }))
+    pub async fn suggestions(&self, bucket: &str) -> Result<Suggestions> {
+        self.get(&["buckets", bucket, "suggestions"], &[]).await
+    }
+
+    /// Ask to sign in. The owner answers in a browser.
+    pub async fn start_device(&self, request: &DeviceRequest) -> Result<DeviceStart> {
+        self.call(Method::POST, &["auth", "device"], Some(request))
+            .await
+    }
+
+    /// Whether the owner has answered. `None` while they have not.
+    pub async fn poll_device(&self, start: &DeviceStart) -> Result<Option<DeviceToken>> {
+        let body = serde_json::json!({ "deviceCode": start.device_code });
+        let path = ["auth", "device", "token"];
+        let (url, status, body) = self.send(Method::POST, &path, &[], Some(&body)).await?;
+        if status == StatusCode::ACCEPTED {
+            return Ok(None);
+        }
+        parse(&url, &body).map(Some)
+    }
+
+    /// The address of a dataset's page, or of a file or folder in it.
+    pub fn page(&self, slug: &str, path: &str) -> Url {
+        self.address
+            .join([slug].into_iter().chain(parts(path)), &[])
+    }
+}
+
+/// The segments of a path. A folder's last one is empty, for the slash at its end.
+fn parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').filter(move |_| !path.is_empty())
+}
+
+/// A dataset or share link in an instance, to read.
+#[derive(Clone)]
+pub struct Handle {
+    pub(crate) instance: Instance,
+    pub(crate) kind: Kind,
+}
+
+impl Handle {
+    pub fn instance(&self) -> &Instance {
+        &self.instance
+    }
+
+    pub fn kind(&self) -> &Kind {
+        &self.kind
+    }
+
+    fn path<'a>(&'a self, last: &'a str) -> Vec<&'a str> {
+        let mut path = match &self.kind {
+            Kind::Dataset(slug) => vec!["datasets", slug],
+            Kind::Share(secret) => vec!["shares", secret],
+        };
+        if !last.is_empty() {
+            path.push(last);
+        }
+        path
+    }
+
+    /// The address of its page, or of a file or folder in it.
+    pub fn file_url(&self, path: &str) -> Url {
+        match &self.kind {
+            Kind::Dataset(slug) => self.instance.page(slug, path),
+            Kind::Share(secret) => {
+                let start = ["s", secret].into_iter();
+                self.instance.address.join(start.chain(parts(path)), &[])
+            }
+        }
+    }
+
+    pub async fn detail(&self) -> Result<DatasetDetail> {
+        self.instance.get(&self.path(""), &[]).await
+    }
+
+    /// Up to 1000 files. `folder` lists one level, and `""` is the top one.
+    pub async fn files(&self, folder: Option<&str>, cursor: Option<&str>) -> Result<FileList> {
+        let mut query = vec![("limit", "1000")];
+        query.extend(folder.map(|folder| ("folder", folder)));
+        query.extend(cursor.map(|cursor| ("cursor", cursor)));
+        self.instance.get(&self.path("files"), &query).await
+    }
+
+    /// Every file, or everything in one level.
+    pub async fn all_files(&self, folder: Option<&str>) -> Result<FileList> {
+        let mut all = self.files(folder, None).await?;
+        while let Some(cursor) = all.cursor.take() {
+            let next = self.files(folder, Some(&cursor)).await?;
+            all.files.extend(next.files);
+            if let Some(more) = next.folders {
+                all.folders.get_or_insert_default().extend(more);
+            }
+            all.cursor = next.cursor.filter(|next| *next != cursor);
+        }
+        Ok(all)
+    }
+
+    /// The first rows of a file, at most 200.
+    pub async fn preview(&self, path: &str, rows: usize) -> Result<Preview> {
+        let query = [("path", path), ("rows", &rows.to_string())];
+        self.instance.get(&self.path("preview"), &query).await
+    }
+
+    pub async fn open(&self) -> Result<Dataset> {
+        let (detail, files) = futures::try_join!(self.detail(), self.all_files(None))?;
+        Ok(Dataset::new(self.clone(), detail, files.files))
     }
 }

@@ -72,10 +72,7 @@ impl Reader {
     /// Read the rest into memory.
     fn collect(&self, py: Python<'_>) -> PyResult<Batches> {
         let batches = self.runtime.wait(py, self.take()?.collect())?;
-        Ok(Batches {
-            schema: self.schema.clone(),
-            batches,
-        })
+        Ok(Batches::new(self.schema.clone(), batches))
     }
 
     fn close(&self) {
@@ -116,6 +113,12 @@ impl Reader {
 pub struct Batches {
     schema: SchemaRef,
     batches: Vec<RecordBatch>,
+}
+
+impl Batches {
+    pub fn new(schema: SchemaRef, batches: Vec<RecordBatch>) -> Self {
+        Self { schema, batches }
+    }
 }
 
 #[pymethods]

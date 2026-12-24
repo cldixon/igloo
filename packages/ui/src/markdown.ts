@@ -1,6 +1,6 @@
 import MarkdownIt, { type Env as ParserEnv, type Token } from "markdown-it";
 
-/** A README in a record is at most 50,000 bytes. Anything longer is shown as plain text. */
+/** A README is at most 50,000 bytes. Anything longer is shown as plain text. */
 export const MAX_MARKDOWN_BYTES = 50_000;
 /** Quotes and lists inside each other, deeper than anyone writes them. */
 const MAX_NESTING = 20;
@@ -79,7 +79,7 @@ md.renderer.rules.image = (tokens, i, options, env: Env = {}, self) => {
 const plain = (text: string) => `<pre class="whitespace-pre-wrap">${escape(text)}</pre>`;
 
 /**
- * README markdown to HTML. READMEs come from other people's records, so raw HTML is shown as text
+ * README markdown to HTML. READMEs are untrusted text from a bucket, so raw HTML is shown as text
  * and only http(s), mailto and in-page links survive. Images become plain links, so a README can't
  * make a reader's browser contact a server its author chose. Relative links resolve through
  * `resolve`, so a README can point at files next to it.
@@ -101,10 +101,4 @@ export function renderMarkdown(text: string, resolve?: (path: string) => string)
   } catch {
     return plain(text);
   }
-}
-
-/** sha256 of bytes, as hex, in the browser. */
-export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
