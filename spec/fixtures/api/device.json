@@ -1,0 +1,7 @@
+{
+  "deviceCode": "dev_abc",
+  "userCode": "WXYZ-2345",
+  "url": "https://data.example.com/connect?code=WXYZ-2345",
+  "expiresIn": 600,
+  "interval": 2
+}

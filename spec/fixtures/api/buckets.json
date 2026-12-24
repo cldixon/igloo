@@ -1,0 +1,22 @@
+{
+  "buckets": [
+    {
+      "name": "main",
+      "provider": "r2",
+      "endpoint": "https://abc.r2.cloudflarestorage.com",
+      "region": "auto",
+      "bucket": "data-repo",
+      "prefix": "",
+      "access": "read",
+      "delivery": "redirect",
+      "keyHint": "9f2c41",
+      "managed": false,
+      "datasets": 2,
+      "createdAt": "2026-12-24T05:00:00.000Z",
+      "lastCheck": {
+        "ok": true,
+        "at": "2026-12-24T05:00:00.000Z"
+      }
+    }
+  ]
+}

@@ -1,98 +1,54 @@
-# igloo — development notes
+# igloo: development notes
 
 ## Source of truth
 
-1. The **architecture and build plan**: https://claude.ai/artifact/D4s5ruQxbE9MLnu56pnwYc
-   (it replaces the igloo Network Design v0.2).
-2. **`docs/spec/format.md`**: the exact contract between the parts (names, records, manifest,
-   locations, gate, instance API, main site API, settings, code layout). Read it before writing
-   code. If code and the spec disagree, fix one of them in the same change.
-3. `spec/fixtures/`: test files the Rust and TypeScript suites must both pass.
-
-Work is tracked in Linear, project "Build Igloo end to end" (issues `IGL-n`).
+**`docs/spec.md`** says what Igloo is, its rules, addresses, API, settings, command line and MCP
+tools. `packages/api/src/index.ts` has the API's shapes; `spec/fixtures/api/` has examples both the
+TypeScript and the Rust suites read. If code and the spec disagree, fix one of them in the same
+change.
 
 ## What igloo is
 
-A public layer over data people keep in their own storage. Each publisher runs an **instance**
-(one container: console plus gate, a SQLite file, any S3-compatible bucket). Dataset records live
-in the owner's AT Protocol PDS; private datasets live in AT Protocol Spaces. Igloo's **main site**
-(the AppView) only indexes, searches and displays public records. A **Rust client** (library, CLI,
-MCP server, Python package) resolves names, reads and verifies data, and publishes.
+A clean layer over the files already in someone's own object storage. One container, one owner:
+connect a bucket (read-only by default), pick folders, and each is a dataset with an address, a page,
+an API, a command line and an MCP server. No files are copied or re-uploaded.
 
-## Rules the design must keep
+Design rules are section 1 of the spec. The ones most easily broken: never delete an owner's file;
+never write on a read-only connection; a bucket key never leaves the server or shows up in a log; a
+private dataset and a missing one answer the same.
 
-- Dataset records live in the owner's PDS, never only in a database Igloo or an instance keeps.
-- A file is identified by its hash. A location is a hint.
-- Access is decided by AT Protocol identity and Spaces, not Igloo accounts.
-- Loading a known public dataset never needs the main site.
-- File contents never pass through the main site.
-- The main site has no access to anyone's bucket. A bucket key never goes in a PDS, a Space, a
-  record, the database, a browser, a log or an error message.
-- Losing an instance never loses published data: it rebuilds from the bucket and the PDS.
-- Records are triggers, the PDS is truth: events and notify calls only cause a re-fetch.
-- Schemas are measured, never guessed. No igloo server computes queries.
-- Every bucket operation names an owner and a connection, even with one of each. Finding a
-  credential is separate from using it. The gate checks permission against the owner of the
-  connection, never a built-in owner. Storage and gate tests use two owners and two buckets.
-- Uploads to Igloo's own storage (many-account mode) are built but off by default, refused by the
-  server as well as hidden, with tests for both states.
-- Text from records is untrusted: render as text, never `{@html}`; no remote images in READMEs.
-- Never edit a shipped migration; only add. Migrations apply themselves on start.
+## History
 
-## State of the branch
-
-`claude/project-thread-jhz3zc` is the integration branch for the whole rebuild. `main` is the old
-Cloudflare Workers prototype, still live at `data.cldixon.dev` and `igloo.cldixon.dev`; merging to
-main under `appview/` or `packages/` deploys the live AppView, so nothing merges there until CL
-has reviewed. Changing production (domains, live keys, retiring Workers) needs CL's yes.
-
-On this branch the Cloudflare Worker builds, `cf`/`wrangler`, Miniflare, D1 and R2 bindings are
-gone. Both servers run on **Bun** in containers, with `bun:sqlite` and any S3-compatible bucket.
-Details settled while building are sections 9 to 11 of the spec; the later one wins.
-
-Open decisions (CL's): the final namespace (keep `dev.cldixon.igloo` behind the one `NAMESPACE`
-constant per language), the code licence, whether `igloo search` includes private data by default
-(build it as yes, labelled, with `--public`).
+1. A Railway MVP, then a Cloudflare Worker over one R2 bucket (still what `main` holds until this
+   branch is merged).
+2. A network joined by AT Protocol: records, versions, a main site, private sharing by identity. It
+   is complete on the branch `claude/project-thread-jhz3zc` (commit `3221230`). Don't delete it: the
+   social layer returns later, on top of what is here.
+3. This: a self-hosted instance, tighter.
 
 ## Layout
 
-See `docs/spec/format.md` section 8. Short version: `crates/` (Rust: `igloo-core`, `igloo-cli`,
-`igloo-mcp`, `igloo-python`), `packages/` (`lexicon`, `storage`, `spaces`, `platform`, `ui`,
-`query`), `instance/` (server, `src/gate/`, `web/` console), `appview/` (main site server and
-`web/` pages), `deploy/` (Dockerfiles and recipes), `spec/fixtures/`, `experiments/` (standalone
-tests that settled design questions; never shipped; `spaces-gate/` is the reference for how Spaces
-calls work).
+- `instance/`: the server (Bun, Hono, one SQLite file). `instance/web/`: its pages, a SvelteKit SPA
+  served as static files.
+- `packages/`: `api` (shapes), `storage` (S3), `platform` (SQLite, migrations, secrets, rate limits),
+  `ui` (design system), `query` (DuckDB in the browser).
+- `crates/`: `igloo-core` (client library), `igloo-cli` (the `igloo` program, with MCP in it),
+  `igloo-python` (PyPI `igloo-data`).
+- `deploy/`: Dockerfile, Railway and Compose. `site/`: the landing page and docs (Astro, on
+  Cloudflare), at `igloo.cldixon.dev`.
 
 ## Tooling
 
-- **Bun** workspace with the isolated linker (`bunfig.toml`). `bun run check` at the root runs
-  CI's checks except the image builds. **Prettier** for formatting (`bun run format`).
-- **Rust**: one workspace at the repo root (`Cargo.toml`, `crates/*`). `cargo fmt`, `cargo clippy
-  --all-targets -- -D warnings` and `cargo test` must pass. Keep the AT Protocol library behind a
-  thin wrapper module.
-- **Suites**, from the root, all local. While fixing, run only what failed.
-  - TypeScript: `bun run check:ts` (format, types, build, `bun test`); one part:
-    `bun test instance`.
-  - Rust: `bun run check:rust`. Python: `bun run check:python` (needs `uv`).
-  - `scripts/e2e-local.sh`: the CLI, Python package and MCP server against a real instance,
-    bucket and PDS. `--more` adds `crates/igloo-cli/tests/e2e.rs`.
-  - The console in a browser: `bun run --cwd instance build && bun run --cwd instance/web e2e`.
-    Needs Playwright with Chromium. Not in CI.
-- Tests use real things: a SQLite file, a local S3 server (versitygw, looked for on `PATH` and at
-  `~/go/bin/versitygw`), local PDSes. `@atproto/dev-env` runs under **Node, not Bun**, so tests
-  start it as a child process. Test DIDs must be valid (`did:plc:` + 24 base32 characters,
-  `a-z2-7`).
-- **One design system, `@igloo/ui`**: Tailwind v4 tokens in `igloo.css`, Svelte 5 components.
-  Pages compose its components rather than styling their own. One palette, Borealis (navy
-  and mint), for both sites.
-- SvelteKit (Svelte 5) for both web UIs: `instance/web/` is a client-rendered SPA the server
-  sends as static files; `appview/web/` is server-rendered.
-- **Minimize what an owner has to do.** Setup is: deploy the recipe, sign in, enter the setup
-  code. Before adding any owner-facing requirement, check it is truly needed; optional things
-  fail soft.
+- **Bun** workspace with the isolated linker. `bun run check` at the root runs CI's checks except the
+  image. Prettier for formatting. Rust: `cargo fmt`, `clippy -D warnings`, `cargo test`.
+- Tests use real things: a SQLite file and a local S3 server (versitygw, on `PATH` or at
+  `~/go/bin/versitygw`; `go install github.com/versity/versitygw/cmd/versitygw@v1.8.0`).
+- While fixing, run only what failed.
+- One design system, `@igloo/ui`: tokens in CSS, Svelte 5 components. Pages compose its components
+  rather than styling their own.
+- Never edit a shipped migration; only add. Migrations apply themselves on start.
+- Minimize what an owner has to do. Everything optional fails soft.
 - No owner-specific values and no secrets in this repo.
-- **Conserve GitHub Actions minutes.** Push in batches; run the checks locally first. Commit
-  history doesn't need to be tidy.
-- OAuth sign-in only works locally on `http://127.0.0.1:<port>` (loopback clients), not
-  `localhost`.
+- Conserve GitHub Actions minutes: run checks locally, push in batches.
+- Text from buckets is untrusted: never `{@html}` it, no remote images in READMEs.
 - Don't `pkill -f` with a pattern that also matches your own shell command.

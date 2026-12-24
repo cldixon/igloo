@@ -1,7 +1,7 @@
 {
   "name": "@igloo/instance",
-  "version": "0.2.0",
-  "description": "A self-hosted igloo instance: the owner's console and the gate in front of their bucket",
+  "version": "0.3.0",
+  "description": "A self-hosted igloo: a clean layer over your own object storage",
   "type": "module",
   "private": true,
   "scripts": {
@@ -12,11 +12,9 @@
     "check": "cd web && bun run check"
   },
   "dependencies": {
-    "@igloo/lexicon": "workspace:*",
+    "@igloo/api": "workspace:*",
     "@igloo/platform": "workspace:*",
-    "@igloo/spaces": "workspace:*",
     "@igloo/storage": "workspace:*",
-    "@noble/hashes": "^2.5.1",
     "hono": "^4.7.0",
     "hyparquet": "1.31.3",
     "zod": "^4.3.6"

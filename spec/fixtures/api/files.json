@@ -1,0 +1,23 @@
+{
+  "files": [
+    {
+      "path": "2026/may.parquet",
+      "size": 617000,
+      "format": "parquet",
+      "lastModified": "2026-12-24T05:00:00.000Z",
+      "etag": "\"9f2c\""
+    },
+    {
+      "path": "gauges.csv",
+      "size": 43,
+      "format": "csv",
+      "lastModified": "2026-12-24T05:00:00.000Z",
+      "etag": "\"11aa\""
+    },
+    {
+      "path": "notes.txt",
+      "size": 0
+    }
+  ],
+  "cursor": "bmV4dA"
+}
