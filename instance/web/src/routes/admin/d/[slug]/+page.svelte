@@ -7,11 +7,11 @@
     CopyButton,
     EmptyState,
     Loading,
-    Notice,
     PageHeader,
     StatusMark,
     Stepper,
     TabNav,
+    hostOf,
     type TabItem,
   } from "@igloo/ui";
   import type { DatasetDetail, Published } from "@igloo/shared";
@@ -175,7 +175,7 @@
     <Loading />
   {/if}
 {:else}
-  <div class="grid gap-6">
+  <div class="grid gap-8">
     <PageHeader title={d.title ?? slug}>
       {#snippet crumbs()}<Breadcrumbs
           items={[{ label: "datasets", href: "/admin" }, { label: slug }]}
@@ -221,17 +221,33 @@
     {/if}
 
     {#if published}
-      <Notice tone="success" title="Version {published.version} is published">
-        <p class="break-all">
-          <span class="data">{published.name}</span>
-          <CopyButton value={published.name} />
-        </p>
-        <p>
-          The pinned name always means exactly these files:
-          <CopyButton value={published.pinned} label="copy pinned name" />
-        </p>
-        {#if d.private}<p><a href="?tab=members">Choose who can read it</a></p>{/if}
-      </Notice>
+      <!-- The one place the network's own colors show in the console. -->
+      <section data-theme="borealis" class="ground card relative overflow-hidden" role="status">
+        <div class="aurora" aria-hidden="true"></div>
+        <div class="relative grid gap-3">
+          <h2 class="text-section font-semibold">Version {published.version} is published</h2>
+          <p class="flex flex-wrap items-baseline gap-x-3 break-all">
+            <span class="data">{published.name}</span>
+            <CopyButton value={published.name} />
+          </p>
+          <p class="text-meta text-muted">
+            {#if d.private}
+              Only you and the people you add can load it.
+              <a href="?tab=members">Choose who can read it</a>
+            {:else if data.status.mainSite}
+              Anyone can load it by that name now. It also appears on
+              <a href={data.status.mainSite}>{hostOf(data.status.mainSite)}</a>, once a new
+              publisher has been looked at there.
+            {:else}
+              Anyone can load it by that name now.
+            {/if}
+          </p>
+          <p class="text-meta text-muted">
+            The pinned name always means exactly these files:
+            <CopyButton value={published.pinned} label="copy pinned name" />
+          </p>
+        </div>
+      </section>
     {/if}
     <Problem {error} title="Couldn't refresh this page" />
 

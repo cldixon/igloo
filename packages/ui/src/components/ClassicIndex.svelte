@@ -73,7 +73,7 @@
   <h2 class="mb-4 text-page font-semibold">{title}</h2>
   <pre class="data leading-relaxed">{#each columns as c (c.key)}<button
         type="button"
-        class="underline underline-offset-2"
+        class="link"
         aria-label="Sort by {c.label.toLowerCase()}"
         onclick={() => by(c.key)}>{c.label}</button
       >{" ".repeat(c.width() - c.label.length)}{/each}{"\n"}{rule}{"\n"}{#if parent != null}<a

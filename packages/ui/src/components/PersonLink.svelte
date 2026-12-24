@@ -13,13 +13,19 @@
 </script>
 
 {#snippet body()}
-  {#if avatar}<Avatar src={person.avatar} size={18} />{/if}
+  {#if avatar}<Avatar
+      src={person.avatar}
+      name={person.displayName ?? person.handle}
+      size={24}
+    />{/if}
   {#if name && person.displayName}<span>{person.displayName}</span>
     <span class="text-muted">{handle}</span>{:else}<span>{handle}</span>{/if}
 {/snippet}
 
 {#if person.href}
-  <a href={person.href} class="inline-flex items-center gap-1.5 align-bottom">{@render body()}</a>
+  <a href={person.href} class="inline-flex items-center gap-2 text-fg no-underline hover:underline"
+    >{@render body()}</a
+  >
 {:else}
-  <span class="inline-flex items-center gap-1.5 align-bottom">{@render body()}</span>
+  <span class="inline-flex items-center gap-2">{@render body()}</span>
 {/if}

@@ -23,22 +23,30 @@
   }
 </script>
 
-<nav aria-label={label} {@attach showCurrent} class="relative overflow-x-auto border-b border-line">
-  <ul class="flex gap-5 whitespace-nowrap">
+{#snippet count(n: number | undefined)}
+  {#if n != null}&nbsp;<span class="data text-muted">{n.toLocaleString("en-US")}</span>{/if}
+{/snippet}
+
+<nav
+  aria-label={label}
+  {@attach showCurrent}
+  class="relative overflow-x-auto border-b border-line-soft"
+>
+  <ul class="flex gap-7 whitespace-nowrap">
     {#each items as tab (tab.id)}
       <li>
         {#if tab.disabled}
-          <span class="inline-block py-1.5 text-muted" title="Not available yet"
-            >{tab.label}{#if tab.count != null}&nbsp;({tab.count}){/if}</span
+          <span class="inline-block pt-1 pb-3 text-muted" title="Not available yet"
+            >{tab.label}{@render count(tab.count)}</span
           >
         {:else}
           <a
             href={tab.href}
             aria-current={tab.id === current ? "page" : undefined}
-            class="-mb-px inline-block border-b-2 py-1.5 no-underline {tab.id === current
-              ? 'border-fg font-semibold'
+            class="-mb-px inline-block border-b-2 pt-1 pb-3 text-fg no-underline {tab.id === current
+              ? 'border-fg font-medium'
               : 'border-transparent text-muted hover:text-fg'}"
-            >{tab.label}{#if tab.count != null}&nbsp;({tab.count}){/if}</a
+            >{tab.label}{@render count(tab.count)}</a
           >
         {/if}
       </li>

@@ -86,14 +86,13 @@
   }
 </script>
 
-<div class="grid gap-3 border border-line p-4" role="group" aria-label="Files in the bucket">
+<div class="card grid gap-3" role="group" aria-label="Files in the bucket">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <p class="data break-all">
-      <button type="button" class="underline underline-offset-2" onclick={() => open("")}
-        >bucket</button
+      <button type="button" class="link" onclick={() => open("")}>bucket</button
       >{#each steps as step, i (step.path)}{" / "}{#if i < steps.length - 1}<button
             type="button"
-            class="underline underline-offset-2"
+            class="link"
             onclick={() => open(step.path)}>{step.name}</button
           >{:else}<span>{step.name}</span>{/if}{/each}
     </p>
@@ -109,7 +108,7 @@
       <li class="flex items-baseline gap-3 border-b border-line-soft py-1.5 data">
         <button
           type="button"
-          class="min-w-0 flex-1 text-left break-all underline underline-offset-2"
+          class="min-w-0 flex-1 text-left break-all link"
           onclick={() => open(folder + name)}>{name}</button
         >
         <span class="whitespace-nowrap text-muted"

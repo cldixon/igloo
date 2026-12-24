@@ -104,31 +104,25 @@
           {facts(f)}{f.key ? " · stays where it is in the bucket" : ""}
         </p>
         <p class="flex flex-wrap gap-x-3 text-meta sm:justify-end">
-          {#if f.schema}<button
-              type="button"
-              class="underline underline-offset-2"
-              onclick={() => (looking = f)}>Columns<span class="sr-only"> of {f.path}</span></button
+          {#if f.schema}<button type="button" class="link" onclick={() => (looking = f)}
+              >Columns<span class="sr-only"> of {f.path}</span></button
             >{/if}
           {#if measurable(f) && (!measurer.files.has(f.id) || measurer.files.get(f.id)?.state === "failed")}<button
               type="button"
-              class="underline underline-offset-2"
+              class="link"
               onclick={() => measurer.start(f)}
               >Count rows<span class="sr-only"> of {f.path}</span></button
             >{/if}
           {#if f.status === "ready"}<button
               type="button"
-              class="underline underline-offset-2"
+              class="link"
               onclick={() => {
                 renaming = f;
                 path = f.path;
                 renameError = null;
               }}>Rename<span class="sr-only"> {f.path}</span></button
             >{/if}
-          <button
-            type="button"
-            class="underline underline-offset-2"
-            disabled={removing === f.id}
-            onclick={() => remove(f)}
+          <button type="button" class="link" disabled={removing === f.id} onclick={() => remove(f)}
             >{removing === f.id ? "Removing…" : "Remove"}<span class="sr-only">
               {f.path}</span
             ></button

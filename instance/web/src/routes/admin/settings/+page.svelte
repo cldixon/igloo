@@ -9,7 +9,6 @@
     Notice,
     PageHeader,
     Section,
-    TabNav,
     formatBytes,
     formatDateTime,
     hostOf,
@@ -93,20 +92,29 @@
     await invalidate("igloo:session");
   }
 
-  let tabs = $derived([
-    { id: "general", label: "General", href: "?" },
-    ...(account.uploads ? [{ id: "tokens", label: "Publishing tokens", href: "?tab=tokens" }] : []),
-    ...(runsIt ? [{ id: "storage", label: "Storage and health", href: "?tab=storage" }] : []),
-  ]);
-  let asked = $derived(page.url.searchParams.get("tab"));
-  let current = $derived(tabs.find((t) => t.id === asked)?.id ?? "general");
+  /** The console's side links go to these. */
+  const PAGES = {
+    general: { title: "Settings", description: "What this instance is called, and upkeep." },
+    tokens: {
+      title: "Publishing tokens",
+    },
+    storage: {
+      title: "Storage and health",
+      description: "The bucket your files are in, and a test that everything works.",
+    },
+  };
+  let current = $derived.by((): keyof typeof PAGES => {
+    const asked = page.url.searchParams.get("tab");
+    if (asked === "tokens" && account.uploads) return asked;
+    if (asked === "storage" && runsIt) return asked;
+    return "general";
+  });
 </script>
 
-<svelte:head><title>Settings</title></svelte:head>
+<svelte:head><title>{PAGES[current].title}</title></svelte:head>
 
-<div class="grid gap-6">
-  <PageHeader title="Settings" />
-  <TabNav items={tabs} {current} label="Settings" />
+<div class="grid gap-8">
+  <PageHeader {...PAGES[current]} />
   <Problem
     error={instance.error ? new Error(instance.error) : null}
     title="Couldn't read all settings"
@@ -116,7 +124,7 @@
   {/if}
 
   {#if current === "general"}
-    <div class="grid gap-8">
+    <div class="grid gap-12">
       {#if runsIt}
         <Section
           title="This instance"

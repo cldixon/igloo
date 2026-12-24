@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Button,
     EmptyState,
     MetaList,
     Notice,
@@ -57,7 +58,7 @@
   />
 
   {#if p}
-    <section class="grid gap-4 border border-line p-4">
+    <section class="card grid gap-4">
       <div class="grid gap-1">
         <h2 class="text-title font-semibold">
           {p.owner?.displayName ?? p.owner?.handle ?? p.did}
@@ -90,8 +91,9 @@
           {#if d.record.readme}
             <details>
               <summary class="text-meta">README, as written</summary>
-              <pre class="max-h-80 overflow-auto bg-sunken p-3 data whitespace-pre-wrap">{d.record
-                  .readme}</pre>
+              <pre
+                class="max-h-80 overflow-auto rounded-panel bg-sunken p-3 data whitespace-pre-wrap">{d
+                  .record.readme}</pre>
             </details>
           {/if}
           {#if d.hiddenReason !== null}
@@ -187,7 +189,7 @@
       <form method="get" class="flex max-w-reading gap-2">
         <input type="hidden" name="tab" value="hidden" />
         <input class="input data" name="did" placeholder="did:plc:…" aria-label="DID" required />
-        <button type="submit" class="shrink-0 border border-line px-3">Review</button>
+        <Button type="submit">Review</Button>
       </form>
     </Section>
   {:else if data.tab === "log"}

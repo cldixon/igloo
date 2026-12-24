@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, DatasetRow, EmptyState, Field, Notice } from "@igloo/ui";
+  import { Button, DatasetRow, EmptyState, Field, Notice, PageHeader } from "@igloo/ui";
   import { row, searchPath } from "$lib/paths.ts";
 
   let { data } = $props();
@@ -13,12 +13,15 @@
 </script>
 
 <svelte:head
-  ><title>{data.given.q ? `${data.given.q} · search` : "Search"} · igloo</title></svelte:head
+  ><title>{data.given.q ? `${data.given.q} · search` : "Datasets"} · igloo</title></svelte:head
 >
 
-<div class="grid gap-6">
-  <h1 class="text-page font-semibold">Search</h1>
-  <form method="get" action="/search" role="search" class="grid gap-4 border-b border-line pb-6">
+<div class="grid gap-8">
+  <PageHeader
+    title="Datasets"
+    description="Everything listed here, newest first. Search by words, or by what is inside the files, such as a column's name or type."
+  />
+  <form method="get" action="/search" role="search" class="tile grid gap-4">
     <Field label="Words" hint="In the title, description, tags, README or name. All must match.">
       <input class="input" type="search" name="q" value={data.given.q} maxlength="300" />
     </Field>
@@ -53,7 +56,7 @@
     >
     <div class="flex items-center gap-4">
       <Button type="submit" variant="primary">Search</Button>
-      {#if filtered}<a href="/search" class="text-meta">clear</a>{/if}
+      {#if filtered}<a href="/search" class="text-meta">Clear</a>{/if}
     </div>
   </form>
 
@@ -62,9 +65,11 @@
   {:else if data.datasets.length === 0}
     <EmptyState title="No datasets match">Try fewer words or filters.</EmptyState>
   {:else}
-    <section aria-label="Results">
+    <section aria-label="Results" class="border-t border-line-soft">
       {#each data.datasets as d (`${d.did}/${d.slug}`)}<DatasetRow {...row(d)} />{/each}
     </section>
-    {#if data.cursor}<a href={searchPath({ ...given, cursor: data.cursor })}>more →</a>{/if}
+    {#if data.cursor}<div>
+        <Button href={searchPath({ ...given, cursor: data.cursor })}>More</Button>
+      </div>{/if}
   {/if}
 </div>

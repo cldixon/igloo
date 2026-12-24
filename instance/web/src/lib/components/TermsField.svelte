@@ -11,7 +11,7 @@
   <!-- It scrolls, so the keyboard has to reach it. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
-    class="grid max-h-56 gap-2 overflow-y-auto border border-line-soft bg-sunken p-3 text-meta"
+    class="grid max-h-56 gap-2 overflow-y-auto rounded-input border border-line-soft bg-sunken p-3 text-meta"
     role="region"
     aria-labelledby="terms-title"
     tabindex="0"

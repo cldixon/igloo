@@ -10,7 +10,7 @@
   aria-valuemin="0"
   aria-valuemax="100"
   aria-valuenow={percent}
-  class="h-1.5 w-full border border-line"
+  class="h-1.5 w-full overflow-hidden rounded-full bg-sunken"
 >
-  <div class="h-full bg-primary" style:width="{percent}%"></div>
+  <div class="h-full rounded-full bg-live transition-[width]" style:width="{percent}%"></div>
 </div>

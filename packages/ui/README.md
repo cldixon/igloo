@@ -22,18 +22,29 @@ Add `@tailwindcss/vite` to the app's Vite plugins. `igloo.css` also tells Tailwi
 
 Plain TypeScript (no Svelte) can import `@igloo/ui/format` and `@igloo/ui/types`, which is how Worker code shares formatting and model types with the pages.
 
+## Two themes
+
+`data-theme` on `<html>` picks the brand, so you always know which side you are on:
+
+- `borealis` (navy and mint): Igloo itself, the main site.
+- `night` (violet): someone's own instance, both its public pages and its console.
+
+Inside either, the class `ground` puts an area on the theme's dark color and remaps every role below it, so the same components work on both. Headers, banners and the whole console are `ground`; what people read is on white. The console shows Borealis in one place, the banner after publishing, because that is the moment data reaches the network. There is no automatic dark mode: dark areas are part of the design.
+
+The design comes from the Paper file "Igloo". Type is Geist and Geist Mono, bundled, so no page loads a font from elsewhere.
+
 ## Tokens (`src/igloo.css`)
 
-Every color, font, radius and width is a CSS variable, with light and dark values. Tailwind utilities read them: `bg-bg`, `bg-sunken`, `text-fg`, `text-muted`, `border-line`, `border-line-soft`, `bg-primary text-primary-fg`, `text-live`, `font-mono`, `rounded-control`, `max-w-reading`.
+A theme sets the palette; roles read it, and components use only roles. Tailwind utilities read them: `bg-bg`, `bg-sunken`, `text-fg`, `text-muted`, `text-link`, `border-line`, `border-line-soft`, `bg-primary text-primary-fg`, `text-live`, `font-mono`, `rounded-control`, `max-w-reading`.
 
-| Group  | Tokens                                                                                                                            |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Color  | `--bg --surface --sunken --fg --muted --line --line-soft --primary --primary-fg --focus --live --dark --danger`                   |
-| Type   | `--font-body --font-display --font-code`, and the scale `text-label text-data text-meta text-body text-title text-page text-hero` |
-| Shape  | `--radius-control --radius-panel`                                                                                                 |
-| Widths | `--width-page --width-reading --width-form`                                                                                       |
+| Group  | Tokens                                                                                                                                         |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Color  | `--bg --surface --sunken --fg --muted --link --line --line-soft --edge --primary --primary-fg --focus --live --dark --danger`                  |
+| Type   | `--font-body --font-display --font-code`, and the scale `text-label text-data text-meta text-body text-section text-title text-page text-hero` |
+| Shape  | `--radius-control --radius-input --radius-panel`                                                                                               |
+| Widths | `--width-page --width-reading --width-form`                                                                                                    |
 
-Pass 1 is structure only: black on white, system fonts, hairlines, plain underlined links, no accent. The visual direction changes these values, not the components or pages.
+Layout classes: `.columns` (the page grid; `Shell` sets it) and `.band` (a full-width strip in it; use `Band`), `.aurora`, `.card`, `.tile`, `.code-block`, `.link`.
 
 Shared classes: `.eyebrow` (small uppercase mono label), `.data` (anything from a file system: paths, sizes, hashes, times), `.input`, `.check`, `table.table` with `.num` and `.nowrap` cells inside `.table-scroll`, and `.prose` for READMEs.
 
@@ -44,6 +55,9 @@ Shared classes: `.eyebrow` (small uppercase mono label), `.data` (anything from 
 | `Shell`                                   | The page frame: top bar (brand, nav, account), main, footer                                           |
 | `Brand`, `NavLink`, `AccountMenu`         | Top bar parts. The account menu is the signed-in handle with a dropdown                               |
 | `PageHeader`, `Section`, `Breadcrumbs`    | Page and section headings, with meta lines and an actions column                                      |
+| `Band`, `IglooMark`                       | A full-width strip, with the aurora if asked; the mark                                                |
+| `SideNav`                                 | The console's pages in named groups; one scrolling row on a phone                                     |
+| `Steps`, `Facts`, `Stat`                  | How something works in numbered steps; label and value pairs in a sidebar; one number                 |
 | `TabNav`                                  | Page tabs as links (shareable, server-rendered); disabled tabs reserve later features                 |
 | `Stepper`                                 | Steps of a flow: 1 files › 2 details › 3 review                                                       |
 | `DataDirView`                             | A published data dir: header, byline, actions, and files, README, schema, query, mirrors, record tabs |

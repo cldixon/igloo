@@ -29,10 +29,10 @@
 </script>
 
 <form method="post" {action} {onsubmit} class="grid max-w-form gap-4">
-  <label class="grid gap-1">
-    <span class="text-meta">Handle</span>
+  <label class="grid gap-1.5">
+    <span class="text-meta font-medium">Handle</span>
     <input
-      class="input"
+      class="input data"
       name="handle"
       bind:value={handle}
       placeholder="you.bsky.social"

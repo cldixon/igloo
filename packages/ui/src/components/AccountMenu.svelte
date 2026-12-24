@@ -1,5 +1,6 @@
 <script lang="ts">
   import { DropdownMenu } from "bits-ui";
+  import Avatar from "./Avatar.svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import type { MenuItem } from "../types.js";
 
@@ -13,21 +14,22 @@
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger
-    class="flex min-w-0 max-w-48 items-center gap-1 rounded-control border border-line px-2 py-0.5 data text-fg sm:max-w-64"
+    class="flex min-w-0 max-w-48 items-center gap-2 rounded-control border border-line-soft py-1 pr-3 pl-1 data text-fg hover:border-edge sm:max-w-64"
   >
+    <Avatar name={label} size={24} />
     <span class="truncate">{label}</span>
     <ChevronDown size={14} aria-hidden="true" class="shrink-0" />
   </DropdownMenu.Trigger>
   <DropdownMenu.Portal>
     <DropdownMenu.Content
       align="end"
-      sideOffset={4}
-      class="z-50 min-w-44 border border-line bg-surface py-1 text-meta"
+      sideOffset={6}
+      class="z-50 min-w-48 rounded-panel border border-line-soft bg-surface p-1.5 text-meta text-fg shadow-lg"
     >
       {#each items as item (item.label)}
         {#if item.href}
           <DropdownMenu.Item
-            class="block px-3 py-1.5 no-underline outline-none data-highlighted:bg-sunken"
+            class="block rounded-input px-3 py-1.5 text-fg no-underline outline-none data-highlighted:bg-sunken"
           >
             {#snippet child({ props })}
               <a {...props} href={item.href}>{item.label}</a>
@@ -36,7 +38,7 @@
         {:else}
           <DropdownMenu.Item
             onSelect={item.onSelect}
-            class="block cursor-pointer px-3 py-1.5 outline-none data-highlighted:bg-sunken"
+            class="block cursor-pointer rounded-input px-3 py-1.5 outline-none data-highlighted:bg-sunken"
             >{item.label}</DropdownMenu.Item
           >
         {/if}

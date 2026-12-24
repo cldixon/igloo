@@ -16,8 +16,7 @@
       Its key can't write, so nothing can be uploaded or published from this page. Publish with the
       igloo command and a key of yours that can write; the files stay where they are:
     </p>
-    <pre
-      class="mt-1 overflow-x-auto bg-sunken p-2 data">igloo publish s3://bucket/folder --as {status
-        .account.handle ?? status.account.did}/name</pre>
+    <pre class="code-block mt-1">igloo publish s3://bucket/folder --as {status.account.handle ??
+        status.account.did}/name</pre>
   </Notice>
 {/if}

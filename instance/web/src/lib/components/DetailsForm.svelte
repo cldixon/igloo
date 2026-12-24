@@ -184,15 +184,12 @@
   <div class="grid gap-1">
     <div class="flex items-baseline justify-between gap-3 text-meta">
       <label for="readme">README</label>
-      <button
-        type="button"
-        class="underline underline-offset-2"
-        aria-pressed={preview}
-        onclick={() => (preview = !preview)}>{preview ? "Edit" : "Preview"}</button
+      <button type="button" class="link" aria-pressed={preview} onclick={() => (preview = !preview)}
+        >{preview ? "Edit" : "Preview"}</button
       >
     </div>
     {#if preview}
-      <div class="min-h-40 border border-line-soft p-3">
+      <div class="min-h-40 rounded-input border border-line-soft p-4">
         {#if readme.trim()}<Markdown text={readme} />{:else}<p class="text-muted">Empty.</p>{/if}
       </div>
     {:else}
@@ -209,7 +206,8 @@
       >Markdown. How the data was made, what the columns mean, what to watch out for. Pictures show
       as links.</span
     >
-    {#if readmeProblem}<span class="text-meta font-semibold" role="alert">{readmeProblem}</span
+    {#if readmeProblem}<span class="text-meta font-medium text-danger" role="alert"
+        >{readmeProblem}</span
       >{/if}
   </div>
   {#if d.state !== "published"}<VisibilityField bind:value={isPrivate} />{/if}

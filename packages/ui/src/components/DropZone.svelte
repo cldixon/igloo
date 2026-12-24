@@ -30,7 +30,7 @@
 <div
   role="group"
   aria-label="Add files"
-  class="grid justify-items-center gap-1 border border-dashed border-line px-4 py-6 text-center {over
+  class="grid justify-items-center gap-1 rounded-card border border-dashed border-edge px-4 py-10 text-center {over
     ? 'bg-sunken'
     : ''} {disabled ? 'opacity-50' : ''}"
   ondragover={(e) => {
@@ -42,18 +42,12 @@
 >
   <p>
     Drop files or a folder here, or
-    <button
-      type="button"
-      class="underline underline-offset-2"
-      {disabled}
-      onclick={() => fileInput.click()}>choose files</button
+    <button type="button" class="link" {disabled} onclick={() => fileInput.click()}
+      >choose files</button
     >
     or
-    <button
-      type="button"
-      class="underline underline-offset-2"
-      {disabled}
-      onclick={() => folderInput.click()}>a folder</button
+    <button type="button" class="link" {disabled} onclick={() => folderInput.click()}
+      >a folder</button
     >
   </p>
   {#if hint}<p class="text-meta text-muted">{hint}</p>{/if}

@@ -61,6 +61,12 @@ export type MenuItem = {
 
 export type Crumb = { label: string; href?: string | null };
 
+/** Pages under one heading in the console's SideNav. */
+export type NavGroup = {
+  label: string;
+  items: { label: string; href: string; current?: boolean; count?: number }[];
+};
+
 export type TabItem = {
   id: string;
   label: string;

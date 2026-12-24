@@ -2,7 +2,15 @@
   import "../app.css";
   import { goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
-  import { AccountMenu, NavLink, ServerSignature, Shell } from "@igloo/ui";
+  import {
+    AccountMenu,
+    Brand,
+    ServerSignature,
+    Shell,
+    SideNav,
+    hostOf,
+    type NavGroup,
+  } from "@igloo/ui";
   import { logout } from "$lib/api";
   import { instance } from "$lib/instance.svelte";
   import { nameOf } from "$lib/text";
@@ -15,23 +23,74 @@
   let me = $derived(data.status.account);
   let port = $derived(url.port || (url.protocol === "https:" ? "443" : "80"));
 
-  /** The console's pages. On a phone they are only in the account menu. */
-  let pages = $derived(
-    me
-      ? [
-          { label: "Datasets", href: "/admin" },
-          { label: "Access log", href: "/admin/log" },
-          { label: "Settings", href: "/admin/settings" },
-          ...(data.status.mode === "multi" && me.admin
-            ? [{ label: "Accounts", href: "/admin/accounts" }]
-            : []),
-        ]
-      : [],
+  /** The console is on the dark ground all the way down; what visitors see is on white. */
+  let inConsole = $derived(/^\/admin(\/|$)/.test(page.url.pathname));
+  $effect(() => {
+    document.body.classList.toggle("ground", inConsole);
+  });
+
+  /** On a shared site, the server and its bucket are the admins' business. */
+  let runsIt = $derived(data.status.mode === "single" || !!me?.admin);
+  let settingsTab = $derived(
+    page.url.pathname.startsWith("/admin/settings")
+      ? (page.url.searchParams.get("tab") ?? "general")
+      : null,
   );
-  const isCurrent = (href: string) =>
-    href === "/admin"
-      ? /^\/admin(\/(new|d\/.*))?$/.test(page.url.pathname)
-      : page.url.pathname.startsWith(href);
+  let groups = $derived<NavGroup[]>([
+    {
+      label: "Data",
+      items: [
+        {
+          label: "Datasets",
+          href: "/admin",
+          current: /^\/admin(\/(new|d\/.*))?$/.test(page.url.pathname),
+        },
+        {
+          label: "Access log",
+          href: "/admin/log",
+          current: page.url.pathname.startsWith("/admin/log"),
+        },
+      ],
+    },
+    ...(me?.uploads
+      ? [
+          {
+            label: "Automation",
+            items: [
+              {
+                label: "Publishing tokens",
+                href: "/admin/settings?tab=tokens",
+                current: settingsTab === "tokens",
+              },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: "Instance",
+      items: [
+        { label: "Settings", href: "/admin/settings", current: settingsTab === "general" },
+        ...(runsIt
+          ? [
+              {
+                label: "Storage and health",
+                href: "/admin/settings?tab=storage",
+                current: settingsTab === "storage",
+              },
+            ]
+          : []),
+        ...(data.status.mode === "multi" && me?.admin
+          ? [
+              {
+                label: "Accounts",
+                href: "/admin/accounts",
+                current: page.url.pathname.startsWith("/admin/accounts"),
+              },
+            ]
+          : []),
+      ],
+    },
+  ]);
 
   async function signOut() {
     if (uploading() && !confirm("Files are still uploading. Sign out and stop them?")) return;
@@ -45,29 +104,41 @@
 
 <svelte:head><title>{name}</title></svelte:head>
 
-<Shell>
-  {#snippet brand()}<a href="/" class="no-underline">{name}</a>{/snippet}
-  {#snippet nav()}
-    {#if page.url.pathname.startsWith("/admin")}
-      <span class="hidden items-center gap-4 md:flex">
-        {#each pages as item (item.href)}
-          <NavLink href={item.href} current={isCurrent(item.href)}>{item.label}</NavLink>
-        {/each}
-      </span>
-    {/if}
+{#snippet side()}<SideNav {groups} />{/snippet}
+
+<Shell side={inConsole && me ? side : undefined}>
+  {#snippet brand()}
+    <Brand {name} />
+    {#if inConsole}<span
+        class="ml-4 hidden rounded-full border border-line-soft px-2.5 py-1 font-mono text-label leading-none text-muted md:inline"
+        >{name === url.host ? "" : `${url.host} · `}{data.status.claimed
+          ? "console"
+          : "not set up"}</span
+      >{/if}
   {/snippet}
   {#snippet account()}
+    {#if inConsole}
+      <a href="/" class="hidden text-fg no-underline hover:underline sm:inline">Public site ↗</a>
+    {/if}
+    {#if data.status.mainSite}
+      <a
+        href={data.status.mainSite}
+        class="hidden no-underline hover:underline sm:inline {inConsole ? 'text-fg' : 'text-muted'}"
+        >{inConsole ? hostOf(data.status.mainSite) : "Part of the Igloo network"} ↗</a
+      >
+    {/if}
     {#if me}
+      {#if !inConsole}<a href="/admin">Console</a>{/if}
       <AccountMenu
         label={nameOf(me)}
         items={[
-          ...pages,
-          { label: "Public page", href: "/" },
+          { label: "Your console", href: "/admin" },
+          { label: "What visitors see", href: "/" },
           { label: "Sign out", onSelect: signOut },
         ]}
       />
-    {:else}
-      <a href="/admin" class="text-meta text-muted">sign in</a>
+    {:else if !inConsole}
+      <a href="/admin">Sign in</a>
     {/if}
   {/snippet}
   {#snippet footer()}<ServerSignature

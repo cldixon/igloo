@@ -4,17 +4,22 @@
   let { steps, label = "Progress" }: { steps: Step[]; label?: string } = $props();
 </script>
 
-<nav aria-label={label} class="data">
-  <ol class="flex flex-wrap gap-x-2 gap-y-1">
+<nav aria-label={label}>
+  <ol class="grid grid-flow-col auto-cols-fr gap-3">
     {#each steps as step, i (i)}
-      <li class="flex gap-2">
-        {#if i > 0}<span aria-hidden="true" class="text-muted">›</span>{/if}
+      <li
+        class="border-t-3 pt-2 font-mono text-label {step.state === 'done'
+          ? 'border-live'
+          : step.state === 'current'
+            ? 'border-second'
+            : 'border-line-soft'}"
+      >
         {#if step.state === "current"}
-          <span aria-current="step" class="font-semibold">{i + 1} {step.label}</span>
+          <span aria-current="step" class="font-medium">{i + 1} · {step.label}</span>
         {:else if step.href}
-          <a href={step.href}>{i + 1} {step.label}</a>
+          <a href={step.href} class="text-muted hover:text-fg">{i + 1} · {step.label}</a>
         {:else}
-          <span class="text-muted">{i + 1} {step.label}</span>
+          <span class="text-muted">{i + 1} · {step.label}</span>
         {/if}
       </li>
     {/each}

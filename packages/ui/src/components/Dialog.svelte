@@ -32,9 +32,9 @@
     </Dialog.Trigger>
   {/if}
   <Dialog.Portal>
-    <Dialog.Overlay class="fixed inset-0 z-40 bg-black/40" />
+    <Dialog.Overlay class="fixed inset-0 z-40 bg-black/50" />
     <Dialog.Content
-      class="fixed top-1/2 left-1/2 z-50 grid max-h-[90dvh] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto border border-line bg-surface p-5"
+      class="fixed top-1/2 left-1/2 z-50 grid max-h-[90dvh] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto rounded-card border border-line-soft bg-surface p-6 text-fg shadow-2xl"
     >
       <div class="grid gap-1">
         <Dialog.Title class="text-title font-semibold">{title}</Dialog.Title>

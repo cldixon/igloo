@@ -83,7 +83,8 @@ calls work).
   start it as a child process. Test DIDs must be valid (`did:plc:` + 24 base32 characters,
   `a-z2-7`).
 - **One design system, `@igloo/ui`**: Tailwind v4 tokens in `igloo.css`, Svelte 5 components.
-  Pages compose its components rather than styling their own.
+  Pages compose its components rather than styling their own. Two themes: `borealis` (main site)
+  and `night` (instances); see `packages/ui/README.md`.
 - SvelteKit (Svelte 5) for both web UIs: `instance/web/` is a client-rendered SPA the server
   sends as static files; `appview/web/` is server-rendered.
 - **Minimize what an owner has to do.** Setup is: deploy the recipe, sign in, enter the setup
