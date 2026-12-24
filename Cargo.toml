@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+# object_store 0.14 needs 1.95.
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/cldixon/igloo"
+
+[workspace.dependencies]
+igloo-core = { path = "crates/igloo-core" }
+
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+url = "2"
+
+# Arrow. Keep these on one major version, the one DataFusion uses.
+arrow-array = { version = "60", default-features = false }
+arrow-cast = { version = "60", default-features = false }
+arrow-csv = { version = "60", default-features = false }
+arrow-json = { version = "60", default-features = false }
+arrow-schema = { version = "60", default-features = false }
+
+# Quick builds; backtraces still have line numbers.
+[profile.dev]
+debug = "line-tables-only"
+
+# A program people download: smaller matters more than a quick build.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+# Where the time goes when reading data.
+[profile.release.package]
+arrow-arith = { opt-level = 3 }
+arrow-array = { opt-level = 3 }
+arrow-buffer = { opt-level = 3 }
+arrow-csv = { opt-level = 3 }
+arrow-ord = { opt-level = 3 }
+arrow-row = { opt-level = 3 }
+arrow-select = { opt-level = 3 }
+parquet = { opt-level = 3 }
+snap = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }

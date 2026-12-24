@@ -1,4 +1,4 @@
 [install]
-# Each workspace gets its own node_modules. cf looks for its delegates
-# (wrangler) next to the package that declares them, not hoisted to the root.
+# Each workspace gets its own node_modules, with only what it declares. The
+# container images rely on this to leave out everything but the server's own.
 linker = "isolated"

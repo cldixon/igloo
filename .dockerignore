@@ -1,0 +1,31 @@
+# The build context is the repo root, for deploy/Dockerfile.
+# Everything is left out, and only what an image needs is let in.
+*
+!package.json
+!bun.lock
+!bunfig.toml
+!tsconfig.base.json
+!LICENSE
+!instance
+!packages
+!deploy
+
+# Never from a developer's machine.
+**/node_modules
+**/.svelte-kit
+**/dist
+**/build
+**/.data
+**/.env
+**/.env.*
+**/.DS_Store
+
+# Tests, and what only they need.
+**/*.test.ts
+instance/test
+instance/scripts
+instance/web/e2e
+
+# Not part of any image.
+deploy/compose.yml
+**/*.md

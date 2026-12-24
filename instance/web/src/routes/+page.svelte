@@ -1,104 +1,109 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import {
-    Button,
-    ClassicIndex,
-    DataDirTable,
-    EmptyState,
-    PageHeader,
-    PersonLink,
-    formatBytes,
-    plural,
-  } from "@igloo/ui";
-  import { appviewUrl, instanceName } from "$lib/api";
+  import { Band, Button, EmptyState, Loading, PageHeader, Section, plural } from "@igloo/ui";
+  import { listDatasets } from "$lib/api";
+  import DatasetRow from "$lib/components/DatasetRow.svelte";
+  import Problem from "$lib/components/Problem.svelte";
+  import UseIt from "$lib/components/UseIt.svelte";
+  import { hostName, mcpSnippet } from "$lib/snippets";
 
   let { data } = $props();
-
-  let name = $derived(instanceName(data.config));
-  // "index" was iteration 2's name for the plain listing; it is the default view now.
-  let classic = $derived(
-    (page.url.searchParams.get("view") ??
-      (data.config.theme === "index" ? "classic" : "pretty")) === "classic",
-  );
+  let signedIn = $derived(data.auth.signedIn);
+  let origin = $derived(page.url.origin);
+  let datasets = $derived.by(() => {
+    void signedIn;
+    return listDatasets();
+  });
   let filter = $state("");
-  let total = $derived(
-    data.dataDirs.reduce((sum, d) => sum + d.files.reduce((s, f) => s + f.size, 0), 0),
-  );
-  let rows = $derived(
-    data.dataDirs.map((d) => ({
-      name: d.name,
-      href: `/${d.name}`,
-      title: d.title,
-      description: d.description,
-      files: d.files.length,
-      size: d.files.reduce((s, f) => s + f.size, 0),
-      license: d.license,
-      updated: d.publishedAt,
-      status: "live" as const,
-    })),
-  );
-  const view = (v: "pretty" | "classic") => {
-    const url = new URL(page.url);
-    url.searchParams.set("view", v);
-    return `${url.pathname}${url.search}`;
-  };
 </script>
 
-<svelte:head><title>{classic ? `Index of / · ${name}` : name}</title></svelte:head>
-
-{#if classic}
-  <ClassicIndex
-    title="Index of /"
-    entries={rows.map((r) => ({
-      name: `${r.name}/`,
-      href: r.href,
-      modified: r.updated ?? null,
-      size: r.size,
-      note: r.license,
-    }))}
-  >
-    {#snippet footer()}<a href={view("pretty")} class="data">pretty view</a>{/snippet}
-  </ClassicIndex>
+{#if data.auth.setup}
+  <Band aurora size="lg">
+    <div class="grid justify-items-start gap-5">
+      <h1 class="max-w-xl text-page font-semibold">Welcome to your new Igloo</h1>
+      <p class="max-w-lg text-[1.125rem] text-fg/85">
+        It is running, and nobody owns it yet. Choose a password, connect your storage, and your
+        folders become datasets.
+      </p>
+      <Button href="/setup" variant="primary">Set it up</Button>
+    </div>
+  </Band>
 {:else}
-  <div class="grid gap-6">
-    <PageHeader title={name} description={data.config.description ?? data.config.tagline}>
-      {#snippet meta()}
-        {#if data.config.ownerDid}
-          Maintained by <PersonLink
-            avatar={false}
-            person={{
-              did: data.config.ownerDid,
-              handle: data.config.owner ?? null,
-              href: appviewUrl(data.config, `/m/${data.config.ownerDid}`),
-            }}
-          />
-          ·
-        {/if}
-        <span class="data">{plural(data.dataDirs.length, "data dir")} · {formatBytes(total)}</span>
-      {/snippet}
+  <Band aurora>
+    <PageHeader
+      title={data.instance.name}
+      description={data.instance.description ??
+        "Datasets from their owner's own storage. Look through them here, or use them from your own tools."}
+    >
+      {#snippet actions()}{#if signedIn}<Button href="/admin">Open the console</Button
+          >{/if}{/snippet}
     </PageHeader>
-
-    {#if data.dataDirs.length === 0}
-      <EmptyState title="Nothing in here yet">
-        This igloo is built, but nothing has been published from it.
-        {#snippet action()}
-          {#if data.status?.signedIn}<Button href="/admin/new">+ New data dir</Button>{/if}
-        {/snippet}
-      </EmptyState>
-    {:else}
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <input
-          class="input max-w-60"
-          type="search"
-          bind:value={filter}
-          placeholder="filter {plural(data.dataDirs.length, 'data dir')}…"
-          aria-label="Filter data dirs"
-        />
-        <span class="ml-auto data"
-          ><span class="font-semibold">pretty</span> · <a href={view("classic")}>classic</a></span
-        >
-      </div>
-      <DataDirTable {rows} {filter} />
-    {/if}
+  </Band>
+  <div>
+    {#await datasets}
+      <Loading />
+    {:then { datasets }}
+      {#if datasets.length > 0}
+        {const words = $derived(filter.toLowerCase().split(/\s+/).filter(Boolean))}
+        {const shown = $derived(
+          datasets.filter((d) => {
+            const text = [d.slug, d.title, d.description, ...d.tags].join(" ").toLowerCase();
+            return words.every((word) => text.includes(word));
+          }),
+        )}
+        <div class="grid gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+          <Section title={plural(datasets.length, "dataset")}>
+            {#snippet actions()}
+              {#if datasets.length > 8}
+                <input
+                  class="input"
+                  type="search"
+                  placeholder="Find a dataset"
+                  aria-label="Find a dataset"
+                  bind:value={filter}
+                />
+              {/if}
+            {/snippet}
+            <div class="border-t border-line-soft">
+              {#each shown as dataset (dataset.slug)}<DatasetRow {dataset} />{:else}
+                <p class="py-6 text-muted">Nothing matches "{filter}".</p>{/each}
+            </div>
+          </Section>
+          <aside>
+            <UseIt
+              title="Use them from your tools"
+              snippets={[
+                {
+                  id: "cli",
+                  tab: "Terminal",
+                  code: `igloo ls ${hostName(origin)}`,
+                  note: "Lists what is here.",
+                },
+                {
+                  id: "python",
+                  tab: "Python",
+                  code: `# pip install igloo-data\nimport igloo\n\nigloo.datasets("${hostName(origin)}")`,
+                },
+                mcpSnippet(origin),
+              ]}
+            />
+          </aside>
+        </div>
+      {:else if signedIn}
+        <EmptyState title="Nothing here yet">
+          Connect a bucket and choose some folders. They stay private until you make them public.
+          {#snippet action()}<Button href="/admin" variant="primary">Open the console</Button
+            >{/snippet}
+        </EmptyState>
+      {:else}
+        <EmptyState title="Nothing public yet">
+          The owner of this instance hasn't made any datasets public. If this is yours, sign in to
+          see the private ones.
+          {#snippet action()}<Button href="/login">Sign in</Button>{/snippet}
+        </EmptyState>
+      {/if}
+    {:catch error}
+      <Problem {error} title="The datasets can't be listed right now" />
+    {/await}
   </div>
 {/if}

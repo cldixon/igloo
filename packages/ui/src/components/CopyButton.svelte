@@ -2,8 +2,8 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Check from "@lucide/svelte/icons/check";
 
-  /** Copy a value (a URL, a command, a hash) with one click. */
-  let { value, label = "copy" }: { value: string; label?: string } = $props();
+  /** Copy a value with one click. `what` tells screen readers what it copies. */
+  let { value, label = "copy", what }: { value: string; label?: string; what?: string } = $props();
   let copied = $state(false);
 
   async function copy() {
@@ -17,14 +17,11 @@
   }
 </script>
 
-<button
-  type="button"
-  onclick={copy}
-  class="inline-flex items-center gap-1 underline underline-offset-2"
-  aria-live="polite"
->
-  {#if copied}<Check size={12} aria-hidden="true" />copied{:else}<Copy
+<button type="button" onclick={copy} class="inline-flex items-center gap-1.5 link">
+  {#if copied}<Check size={12} aria-hidden="true" /><span role="status">copied</span>{:else}<Copy
       size={12}
       aria-hidden="true"
-    />{label}{/if}
+    /><span
+      >{label}{#if what}<span class="sr-only">: {what}</span>{/if}</span
+    >{/if}
 </button>

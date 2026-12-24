@@ -1,22 +1,24 @@
 {
   "name": "igloo",
-  "version": "0.1.0",
-  "description": "A network of personal, self-hosted data spaces, joined by AT Protocol",
+  "version": "0.3.0",
+  "description": "A clean layer over your own object storage",
   "type": "module",
   "private": true,
   "workspaces": [
     "instance",
     "instance/web",
-    "appview",
-    "appview/web",
     "packages/*"
   ],
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "bun run --filter '*' typecheck",
+    "typecheck": "bun run --filter '*' typecheck && bun run --cwd instance check",
+    "build": "bun run --cwd instance build",
     "test": "bun test",
-    "check": "bun run format:check && bun run typecheck && bun run --cwd instance check && bun run test && bun run --cwd instance pack && IGLOO_CONFIG=igloo.config.example.json bun run --filter '*' deploy:dry"
+    "check:ts": "bun run format:check && bun run typecheck && bun run build && bun run test",
+    "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
+    "check:python": "cd crates/igloo-python && uv venv --allow-existing && uv pip install --group test pyarrow && uv run --no-sync maturin develop && uv run --no-sync pytest",
+    "check": "bun run check:ts && bun run check:rust && bun run check:python"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

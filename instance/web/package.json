@@ -8,22 +8,27 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "e2e": "bun e2e/console.e2e.ts",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
   },
   "dependencies": {
+    "@igloo/api": "workspace:*",
     "@igloo/query": "workspace:*",
-    "@igloo/ui": "workspace:*"
+    "@igloo/ui": "workspace:*",
+    "@lucide/svelte": "^1.55.0"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.0",
     "@sveltejs/kit": "^2.50.2",
     "@sveltejs/vite-plugin-svelte": "^6.2.4",
     "@tailwindcss/vite": "^4.3.3",
-    "svelte": "^5.51.0",
-    "svelte-check": "^4.3.6",
+    "svelte": "^5.63.0",
+    "hyparquet-writer": "0.16.11",
+    "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
-    "vite": "^7.3.1"
+    "vite": "^7.3.1",
+    "@types/bun": "^1.2.0"
   }
 }

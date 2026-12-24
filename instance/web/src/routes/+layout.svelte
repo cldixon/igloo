@@ -1,84 +1,68 @@
 <script lang="ts">
   import "../app.css";
   import { page } from "$app/state";
-  import { goto, invalidate } from "$app/navigation";
-  import { AccountMenu, NavLink, ServerSignature, Shell, hostOf, type MenuItem } from "@igloo/ui";
-  import { auth } from "$lib/admin";
-  import { appviewUrl, instanceName } from "$lib/api";
+  import { Brand, ServerSignature, Shell, SideNav, type NavGroup } from "@igloo/ui";
 
   let { data, children } = $props();
 
-  let host = $derived(location.host);
-  let inAdmin = $derived(page.url.pathname.startsWith("/admin"));
-  let signedIn = $derived(data.status?.signedIn ?? false);
-  let name = $derived(instanceName(data.config));
-  let handle = $derived(
-    data.config.owner ? `@${data.config.owner}` : (data.config.ownerDid ?? "owner"),
+  let path = $derived(page.url.pathname);
+  let inConsole = $derived(/^\/admin(\/|$)/.test(path));
+  /** The owner's pages are on the dark ground all the way down; what visitors read is on white. */
+  let dark = $derived(
+    inConsole || /^\/(setup|login|connect)\/?$/.test(path) || (data.auth.setup && path === "/"),
   );
-  let instancePage = $derived(
-    data.config.ownerDid ? appviewUrl(data.config, `/i/${data.config.ownerDid}/${host}`) : null,
-  );
+  $effect(() => {
+    document.body.classList.toggle("ground", dark);
+  });
 
-  async function signOut() {
-    await auth.logout().catch(() => {});
-    await invalidate("igloo:session");
-    await goto("/");
-  }
-
-  let menu = $derived<MenuItem[]>([
-    ...(inAdmin ? [{ label: "Public index", href: "/" }] : [{ label: "Admin", href: "/admin" }]),
-    { label: "Settings", href: "/admin/settings" },
-    ...(instancePage
-      ? [{ label: `On ${hostOf(data.config.appview!)} ↗`, href: instancePage }]
-      : []),
-    { label: "Sign out", onSelect: signOut },
+  const under = (href: string) => path === href || path.startsWith(`${href}/`);
+  let groups = $derived<NavGroup[]>([
+    {
+      label: "Data",
+      items: [
+        {
+          label: "Datasets",
+          href: "/admin",
+          current: /^\/admin\/?$/.test(path) || under("/admin/d"),
+        },
+        { label: "Buckets", href: "/admin/buckets", current: under("/admin/buckets") },
+      ],
+    },
+    {
+      label: "Instance",
+      items: [
+        { label: "Access tokens", href: "/admin/tokens", current: under("/admin/tokens") },
+        { label: "Settings", href: "/admin/settings", current: under("/admin/settings") },
+      ],
+    },
   ]);
-
-  const section = (path: string) =>
-    path === "/admin"
-      ? page.url.pathname === "/admin" ||
-        page.url.pathname.startsWith("/admin/d/") ||
-        page.url.pathname === "/admin/new"
-      : page.url.pathname.startsWith(path);
 </script>
 
-<svelte:head>
-  <title>{name}</title>
-  {#if data.config.description}<meta name="description" content={data.config.description} />{/if}
-</svelte:head>
+<svelte:head><title>{data.instance.name}</title></svelte:head>
 
-<Shell>
+{#snippet side()}<SideNav {groups} />{/snippet}
+
+<Shell side={inConsole && data.auth.signedIn ? side : undefined}>
   {#snippet brand()}
-    {#if inAdmin}
-      <a href="/admin" class="no-underline">{host}</a><span class="font-normal text-muted"
-        >{" · admin"}</span
+    <Brand name={dark ? "Igloo" : data.instance.name} />
+    {#if dark}
+      <span
+        class="ml-3 flex min-w-0 items-center gap-1.5 rounded-full border border-line-soft px-2.5 py-1 font-mono text-label leading-none text-muted"
       >
-    {:else}
-      <a href="/" class="no-underline">{name}</a>
-    {/if}
-  {/snippet}
-  {#snippet nav()}
-    {#if inAdmin && signedIn}
-      <NavLink href="/admin" current={section("/admin")}>data dirs</NavLink>
-      <NavLink href="/admin/settings" current={section("/admin/settings")}>settings</NavLink>
+        <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-live"></span>
+        <span class="truncate">{page.url.host}</span>
+      </span>
     {/if}
   {/snippet}
   {#snippet account()}
-    {#if signedIn}
-      <AccountMenu label={handle} items={menu} />
-    {:else if !inAdmin}
-      <a href="/admin" class="text-meta text-muted">sign in</a>
-    {:else}
-      <a href="/" class="text-meta text-muted">public index</a>
+    {#if inConsole}
+      <a href="/" class="whitespace-nowrap text-fg no-underline hover:underline">Public page ↗</a>
+    {:else if data.auth.signedIn}
+      <a href="/admin">Console</a>
+    {:else if !dark}
+      <a href="/login" class="whitespace-nowrap">Sign in</a>
     {/if}
   {/snippet}
-  {#snippet footer()}
-    <ServerSignature {host}>
-      {#if !inAdmin}
-        <a href="/api/datadirs">index.json</a>
-        {#if instancePage}<a href={instancePage}>{hostOf(data.config.appview!)}/i/{host}</a>{/if}
-      {/if}
-    </ServerSignature>
-  {/snippet}
+  {#snippet footer()}<ServerSignature url={page.url} version={data.instance.version} />{/snippet}
   {@render children()}
 </Shell>

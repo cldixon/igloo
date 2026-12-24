@@ -3,9 +3,8 @@ import adapter from "@sveltejs/adapter-static";
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   kit: {
-    // The app is client-rendered (ssr = false), so it ships as a SPA and is
-    // served by Workers Static Assets. Deep links resolve via the
-    // not_found_handling = "single-page-application" fallback.
+    // Client-rendered (ssr = false). The server sends index.html for every
+    // path that isn't a file (src/static.ts), so deep links work.
     adapter: adapter({
       pages: "build",
       assets: "build",
@@ -13,9 +12,6 @@ const config = {
       precompress: false,
       strict: false,
     }),
-    alias: {
-      "@igloo/shared": "../src/shared/index.ts",
-    },
   },
 };
 
