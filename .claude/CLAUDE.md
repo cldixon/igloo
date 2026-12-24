@@ -47,7 +47,8 @@ main under `appview/` or `packages/` deploys the live AppView, so nothing merges
 has reviewed. Changing production (domains, live keys, retiring Workers) needs CL's yes.
 
 On this branch the Cloudflare Worker builds, `cf`/`wrangler`, Miniflare, D1 and R2 bindings are
-being removed. Both servers run on **Bun** with `bun:sqlite` and S3.
+gone. Both servers run on **Bun** in containers, with `bun:sqlite` and any S3-compatible bucket.
+Details settled while building are sections 9 to 11 of the spec; the later one wins.
 
 Open decisions (CL's): the final namespace (keep `dev.cldixon.igloo` behind the one `NAMESPACE`
 constant per language), the code licence, whether `igloo search` includes private data by default
@@ -65,12 +66,22 @@ calls work).
 ## Tooling
 
 - **Bun** workspace with the isolated linker (`bunfig.toml`). `bun run check` at the root runs
-  everything CI runs. **Prettier** for formatting (`bun run format`).
+  CI's checks except the image builds. **Prettier** for formatting (`bun run format`).
 - **Rust**: one workspace at the repo root (`Cargo.toml`, `crates/*`). `cargo fmt`, `cargo clippy
   --all-targets -- -D warnings` and `cargo test` must pass. Keep the AT Protocol library behind a
   thin wrapper module.
-- Tests use real things locally: a SQLite file, a local S3 server, local PDSes
-  (`@atproto/dev-env`). Test DIDs must be valid (`did:plc:` + 24 base32 characters, `a-z2-7`).
+- **Suites**, from the root, all local. While fixing, run only what failed.
+  - TypeScript: `bun run check:ts` (format, types, build, `bun test`); one part:
+    `bun test instance`.
+  - Rust: `bun run check:rust`. Python: `bun run check:python` (needs `uv`).
+  - `scripts/e2e-local.sh`: the CLI, Python package and MCP server against a real instance,
+    bucket and PDS. `--more` adds `crates/igloo-cli/tests/e2e.rs`.
+  - The console in a browser: `bun run --cwd instance build && bun run --cwd instance/web e2e`.
+    Needs Playwright with Chromium. Not in CI.
+- Tests use real things: a SQLite file, a local S3 server (versitygw, looked for on `PATH` and at
+  `~/go/bin/versitygw`), local PDSes. `@atproto/dev-env` runs under **Node, not Bun**, so tests
+  start it as a child process. Test DIDs must be valid (`did:plc:` + 24 base32 characters,
+  `a-z2-7`).
 - **One design system, `@igloo/ui`**: Tailwind v4 tokens in `igloo.css`, Svelte 5 components.
   Pages compose its components rather than styling their own.
 - SvelteKit (Svelte 5) for both web UIs: `instance/web/` is a client-rendered SPA the server

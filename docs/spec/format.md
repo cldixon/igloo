@@ -366,8 +366,8 @@ Both containers are configured only by environment variables.
 ### Main site
 
 `IGLOO_PUBLIC_URL`, `IGLOO_SECRET`, `IGLOO_DATA_DIR`, `PORT`, `IGLOO_ADMIN_DIDS` (comma-separated,
-who may approve publishers and hide things), `IGLOO_JETSTREAM_URL` (default
-`wss://jetstream2.us-east.bsky.network/subscribe`), `IGLOO_REPORT_EMAIL`.
+who may approve publishers and hide things), `IGLOO_JETSTREAM_URL` (default in section 10),
+`IGLOO_REPORT_EMAIL`.
 
 ## 8. Code layout
 
@@ -486,7 +486,7 @@ instance's `notifyRecord` call and the daily reconcile are enough for a deployme
 off.
 
 **More settings.** Both servers: `IGLOO_PLC_URL`, `IGLOO_HANDLE_RESOLVER` (ask this PDS for
-handles; for networks that are not in DNS). Instance: `IGLOO_ADMIN_DIDS`, `IGLOO_QUOTA_BYTES`
+handles, and nothing else; for networks that are not in DNS). Instance: `IGLOO_ADMIN_DIDS`, `IGLOO_QUOTA_BYTES`
 (default 10 GiB per account in many-account mode), `IGLOO_MAX_FILE_BYTES` (default 5 GiB). Main
 site: `IGLOO_JETSTREAM`, `IGLOO_JETSTREAM_MAX_KBPS` (default 16), `IGLOO_RELAY_URL`,
 `IGLOO_CLIENT_IP_HEADER`, and the per-owner limits listed in `appview/README.md`. Tools:
@@ -520,5 +520,56 @@ site: `IGLOO_JETSTREAM`, `IGLOO_JETSTREAM_MAX_KBPS` (default 16), `IGLOO_RELAY_U
 **Main site.** `versions` in a dataset answer is the newest 100. Searching with `column` and `type`
 together means one column matching both. `q` may be empty when another filter is given.
 Unblocking a publisher returns them to pending.
+
+## 11. Details settled after the third build
+
+**Rate limits.** Every public route may answer `429 { "error": "RateLimited", "message": … }` with
+`retry-after` in seconds. The main site's API, `notifyRecord` and `/mcp` do, and so does the gate,
+where it is the one answer besides a yes and the standard 404. The gate gives it before looking a
+dataset up, or after reading was allowed, so it says nothing about what exists. The routes in
+section 5 have no limit of their own. A client waits as `retry-after` says (seconds or an HTTP
+date), at most 60 seconds in all and three tries; asked to wait longer, it stops and says so.
+
+**Uploads.**
+
+- One `POST /uploads` request may need at most 50,000 parts, besides its 10,000 objects. A part is
+  64 MiB, or as much more as keeps an object within 10,000 parts. A client splits longer lists.
+- An `outboard` may carry `"sha256"` beside its `blake3`. When it does the bucket checks it, as it
+  does a blob. Clients send it.
+- `409 KeyTaken`: the bucket already has an object of another size at a key made from this hash.
+  Nothing is overwritten, and retrying doesn't help; the owner has to look at that object.
+- A manifest's `key` inside `igloo/v1/` may only be the file's own blob key or below
+  `igloo/v1/files/`, where the console puts large files. Anything else is `InvalidManifest`.
+  Outside `igloo/v1/` any key is allowed.
+
+**More error codes of the instance tool API.** `InvalidRequest` (400), `InvalidToken` (401),
+`NotAllowed` (403: the token lacks the action or the dataset), `NotFound` (404), `NoSuchUpload`
+(404), `IncompleteUpload` (400), `KeyTaken`, `NotPublished`, `NotPrivate` and `OutOfStep` (409: the
+dataset's record is gone from the owner's account, so rebuild), `UnknownPerson` (400), `TooLarge`
+(413: the request), `FileTooLarge` (413), `StorageFailed` and `AccountServerFailed` (502: the
+bucket or the PDS), `Failed` (500). The whole list is `API_ERROR_CODES` in
+`packages/lexicon/src/api.ts`. A client shows the message of a code it doesn't know.
+
+**Locations.** `POST /locations` answers `409 NotPublished` before the first publish. A private
+dataset can't have an `https` location (`409 PublicBucket`). A loopback location is refused unless
+the instance itself runs on one. Removing the instance's own location is `InvalidRequest`.
+
+**Settings.** Instance: `IGLOO_CLIENT_IP_HEADER` as on the main site (both default to `x-real-ip`
+on Railway), and `IGLOO_TRUSTED_ORIGINS`, origins separated by commas that the instance may ask
+although they are not public. Without a named header, callers behind a proxy share one larger
+allowance. Main site: `IGLOO_ALLOW_LOOPBACK=1`, for development.
+`IGLOO_LINK_SECONDS` is at most 3600.
+
+**What a server fetches.** An address that came from a record, a handle or a DID document is asked
+only over https and only when it is public, redirects are not followed, and an answer is at most
+12 MiB and 60 seconds. The operator's own settings (`IGLOO_PLC_URL`, `IGLOO_HANDLE_RESOLVER`,
+`IGLOO_RELAY_URL`, `IGLOO_TRUSTED_ORIGINS`) are exempt from the address rule.
+
+**Main site.** Of an account no admin has approved it indexes at most 10 datasets and 20 versions
+of each, and it keeps at most 2,000 such accounts. A request body is at most 64 KiB, JSON or a form.
+
+**READMEs.** Shown as Markdown without raw HTML. An image becomes a link to it. Links are `http`,
+`https`, `mailto` or within the page; a relative one is dropped unless the page can resolve it.
+A README over 50,000 bytes, or one that takes too long to parse, is shown as plain text.
 
 [plan]: https://claude.ai/artifact/D4s5ruQxbE9MLnu56pnwYc
