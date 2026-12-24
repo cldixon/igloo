@@ -108,13 +108,20 @@
 
 <Shell side={inConsole && me ? side : undefined}>
   {#snippet brand()}
-    <Brand {name} />
-    {#if inConsole}<span
-        class="ml-4 hidden rounded-full border border-line-soft px-2.5 py-1 font-mono text-label leading-none text-muted md:inline"
-        >{name === url.host ? "" : `${url.host} · `}{data.status.claimed
-          ? "console"
-          : "not set up"}</span
-      >{/if}
+    <Brand name={inConsole ? "Igloo" : name} />
+    {#if inConsole}
+      <!-- Whose console this is: the colors are the same everywhere, the address is not. -->
+      <span
+        class="ml-3 flex min-w-0 items-center gap-1.5 rounded-full border border-line-soft px-2.5 py-1 font-mono text-label leading-none text-muted"
+        title={data.status.name ?? undefined}
+      >
+        {#if data.status.claimed}<span
+            aria-hidden="true"
+            class="size-1.5 shrink-0 rounded-full bg-live"
+          ></span>{/if}
+        <span class="truncate">{url.host}{data.status.claimed ? "" : " · not set up"}</span>
+      </span>
+    {/if}
   {/snippet}
   {#snippet account()}
     {#if inConsole}

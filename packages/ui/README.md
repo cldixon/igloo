@@ -22,20 +22,17 @@ Add `@tailwindcss/vite` to the app's Vite plugins. `igloo.css` also tells Tailwi
 
 Plain TypeScript (no Svelte) can import `@igloo/ui/format` and `@igloo/ui/types`, which is how Worker code shares formatting and model types with the pages.
 
-## Two themes
+## One palette
 
-`data-theme` on `<html>` picks the brand, so you always know which side you are on:
+Borealis, navy and mint, for the main site and every instance alike. An instance is told apart by its name and address in the top bar, not by its colors.
 
-- `borealis` (navy and mint): Igloo itself, the main site.
-- `night` (violet): someone's own instance, both its public pages and its console.
-
-Inside either, the class `ground` puts an area on the theme's dark color and remaps every role below it, so the same components work on both. Headers, banners and the whole console are `ground`; what people read is on white. The console shows Borealis in one place, the banner after publishing, because that is the moment data reaches the network. There is no automatic dark mode: dark areas are part of the design.
+The class `ground` puts an area on the dark navy and remaps every role below it, so the same components work on both. Headers, bands and the whole console are `ground`; what people read is on white. There is no automatic dark mode: dark areas are part of the design.
 
 The design comes from the Paper file "Igloo". Type is Geist and Geist Mono, bundled, so no page loads a font from elsewhere.
 
 ## Tokens (`src/igloo.css`)
 
-A theme sets the palette; roles read it, and components use only roles. Tailwind utilities read them: `bg-bg`, `bg-sunken`, `text-fg`, `text-muted`, `text-link`, `border-line`, `border-line-soft`, `bg-primary text-primary-fg`, `text-live`, `font-mono`, `rounded-control`, `max-w-reading`.
+Roles read the palette, and components use only roles. Tailwind utilities read them: `bg-bg`, `bg-sunken`, `text-fg`, `text-muted`, `text-link`, `border-line`, `border-line-soft`, `bg-primary text-primary-fg`, `text-live`, `font-mono`, `rounded-control`, `max-w-reading`.
 
 | Group  | Tokens                                                                                                                                         |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |

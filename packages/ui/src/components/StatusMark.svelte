@@ -2,7 +2,7 @@
   import type { Status } from "../types.js";
 
   /**
-   * Published (a dot in the theme's color) or not (a hollow one), and the word
+   * Published (a mint dot) or not (a hollow one), and the word
    * for it. `compact` keeps the word for screen readers only.
    */
   let {

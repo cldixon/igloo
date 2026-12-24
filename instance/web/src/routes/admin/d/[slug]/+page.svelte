@@ -221,10 +221,11 @@
     {/if}
 
     {#if published}
-      <!-- The one place the network's own colors show in the console. -->
-      <section data-theme="borealis" class="ground card relative overflow-hidden" role="status">
-        <div class="aurora" aria-hidden="true"></div>
-        <div class="relative grid gap-3">
+      <section
+        class="rounded-panel border border-l-3 border-line-soft border-l-primary p-6"
+        role="status"
+      >
+        <div class="grid gap-3">
           <h2 class="text-section font-semibold">Version {published.version} is published</h2>
           <p class="flex flex-wrap items-baseline gap-x-3 break-all">
             <span class="data">{published.name}</span>

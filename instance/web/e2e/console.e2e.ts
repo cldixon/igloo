@@ -460,7 +460,7 @@ try {
     await page.getByLabel("Name", { exact: true }).fill("Maya's data");
     await page.getByLabel("Description").fill("River measurements.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("link", { name: "Maya's data" }).waitFor();
+    await page.getByTitle("Maya's data").waitFor();
     await page.getByRole("button", { name: "Rebuild now" }).click();
     await page.getByText(/1 dataset found/).waitFor();
     await shot(page, "21-settings");

@@ -5,10 +5,9 @@
  *   @import "tailwindcss";
  *   @import "@igloo/ui/igloo.css";
  *
- * One foundation, two themes, from the Igloo file in Paper. The main site sets
- * data-theme="borealis" on <html> (navy and mint: the network); every instance
- * sets "night" (violet: someone's own igloo). Every color and font goes
- * through a token here, so a page never names one.
+ * The palette is Borealis (navy and mint), from the Igloo file in Paper. The
+ * main site and every instance share it. Every color and font goes through a
+ * token here, so a page never names one.
  */
 
 @import "@fontsource-variable/geist/wght.css";
@@ -17,10 +16,9 @@
 /* Let Tailwind see the classes used inside the shared components. */
 @source "./components";
 
-/* --- Themes: the only raw colors ------------------------------------------- */
+/* --- Palette: the only raw colors ------------------------------------------ */
 
-:root,
-[data-theme="borealis"] {
+:root {
   --page: #fff;
   --ink: #061a3a;
   --ink-muted: #4d6178;
@@ -38,25 +36,6 @@
   /* Bars, steps and the aurora, between the brand color and the accent. */
   --second: #3b9be0;
   --aurora: linear-gradient(80deg, #3b9be0 35%, #34d6a6 90%);
-}
-
-[data-theme="night"] {
-  --page: #fff;
-  --ink: #120e1f;
-  --ink-muted: #5b566b;
-  --rule: #e7e4f0;
-  --tile: #f5f3ff;
-  --ground: #160f2e;
-  --panel: #2a2340;
-  --on-ground: #f5f3ff;
-  --on-ground-muted: #a39dbf;
-  --brand: #6a4cf0;
-  --on-brand: #fff;
-  --page-link: #6a4cf0;
-  --ground-link: #9b85ff;
-  --accent: #c9b8ff;
-  --second: #9b85ff;
-  --aurora: linear-gradient(80deg, #6a4cf0 35%, #c9b8ff 90%);
 }
 
 /* --- Roles: what components use -------------------------------------------- */
@@ -297,7 +276,7 @@
     margin-top: 2.5rem;
   }
 
-  /* The northern lights: a halftone sweep in the theme's colors. */
+  /* The northern lights: a halftone sweep from sky to mint. */
   .aurora {
     position: absolute;
     inset-block: 0;

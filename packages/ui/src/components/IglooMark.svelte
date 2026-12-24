@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The mark: an igloo with its door lit in the theme's color. Decorative; name it in words beside it. */
+  /** The mark: an igloo with its door lit. Decorative; name it in words beside it. */
   let { size = 30 }: { size?: number } = $props();
 </script>
 
