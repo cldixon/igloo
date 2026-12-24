@@ -4,7 +4,8 @@
 #   docker compose logs igloo        shows the setup code
 #
 # The name must point to this machine, with ports 80 and 443 open to it. Already have a web server?
-# Drop caddy, and pass requests on to port 8080 with the X-Forwarded-Proto header.
+# Drop caddy, and pass requests on to port 8080 with the X-Forwarded-Proto and
+# X-Forwarded-For headers.
 name: igloo
 
 services:
@@ -13,6 +14,8 @@ services:
     restart: unless-stopped
     environment:
       IGLOO_PUBLIC_URL: https://${IGLOO_DOMAIN:?set it to your domain name}
+      # Set by caddy, so that a stranger guessing passwords only locks themselves out.
+      IGLOO_CLIENT_IP_HEADER: x-forwarded-for
     volumes:
       - data:/data
 
