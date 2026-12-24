@@ -10,7 +10,7 @@ publish data, you need just the **instance**, its disk and its bucket.
 | `test-pds`  | `deploy/test-pds/Dockerfile`  | `/data` | `/xrpc/_health` | Testing with throwaway accounts |
 
 _Checked so far: the three images build and run, with a disk owned by root as Railway's are, and
-`railway.ts` type-checks and compiles to a plan. Not yet: applied to a real project._
+`railway.ts` type-checks and compiles to a plan. Applying `railway.ts` itself has not been checked._
 
 > **There is no `railway.json` here on purpose.** Railway has [deprecated config as
 > code](https://docs.railway.com/config-as-code): new services can't use it, and existing ones stop
