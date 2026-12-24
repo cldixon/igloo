@@ -9,14 +9,12 @@
    */
   let {
     brand,
-    nav,
     account,
     side,
     footer,
     children,
   }: {
     brand: Snippet;
-    nav?: Snippet;
     account?: Snippet;
     side?: Snippet;
     footer?: Snippet;
@@ -31,17 +29,9 @@
 >
 <div class="flex min-h-dvh flex-col">
   <header class="ground border-b border-line-soft {side ? 'px-4 sm:px-7' : 'band'}">
-    <div class="flex min-h-16 flex-wrap items-center gap-x-8 py-2">
+    <div class="flex min-h-16 items-center gap-x-6 py-2">
       <div class="flex min-w-0 shrink items-center">{@render brand()}</div>
-      {#if nav}
-        <nav
-          aria-label="Main"
-          class="order-last flex w-full items-center gap-6 overflow-x-auto py-1 text-meta sm:order-none sm:w-auto"
-        >
-          {@render nav()}
-        </nav>
-      {/if}
-      <div class="ml-auto flex min-w-0 items-center gap-5 text-meta">{@render account?.()}</div>
+      <div class="ml-auto flex shrink-0 items-center gap-5 text-meta">{@render account?.()}</div>
     </div>
   </header>
   {#if side}

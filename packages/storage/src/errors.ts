@@ -8,7 +8,7 @@ export class StorageError extends Error {
   override readonly name: string = "StorageError";
   constructor(
     message: string,
-    /** The provider's error code, such as "NoSuchKey" or "SlowDown". */
+    /** The provider's error code, such as "SlowDown", or the network's, such as "ECONNREFUSED". */
     readonly code: string,
     /** The HTTP status, when there was a response. */
     readonly status?: number,
@@ -19,14 +19,6 @@ export class StorageError extends Error {
 
 export class NotFoundError extends StorageError {
   override readonly name = "NotFoundError";
-}
-
-/**
- * The bucket refused our credential. Without permission to list the bucket,
- * AWS also answers this way for objects that don't exist.
- */
-export class AccessDeniedError extends StorageError {
-  override readonly name = "AccessDeniedError";
 }
 
 /** A write on a read-only connection. Refused here; nothing was sent. */
@@ -49,10 +41,11 @@ export function toStorageError(operation: string, key: string, error: unknown): 
   if (error instanceof StorageError) return error;
   const e = (error ?? {}) as { name?: string; code?: string; $metadata?: Record<string, unknown> };
   const status = typeof e.$metadata?.httpStatusCode === "number" ? e.$metadata.httpStatusCode : 0;
-  const code = [e.name === "Error" ? undefined : e.name, e.code].find(isCode) ?? "Unknown";
+  const names = status ? [e.name, e.code] : [e.code, e.name];
+  const code = names.find((name) => isCode(name) && name !== "Error") ?? "Unknown";
   const message = `Storage ${operation} failed for ${JSON.stringify(key)}: ${code}${status ? ` (${status})` : ""}`;
-  if (status === 404) return new NotFoundError(message, code, status);
-  if (status === 401 || status === 403) return new AccessDeniedError(message, code, status);
+  // A missing bucket is a broken connection, not a missing file.
+  if (status === 404 && code !== "NoSuchBucket") return new NotFoundError(message, code, status);
   return new StorageError(message, code, status || undefined);
 }
 

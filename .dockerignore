@@ -1,4 +1,4 @@
-# The build context is the repo root, for every Dockerfile under deploy/.
+# The build context is the repo root, for deploy/Dockerfile.
 # Everything is left out, and only what an image needs is let in.
 *
 !package.json
@@ -7,7 +7,6 @@
 !tsconfig.base.json
 !LICENSE
 !instance
-!appview
 !packages
 !deploy
 
@@ -25,10 +24,8 @@
 **/*.test.ts
 instance/test
 instance/scripts
-appview/src/test
-packages/spaces/scripts
+instance/web/e2e
 
 # Not part of any image.
-deploy/compose
-deploy/railway
+deploy/compose.yml
 **/*.md

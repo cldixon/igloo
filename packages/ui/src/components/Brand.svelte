@@ -1,7 +1,7 @@
 <script lang="ts">
   import IglooMark from "./IglooMark.svelte";
 
-  /** The mark and a name: "Igloo" on the main site, the instance's own name on an instance. */
+  /** The mark and a name: "Igloo" in the console, the instance's own name for visitors. */
   let { href = "/", name = "Igloo" }: { href?: string; name?: string } = $props();
 </script>
 

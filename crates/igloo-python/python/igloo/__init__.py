@@ -1,53 +1,34 @@
-"""Load datasets by name from people's own storage, verified, as Arrow tables.
+"""Load datasets from an Igloo instance as Arrow tables.
 
 >>> import igloo
->>> table = igloo.load("cldixon.com/usbr")  # doctest: +SKIP
+>>> table = igloo.load("data.example.com/flows")  # doctest: +SKIP
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from . import cache
-from ._dataset import Dataset, File, Problem, Reader
-from ._igloo import IglooError, NotFound, VerificationError, __version__, open_dataset
+from . import _igloo
+from ._dataset import Dataset, DatasetSummary, File, Reader
+from ._igloo import IglooError, NotFound, __version__
 
 if TYPE_CHECKING:
     import pyarrow
 
 __all__ = [
     "Dataset",
+    "DatasetSummary",
     "File",
     "IglooError",
     "NotFound",
-    "Problem",
     "Reader",
-    "VerificationError",
     "__version__",
-    "cache",
     "dataset",
+    "datasets",
     "load",
-    "resolve",
+    "query",
 ]
-
-_log = logging.getLogger("igloo")
-
-
-def dataset(name: str, *, verify: bool = True, cache: bool = True) -> Dataset:
-    """Look up a dataset by name, such as ``cldixon.com/usbr`` or ``cldixon.com/usbr@3``.
-
-    Only its description and list of files are fetched. The result stays on the version it found,
-    even if a newer one is published.
-
-    ``verify=False`` also accepts parts of files that cannot be checked on their own because the
-    publisher left out the data for it. Whatever can be checked still is. ``cache=False`` keeps
-    nothing on disk.
-    """
-    found = Dataset(open_dataset(name, verify, cache))
-    _log.info("opened %s", found.pinned)
-    return found
 
 
 def load(
@@ -56,24 +37,47 @@ def load(
     files: str | Sequence[str] | None = None,
     columns: Sequence[str] | None = None,
     limit: int | None = None,
-    verify: bool = True,
-    cache: bool = True,
+    token: str | None = None,
 ) -> pyarrow.Table:
     """Load a dataset into memory as a pyarrow Table.
 
-    All its tables (Parquet, CSV, TSV, JSON Lines and Arrow files) are read as one if they have the
-    same columns. Otherwise pick some with ``files``, by path. For Parquet, only the chosen
-    ``columns`` are downloaded.
+    ``name`` is ``data.example.com/flows``, or ``flows`` in the instance you signed in to last. A
+    file can follow: ``data.example.com/flows/2026/may.parquet``.
 
-    The table's schema metadata has the exact name of what was read under ``igloo.pinned``.
+    All files that are tables are read as one if they have the same columns. Otherwise choose with
+    ``files``: a path, a folder ending in ``/``, a pattern such as ``2026/*.parquet``, or a list of
+    these. Of Parquet files, only the chosen ``columns`` are downloaded.
+
+    ``token`` is for private datasets when you are not signed in with the ``igloo`` command.
     """
-    found = dataset(name, verify=verify, cache=cache)
-    table = found.to_arrow(files, columns=columns, limit=limit)
-    for problem in found.problems:
-        _log.warning("a location failed, another one was used: %s", problem)
-    return table
+    native = _igloo.open_dataset(name, token)
+    if native.path:
+        if files is not None:
+            raise ValueError("choose files in the name or with files=, not both")
+        files = native.path
+    return Dataset(native).to_arrow(files, columns=columns, limit=limit)
 
 
-def resolve(name: str) -> str:
-    """The pinned form of a name, which will always mean exactly the same bytes."""
-    return dataset(name).pinned
+def dataset(name: str, *, token: str | None = None) -> Dataset:
+    """Look up a dataset. Only its description and list of files are fetched."""
+    native = _igloo.open_dataset(name, token)
+    if native.path:
+        raise ValueError(f"{name!r} names a file; give the dataset, then use its scan() or open()")
+    return Dataset(native)
+
+
+def datasets(instance: str | None = None, *, token: str | None = None) -> list[DatasetSummary]:
+    """The datasets you may read in an instance, by default the one you signed in to last."""
+    return [DatasetSummary(*found) for found in _igloo.list_datasets(instance, token)]
+
+
+def query(sql: str, *, instance: str | None = None, token: str | None = None) -> pyarrow.Table:
+    """Run a SELECT statement over datasets, on this computer.
+
+    A dataset is a table, and so is one of its files in double quotes: ``flows``,
+    ``"flows/2026/may.parquet"``, ``"data.example.com/flows"``. Names without an address are in
+    ``instance``, by default the one you signed in to last.
+    """
+    import pyarrow
+
+    return pyarrow.table(_igloo.query(sql, instance, token))

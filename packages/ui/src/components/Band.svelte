@@ -3,7 +3,7 @@
 
   /**
    * The dark band at the top of a page that introduces something: the front
-   * page, a dataset, an owner. It runs edge to edge, so it must be a direct
+   * page, a dataset. It runs edge to edge, so it must be a direct
    * child of the page. `aurora` adds the halftone sweep on the right.
    */
   let {

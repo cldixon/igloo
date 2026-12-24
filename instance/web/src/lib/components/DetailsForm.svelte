@@ -1,226 +1,164 @@
 <script lang="ts">
-  import { beforeNavigate } from "$app/navigation";
+  import { goto } from "$app/navigation";
+  import { slug as slugShape, type DatasetDetail, type UpdateDataset } from "@igloo/api";
   import { Button, Field, Markdown, Notice } from "@igloo/ui";
-  import { tag as tagSchema, utf8Length } from "@igloo/lexicon";
-  import type { DatasetDetail, Status } from "@igloo/shared";
-  import { aiDraft, changeDataset, type MetaChange } from "$lib/api";
-  import LicenseField from "./LicenseField.svelte";
+  import { updateDataset } from "$lib/api";
+  import { toTags } from "$lib/text";
   import Problem from "./Problem.svelte";
-  import VisibilityField from "./VisibilityField.svelte";
 
-  /** What people read about a dataset. Changes go live at once when it is published. */
-  let {
-    detail,
-    status,
-    onchange,
-  }: {
-    detail: DatasetDetail;
-    status: Status;
-    onchange: (detail: DatasetDetail) => void;
-  } = $props();
+  /** What a dataset says about itself. */
+  let { dataset: d, onsaved }: { dataset: DatasetDetail; onsaved: () => Promise<void> } = $props();
 
-  const MAX_README_BYTES = 50_000;
-  let d = $derived(detail.dataset);
-
-  // The form is a copy. It isn't replaced when the page refreshes under it.
+  // Another dataset gets another form (see the {#key} around it), so these start from this one.
+  const from = (d: DatasetDetail) => ({
+    slug: d.slug,
+    title: d.title ?? "",
+    description: d.description ?? "",
+    license: d.license ?? "",
+    tags: d.tags.join(", "),
+    readme: d.readmeFrom === "igloo" ? (d.readme ?? "") : "",
+  });
   // svelte-ignore state_referenced_locally
-  let title = $state(d.title ?? "");
+  let was = $state(from(d));
   // svelte-ignore state_referenced_locally
-  let description = $state(d.description ?? "");
+  let form = $state(from(d));
   // svelte-ignore state_referenced_locally
-  let license = $state(d.license ?? "");
-  // svelte-ignore state_referenced_locally
-  let tags = $state(d.tags.join(", "));
-  // svelte-ignore state_referenced_locally
-  let readme = $state(d.readme ?? "");
-  // svelte-ignore state_referenced_locally
-  let isPrivate = $state(d.private);
-
+  let writing = $state(d.readmeFrom !== "bucket");
   let preview = $state(false);
+
+  let slugProblem = $derived.by(() => {
+    const parsed = slugShape.safeParse(form.slug);
+    return parsed.success ? null : `${parsed.error.issues[0]!.message}.`;
+  });
+  let changed = $derived(JSON.stringify(form) !== JSON.stringify(was));
   let busy = $state(false);
   let saved = $state(false);
   let error = $state<unknown>(null);
-  let drafting = $state(false);
-  let draftError = $state<unknown>(null);
-  let suggested = $state(false);
-
-  let tagList = $derived([
-    ...new Set(
-      tags
-        .split(/[,\s]+/)
-        .map((t) => t.replace(/^#/, "").toLowerCase())
-        .filter(Boolean),
-    ),
-  ]);
-  let badTag = $derived(tagList.find((t) => !tagSchema.safeParse(t).success));
-  let tagProblem = $derived(
-    badTag
-      ? `"${badTag}" can't be a tag: use lowercase letters and numbers joined by dashes, at most 40.`
-      : tagList.length > 20
-        ? "At most 20 tags."
-        : null,
-  );
-  let readmeBytes = $derived(utf8Length(readme));
-  let readmeProblem = $derived(
-    readmeBytes > MAX_README_BYTES
-      ? `It is ${(readmeBytes - MAX_README_BYTES).toLocaleString("en-US")} bytes too long. Put the rest in a file of the dataset.`
-      : null,
-  );
-
-  let change = $derived.by(() => {
-    const next: MetaChange & { private?: boolean } = {};
-    const text = (value: string) => value.trim() || null;
-    if (text(title) !== (d.title ?? null)) next.title = text(title);
-    if (text(description) !== (d.description ?? null)) next.description = text(description);
-    if (text(license) !== (d.license ?? null)) next.license = text(license);
-    if (tagList.join() !== d.tags.join()) next.tags = tagList.length ? tagList : null;
-    if ((readme.trim() ? readme : null) !== (d.readme ?? null))
-      next.readme = readme.trim() ? readme : null;
-    if (d.state !== "published" && isPrivate !== d.private) next.private = isPrivate;
-    return next;
-  });
-  let dirty = $derived(Object.keys(change).length > 0);
-
-  $effect(() => {
-    if (dirty) saved = false;
-  });
-
-  beforeNavigate(({ willUnload, cancel, to, from }) => {
-    if (!dirty || busy) return;
-    if (willUnload) return cancel();
-    if (to?.url.href === from?.url.href) return;
-    if (!confirm("Leave without saving your changes?")) cancel();
-  });
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (tagProblem || readmeProblem || !dirty) return;
+    if (busy || slugProblem) return;
     busy = true;
     error = null;
+    const change: UpdateDataset = {};
+    if (form.slug !== was.slug) change.slug = form.slug;
+    for (const key of ["title", "description", "license"] as const) {
+      if (form[key] !== was[key]) change[key] = form[key].trim() || null;
+    }
+    if (form.tags !== was.tags) change.tags = toTags(form.tags);
+    if (form.readme !== was.readme) change.readme = form.readme.trim() ? form.readme : null;
     try {
-      onchange(await changeDataset(d.slug, change));
+      await updateDataset(was.slug, change);
+      if (change.slug) return void (await goto(`/admin/d/${change.slug}`, { replaceState: true }));
+      form.tags = change.tags?.join(", ") ?? form.tags;
+      was = { ...form };
       saved = true;
-      suggested = false;
+      await onsaved();
     } catch (e) {
       error = e;
     }
     busy = false;
   }
-
-  async function draft() {
-    if (
-      (description.trim() || tags.trim() || readme.trim()) &&
-      !confirm("Replace what is in the description, tags and README with a suggestion?")
-    )
-      return;
-    drafting = true;
-    draftError = null;
-    try {
-      const { draft } = await aiDraft(d.slug);
-      ({ description, readme } = draft);
-      tags = draft.tags.join(", ");
-      suggested = true;
-      preview = false;
-    } catch (e) {
-      draftError = e;
-    }
-    drafting = false;
-  }
-  let canDraft = $derived(
-    !!status.account?.ai &&
-      (!!d.latest || (detail.draft?.files.some((f) => f.status === "ready") ?? false)),
-  );
 </script>
 
-<form class="grid max-w-reading gap-5" onsubmit={save}>
-  <p class="text-meta text-muted">
-    {#if d.state === "published"}
-      {d.private ? "The people you share it with" : "Everyone"} will see changes as soon as you save.
-      No new version is made.
-    {:else}
-      Everything here is optional{status.mode === "multi" ? ", except the licence" : ""}, and can be
-      changed later.
-    {/if}
-  </p>
-  {#if canDraft}
-    <div class="grid gap-1">
+<form class="grid max-w-reading gap-6" onsubmit={save} oninput={() => (saved = false)}>
+  <Field label="Title" hint="What people see first. Without one, they see the name.">
+    <input class="input" name="title" bind:value={form.title} maxlength="200" />
+  </Field>
+  <Field label="Description" hint="A sentence or two about what is in it.">
+    <textarea
+      class="input"
+      name="description"
+      rows="3"
+      bind:value={form.description}
+      maxlength="3000"></textarea>
+  </Field>
+  <div class="grid items-start gap-6 sm:grid-cols-2">
+    <Field label="Tags" hint="With commas between them.">
+      <input class="input" name="tags" bind:value={form.tags} placeholder="water, time-series" />
+    </Field>
+    <Field label="Licence" hint="What others may do with the data.">
+      <input
+        class="input"
+        name="license"
+        bind:value={form.license}
+        list="licences"
+        maxlength="100"
+        placeholder="CC-BY-4.0"
+      />
+      <datalist id="licences">
+        {#each ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "ODbL-1.0", "ODC-By-1.0", "PDDL-1.0", "MIT", "Apache-2.0"] as id (id)}
+          <option value={id}></option>
+        {/each}
+      </datalist>
+    </Field>
+  </div>
+
+  {#if !writing}
+    <Notice title="The README comes from your bucket">
+      Igloo shows the README.md in the folder. You can write another one here instead; the file
+      stays as it is.
+      {#snippet actions()}
+        <Button
+          size="sm"
+          onclick={() => {
+            form.readme = d.readme ?? "";
+            writing = true;
+          }}>Write one here</Button
+        >
+      {/snippet}
+    </Notice>
+  {:else}
+    <div class="grid gap-2">
+      <Field
+        label="README"
+        hint={d.readmeFrom === "bucket" || !d.readme
+          ? "In Markdown: what each column means, where the data is from. Left empty, Igloo shows the folder's README.md if there is one."
+          : "In Markdown. Clear it to show the folder's own README.md, if there is one."}
+      >
+        <textarea
+          class={["input code", preview && "hidden"]}
+          name="readme"
+          rows="14"
+          bind:value={form.readme}
+          spellcheck="true"></textarea>
+        {#if preview}
+          <div class="min-h-60 rounded-input border border-line-soft p-5" data-testid="preview">
+            {#if form.readme.trim()}<Markdown text={form.readme} />{:else}<p class="text-muted">
+                Nothing written yet.
+              </p>{/if}
+          </div>
+        {/if}
+      </Field>
       <div>
-        <Button size="sm" onclick={draft} disabled={drafting}
-          >{drafting ? "Writing a draft…" : "Draft with AI"}</Button
+        <Button size="sm" aria-pressed={preview} onclick={() => (preview = !preview)}
+          >{preview ? "Keep writing" : "Preview"}</Button
         >
       </div>
-      <p class="text-meta text-muted">
-        Suggests a description, tags and README. File names, column names and what you wrote here
-        are sent to Anthropic; the files' contents aren't.
-      </p>
-      <Problem error={draftError} />
-      {#if suggested}<Notice title="A suggestion, not saved yet">
-          Check it: it was written from names and column types alone.
-        </Notice>{/if}
     </div>
   {/if}
-  <Field label="Title"
-    ><input class="input" name="title" bind:value={title} maxlength="200" /></Field
-  >
-  <Field label="Description" hint="A sentence or two, for lists and search results.">
-    <textarea class="input" name="description" bind:value={description} maxlength="3000" rows="3"
-    ></textarea>
-  </Field>
-  <LicenseField bind:value={license} required={status.mode === "multi"} />
+
   <Field
-    label="Tags"
-    error={tagProblem}
-    hint="Separate them with commas, as in water, time-series."
+    label="Name"
+    hint={form.slug === was.slug
+      ? `Its address is ${location.host}/${form.slug}`
+      : `Its address becomes ${location.host}/${form.slug}. The old one stops working, for people and for code.`}
+    error={slugProblem}
   >
     <input
-      class="input"
-      name="tags"
-      bind:value={tags}
-      autocapitalize="none"
+      class="input data"
+      name="slug"
+      bind:value={form.slug}
       autocomplete="off"
+      autocapitalize="none"
       spellcheck="false"
     />
   </Field>
-  <div class="grid gap-1">
-    <div class="flex items-baseline justify-between gap-3 text-meta">
-      <label for="readme">README</label>
-      <button type="button" class="link" aria-pressed={preview} onclick={() => (preview = !preview)}
-        >{preview ? "Edit" : "Preview"}</button
-      >
-    </div>
-    {#if preview}
-      <div class="min-h-40 rounded-input border border-line-soft p-4">
-        {#if readme.trim()}<Markdown text={readme} />{:else}<p class="text-muted">Empty.</p>{/if}
-      </div>
-    {:else}
-      <textarea
-        id="readme"
-        class="input code"
-        name="readme"
-        bind:value={readme}
-        rows="14"
-        aria-describedby="readme-hint"
-        aria-invalid={readmeProblem !== null}></textarea>
-    {/if}
-    <span id="readme-hint" class="text-meta text-muted"
-      >Markdown. How the data was made, what the columns mean, what to watch out for. Pictures show
-      as links.</span
+  <Problem {error} title="Your changes weren't saved" />
+  <div class="flex items-center gap-4">
+    <Button type="submit" variant="primary" disabled={busy || !changed || !!slugProblem}
+      >{busy ? "Saving…" : "Save changes"}</Button
     >
-    {#if readmeProblem}<span class="text-meta font-medium text-danger" role="alert"
-        >{readmeProblem}</span
-      >{/if}
-  </div>
-  {#if d.state !== "published"}<VisibilityField bind:value={isPrivate} />{/if}
-  <Problem {error} title="Not saved" />
-  <div class="flex flex-wrap items-center gap-3">
-    <Button
-      type="submit"
-      variant="primary"
-      disabled={busy || !dirty || !!tagProblem || !!readmeProblem}
-      >{busy ? "Saving…" : "Save"}</Button
-    >
-    <span role="status" class="text-meta text-muted"
-      >{saved ? "Saved." : dirty ? "Not saved yet." : ""}</span
-    >
+    <span role="status" class="text-meta text-muted">{saved && !changed ? "Saved." : ""}</span>
   </div>
 </form>

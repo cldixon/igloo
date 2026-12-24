@@ -1,7 +1,7 @@
 /**
- * Encryption for secrets kept in the database (AT Protocol sessions, the OAuth
- * signing key), so a copy of the database file alone is not enough to act as
- * its owner. AES-256-GCM, with a key derived from IGLOO_SECRET.
+ * Encryption for the bucket keys kept in the database, so a copy of the
+ * database file alone doesn't open anyone's bucket. AES-256-GCM, with a key
+ * derived from IGLOO_SECRET (or the secret kept beside the database).
  */
 
 /** `v1.` + base64url(12-byte nonce, ciphertext, 16-byte tag). */
@@ -43,7 +43,7 @@ export function sealer(secret: string): Sealer {
       return PREFIX + bytes.toBase64({ alphabet: "base64url", omitPadding: true });
     },
     async open(sealed) {
-      if (!isSealed(sealed)) throw new SealedValueError("Not a sealed value");
+      if (!sealed.startsWith(PREFIX)) throw new SealedValueError("Not a sealed value");
       const cryptoKey = await key;
       try {
         const bytes = Uint8Array.fromBase64(sealed.slice(PREFIX.length), {
@@ -64,22 +64,6 @@ export function sealer(secret: string): Sealer {
       }
     },
   };
-}
-
-export function isSealed(value: string): boolean {
-  return value.startsWith(PREFIX);
-}
-
-/** Seal when there is a sealer; otherwise store as is. */
-export async function sealWith(sealer: Sealer | undefined, plaintext: string): Promise<string> {
-  return sealer ? sealer.seal(plaintext) : plaintext;
-}
-
-/** Read a stored value that may predate encryption. Only for values that never start with "v1.". */
-export async function openWith(sealer: Sealer | undefined, stored: string): Promise<string> {
-  if (!isSealed(stored)) return stored;
-  if (!sealer) throw new SealedValueError("This value is encrypted; set IGLOO_SECRET to read it");
-  return sealer.open(stored);
 }
 
 async function deriveKey(secret: string): Promise<CryptoKey> {

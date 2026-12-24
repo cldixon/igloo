@@ -1,62 +1,105 @@
 name: Release
 
-# A tag vX.Y.Z builds the igloo command line and the Python wheels, and drafts a
-# GitHub release for a person to publish. images.yml builds the container images
-# for the same tag. Run by hand, this builds everything and releases nothing.
-# How it works, and how to check a download: docs/release-binaries.md.
+# Merging a new version number to main releases it: the container image, the
+# igloo command for macOS and Linux, and the Python package, then a GitHub
+# release with its tag. The version is in Cargo.toml and instance/package.json.
+# Any other push to main ends after the first job. A job that failed can be run
+# again by itself.
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
+    branches: [main]
+    paths: [Cargo.toml, instance/package.json, .github/workflows/release.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
   check:
-    name: Check the version
+    name: Is there a new version?
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read # see whether the pypi environment exists
     outputs:
       version: ${{ steps.version.outputs.version }}
-      pypi: ${{ steps.pypi.outputs.exists }}
+      new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: version
-        name: The tag matches Cargo.toml
-        run: |
-          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME, but Cargo.toml says $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      # Naming an environment in a job creates it, so ask first. Until someone
-      # sets up trusted publishing and makes `pypi`, wheels are only artifacts.
-      - id: pypi
-        name: Is PyPI publishing set up?
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ] && gh api "repos/$GITHUB_REPOSITORY/environments/pypi" --silent 2>/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Not publishing to PyPI: no release tag, or no environment named pypi."
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          server=$(jq -r .version instance/package.json)
+          if [ "$version" != "$server" ]; then
+            echo "::error::Cargo.toml says $version and instance/package.json says $server"
+            exit 1
           fi
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
+          if grep -qx "refs/tags/v$version" <<<"$tags"; then new=false; else new=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=$new" | tee -a "$GITHUB_OUTPUT"
+
+  image:
+    name: Container image
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push the image
+      id-token: write # prove which workflow built it
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No QEMU: nothing in the Dockerfile runs on the target platform.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/cldixon/igloo
+          tags: |
+            type=raw,value=${{ needs.check.outputs.version }}
+            type=raw,value=latest
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # Not metadata-action's labels, which would replace the Dockerfile's own.
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ needs.check.outputs.version }}
+            REVISION=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Signed. Check with: gh attestation verify oci://ghcr.io/cldixon/igloo:<version> --repo cldixon/igloo
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cldixon/igloo
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   binaries:
     name: igloo for ${{ matrix.name }}
     needs: check
+    if: needs.check.outputs.new == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -79,7 +122,7 @@ jobs:
               runs: true,
             }
     env:
-      ARCHIVE: igloo-${{ needs.check.outputs.version }}-${{ matrix.name }}
+      ARCHIVE: igloo-${{ matrix.name }}
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,15 +131,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -qq musl-tools
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET"
-      # One at a time. Built together, cargo gives `igloo` the SQL engine of `igloo-mcp` too,
-      # which more than doubles its size.
       - run: cargo build --release --locked --target "$TARGET" -p igloo-cli
-      - run: cargo build --release --locked --target "$TARGET" -p igloo-mcp
       - if: matrix.runs
         run: '"target/$TARGET/release/igloo" --version'
       - run: |
           mkdir "$ARCHIVE"
-          cp "target/$TARGET/release/igloo" "target/$TARGET/release/igloo-mcp" README.md LICENSE "$ARCHIVE"
+          cp "target/$TARGET/release/igloo" README.md LICENSE "$ARCHIVE"
           tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -107,6 +147,7 @@ jobs:
   wheels:
     name: Python wheel for ${{ matrix.name }}
     needs: check
+    if: needs.check.outputs.new == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -135,33 +176,39 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Draft the release
-    needs: [check, binaries]
-    if: github.ref_type == 'tag'
+    name: GitHub release
+    needs: [check, image, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # create the release
+      contents: write # create the tag and the release
       id-token: write # prove to Sigstore which workflow this is
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: binaries-*
           merge-multiple: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - run: |
+          cp deploy/install.sh install.sh
           sha256sum igloo-*.tar.gz > SHA256SUMS
           cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --generate-notes igloo-*.tar.gz SHA256SUMS SHA256SUMS.sigstore.json
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Igloo $VERSION" --generate-notes \
+            igloo-*.tar.gz install.sh SHA256SUMS SHA256SUMS.sigstore.json
 
+  # Needs a trusted publisher on PyPI for this file and the environment `pypi`.
+  # Without one it fails and holds nothing else up; run it again afterwards.
   pypi:
     name: Publish to PyPI
-    needs: [check, wheels]
-    if: needs.check.outputs.pypi == 'true'
+    needs: wheels
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi

@@ -1,5 +1,5 @@
-//! Printing. Names, titles, notes, columns and cells were written by strangers, so whatever a
-//! terminal would act on is taken out before they are shown.
+//! Printing. Names, descriptions, columns and cells may have been written by strangers, so whatever
+//! a terminal would act on is taken out before they are shown.
 
 use std::io::{self, Write};
 
@@ -126,8 +126,38 @@ pub enum Align {
     Right,
 }
 
+/// Rows with a heading, cut to fit a terminal. Cells must be clean.
+pub fn grid(headings: &[(&str, Align)], rows: Vec<Vec<String>>) -> String {
+    grid_within(terminal_width(), headings, rows)
+}
+
+/// The same for a width. `None` cuts nothing.
+pub fn grid_within(
+    width: Option<usize>,
+    headings: &[(&str, Align)],
+    mut rows: Vec<Vec<String>>,
+) -> String {
+    /// The widest a cell gets on a terminal.
+    const CELL: usize = 48;
+    rows.insert(0, headings.iter().map(|(name, _)| (*name).into()).collect());
+    let aligns: Vec<_> = headings.iter().map(|(_, align)| *align).collect();
+    let Some(width) = width else {
+        return table(&aligns, &rows);
+    };
+    let last = headings.len().saturating_sub(1);
+    for row in &mut rows {
+        for cell in &mut row[..last] {
+            *cell = shorten(cell, CELL);
+        }
+    }
+    let text = table(&aligns, &rows);
+    text.lines()
+        .map(|line| shorten(line, width) + "\n")
+        .collect()
+}
+
 /// Lay out rows in columns, two spaces apart. No trailing spaces.
-pub fn table(aligns: &[Align], rows: &[Vec<String>]) -> String {
+fn table(aligns: &[Align], rows: &[Vec<String>]) -> String {
     let widths: Vec<_> = (0..aligns.len())
         .map(|at| {
             let cells = rows.iter().filter_map(|row| row.get(at));

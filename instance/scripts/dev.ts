@@ -1,73 +1,65 @@
 /**
- * The instance and its pages, both restarting as you edit:
+ * An instance to work on: a bucket of sample data on this machine, the server
+ * and its pages, both restarting as you edit.
  *
- *   bun run dev            with the IGLOO_* settings in the environment or .env
- *   bun run dev --local    with a bucket and AT Protocol accounts on this machine
- *   bun run dev --local --multi
+ *   bun run dev              password: "local password"
+ *   bun run dev --no-web     the server alone
+ *   bun run dev --fresh      nobody has set it up, and no bucket is connected
  *
- * `--local` needs what the tests need: `versitygw` and Node. Nothing it makes
- * outlives it.
- *
- * Open the address it prints (Vite's). The server thinks that is its own
+ * Needs versitygw (see packages/storage/README.md). Nothing it makes outlives
+ * it. Open the address it prints (Vite's): the server takes that for its own
  * address, and Vite passes the server's paths on to it.
  */
-import { startTestNetwork } from "@igloo/spaces/testing";
 import { startS3Server } from "@igloo/storage/testing";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sampleFiles } from "../test/sample.ts";
 
+const web = !process.argv.includes("--no-web");
+const fresh = process.argv.includes("--fresh");
 const root = join(import.meta.dir, "..");
-const address = "http://127.0.0.1:5173";
 const port = process.env.PORT ?? "8787";
-const cleanUp: (() => Promise<unknown>)[] = [];
+const address = `http://127.0.0.1:${web ? "5173" : port}`;
 
-let env: Record<string, string | undefined> = {
+const s3 = await startS3Server({ corsAllowOrigin: address });
+const bucket = await s3.createBucket("sample");
+await bucket.put(sampleFiles());
+const dataDir = await mkdtemp(join(tmpdir(), "igloo-dev-"));
+
+const env = {
   ...process.env,
   PORT: port,
   IGLOO_PUBLIC_URL: address,
-  IGLOO_SECRET: process.env.IGLOO_SECRET ?? "only for development on this machine",
-  IGLOO_DATA_DIR: process.env.IGLOO_DATA_DIR ?? join(root, ".data"),
+  IGLOO_DATA_DIR: dataDir,
+  ...(fresh
+    ? { IGLOO_SETUP_CODE: "local-setup-code" }
+    : { IGLOO_PASSWORD: "local password", ...bucket.env, IGLOO_S3_ACCESS: "write" }),
 };
+console.log(`
+  Address      ${address}
+  ${fresh ? "Setup code   local-setup-code" : "Password     local password"}
 
-if (process.argv.includes("--local")) {
-  const [network, s3, dataDir] = await Promise.all([
-    startTestNetwork(),
-    startS3Server({ corsAllowOrigin: address }),
-    mkdtemp(join(tmpdir(), "igloo-dev-")),
-  ]);
-  cleanUp.push(network.stop, s3.stop, () => rm(dataDir, { recursive: true, force: true }));
-  const multi = process.argv.includes("--multi");
-  env = {
-    ...env,
-    ...(await s3.createBucket(network.owner.did)).env,
-    IGLOO_DATA_DIR: dataDir,
-    IGLOO_SETUP_CODE: "local-setup-code",
-    IGLOO_MAIN_SITE: "",
-    IGLOO_PLC_URL: network.plcUrl,
-    IGLOO_HANDLE_RESOLVER: network.handleResolver,
-    ...(multi && {
-      IGLOO_MODE: "multi",
-      IGLOO_UPLOADS: "on",
-      IGLOO_ADMIN_DIDS: network.owner.did,
-    }),
-  };
-  console.log("\nAccounts on the local network:");
-  for (const { handle, password } of [network.owner, network.member, network.stranger]) {
-    console.log(`  ${handle}  password: ${password}`);
-  }
-  if (!multi) console.log("Setup code: local-setup-code");
-  console.log();
-}
+  To connect the sample bucket by hand:
+  AWS_ENDPOINT_URL=${s3.endpoint}
+  AWS_REGION=${s3.region}
+  AWS_S3_BUCKET=${bucket.bucket}
+  AWS_ACCESS_KEY_ID=${bucket.connection.accessKeyId}
+  AWS_SECRET_ACCESS_KEY=${bucket.connection.secretAccessKey}
+`);
 
-const stdio = ["inherit", "inherit", "inherit"] as const;
+const stdio: ["inherit", "inherit", "inherit"] = ["inherit", "inherit", "inherit"];
 const children = [
-  Bun.spawn([process.execPath, "--watch", "src/server.ts"], { cwd: root, env, stdio: [...stdio] }),
-  Bun.spawn([process.execPath, "--bun", "vite", "--port", "5173", "--strictPort"], {
-    cwd: join(root, "web"),
-    env: { ...process.env, IGLOO_DEV_SERVER: `http://127.0.0.1:${port}` },
-    stdio: [...stdio],
-  }),
+  Bun.spawn([process.execPath, "--watch", "src/server.ts"], { cwd: root, env, stdio }),
+  ...(web
+    ? [
+        Bun.spawn([process.execPath, "--bun", "vite", "--port", "5173", "--strictPort"], {
+          cwd: join(root, "web"),
+          env: { ...process.env, IGLOO_DEV_SERVER: `http://127.0.0.1:${port}` },
+          stdio,
+        }),
+      ]
+    : []),
 ];
 
 let stopping = false;
@@ -76,7 +68,7 @@ async function stop() {
   stopping = true;
   for (const child of children) child.kill();
   await Promise.all(children.map((child) => child.exited));
-  await Promise.all(cleanUp.map((end) => end()));
+  await Promise.all([s3.stop(), rm(dataDir, { recursive: true, force: true })]);
   process.exit(0);
 }
 process.on("SIGINT", stop);

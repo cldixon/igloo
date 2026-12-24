@@ -1,101 +1,104 @@
-//! A tiny AT Protocol network and object stores, all on localhost.
+//! A small instance and a bucket, on this computer. Used by the tests of the command line too.
 #![allow(dead_code)]
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
-    time::Duration,
 };
 
-use async_trait::async_trait;
 use axum::{
     body::Body,
-    http::{Request, Response, StatusCode},
-};
-pub mod instance;
-
-use igloo_core::{
-    Client, ClientBuilder, Did, FileEntry, Format, IdentityConfig, Manifest, RetryPolicy, Session,
-    hash::{Sha256, hash_reader},
-    manifest::{Column, OutboardRef, blob_key, manifest_key, manifest_ref, outboard_key},
-    record::{
-        DATASET_COLLECTION, INSTANCE_COLLECTION, ManifestRef, Record, SpaceId, VERSION_COLLECTION,
-        VersionRecord,
-    },
+    http::{Request, Response},
 };
 use serde_json::{Value, json};
+use url::Url;
 
-pub const OWNER: &str = "did:plc:ewvi7nxzyoun6zhxrhs64oiz";
-pub const READER: &str = "did:plc:readerreaderreaderreader";
-pub const HANDLE: &str = "maya.test";
-pub const READER_HANDLE: &str = "reader.test";
-pub const PASSWORD: &str = "correct horse";
+pub const TOKEN: &str = "igloo_theowner";
+/// In every signed link. Must never be shown.
+pub const SIGNATURE: &str = "topsecretsignature";
+pub const NOW: &str = "2026-12-24T05:00:00.000Z";
+pub const SHARE: &str = "igs_sharesecret";
 
-pub struct Incoming {
+#[derive(Debug, Clone)]
+pub struct Seen {
     pub method: String,
     pub path: String,
     pub query: HashMap<String, String>,
-    pub accept: String,
-    pub range: Option<(u64, u64)>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }
 
-impl Incoming {
+impl Seen {
     pub fn header(&self, name: &str) -> &str {
         self.headers.get(name).map_or("", String::as_str)
     }
     pub fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap()
+        serde_json::from_slice(&self.body).unwrap_or_default()
+    }
+    fn token(&self) -> Option<&str> {
+        self.header("authorization").strip_prefix("Bearer ")
     }
 }
 
-pub type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
-
-pub fn answer(status: u16, body: impl Into<Vec<u8>>) -> Answer {
-    (status, vec![], body.into())
+#[derive(Default)]
+pub struct Answer {
+    status: u16,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    /// Break the connection after this many bytes.
+    cut: Option<usize>,
 }
 
-pub async fn serve(handler: impl Fn(Incoming) -> Answer + Send + Sync + 'static) -> String {
+fn answer(status: u16, body: Value) -> Answer {
+    Answer {
+        status,
+        headers: vec![("content-type", "application/json".into())],
+        body: body.to_string().into(),
+        cut: None,
+    }
+}
+
+fn refuse(status: u16, code: &str, message: &str) -> Answer {
+    answer(status, json!({ "error": code, "message": message }))
+}
+
+pub async fn serve(handler: impl Fn(Seen) -> Answer + Send + Sync + 'static) -> String {
     let handler = Arc::new(handler);
     let app = axum::Router::new().fallback(move |request: Request<Body>| {
         let handler = handler.clone();
         async move {
             let (parts, body) = request.into_parts();
-            let url = reqwest_url(&parts.uri.to_string());
-            let range = parts.headers.get("range").map(|v| {
-                let (a, b) = v.to_str().unwrap()[6..].split_once('-').unwrap();
-                (a.parse().unwrap(), b.parse().unwrap())
+            let url = Url::parse("http://x").unwrap();
+            let url = url.join(&parts.uri.to_string()).unwrap();
+            let headers = parts.headers.iter().map(|(name, value)| {
+                (
+                    name.to_string(),
+                    String::from_utf8_lossy(value.as_bytes()).into(),
+                )
             });
-            let (status, headers, body) = handler(Incoming {
+            let answer = handler(Seen {
                 method: parts.method.to_string(),
-                path: url.path()[1..].to_string(),
+                path: decode(url.path()),
                 query: url.query_pairs().into_owned().collect(),
-                accept: parts
-                    .headers
-                    .get("accept")
-                    .map_or(String::new(), |v| v.to_str().unwrap().into()),
-                range,
-                headers: parts
-                    .headers
-                    .iter()
-                    .map(|(name, value)| {
-                        (
-                            name.to_string(),
-                            String::from_utf8_lossy(value.as_bytes()).into(),
-                        )
-                    })
-                    .collect(),
-                body: axum::body::to_bytes(body, 1 << 26).await.unwrap().to_vec(),
+                headers: headers.collect(),
+                body: axum::body::to_bytes(body, 1 << 28).await.unwrap().to_vec(),
             });
-            let mut response = Response::builder().status(StatusCode::from_u16(status).unwrap());
-            for (name, value) in headers {
+            let mut response = Response::builder().status(answer.status);
+            for (name, value) in answer.headers {
                 response = response.header(name, value);
             }
-            response.body(Body::from(body)).unwrap()
+            let Some(cut) = answer.cut.filter(|cut| *cut < answer.body.len()) else {
+                return response.body(Body::from(answer.body)).unwrap();
+            };
+            let start = bytes::Bytes::from(answer.body[..cut].to_vec());
+            let pieces = [Ok(start), Err(std::io::Error::other("cut"))];
+            response = response.header("content-length", answer.body.len());
+            response
+                .body(Body::from_stream(Pieces(pieces.into_iter())))
+                .unwrap()
         }
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -104,682 +107,549 @@ pub async fn serve(handler: impl Fn(Incoming) -> Answer + Send + Sync + 'static)
     url
 }
 
-fn reqwest_url(path: &str) -> url::Url {
-    url::Url::parse("http://x").unwrap().join(path).unwrap()
+/// Yields between its items, so that the first is sent before the connection breaks.
+struct Pieces(std::array::IntoIter<std::io::Result<bytes::Bytes>, 2>);
+
+impl futures::Stream for Pieces {
+    type Item = std::io::Result<bytes::Bytes>;
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        if self.0.len() == 1 {
+            let waker = cx.waker().clone();
+            let error = self.0.next();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                waker.wake();
+            });
+            self.0 = [error.unwrap(), Ok(bytes::Bytes::new())].into_iter();
+            return std::task::Poll::Pending;
+        }
+        std::task::Poll::Ready(self.0.next())
+    }
 }
 
-/// A public bucket. With `signed`, objects need a `?sig=` that is in the set.
+fn decode(path: &str) -> String {
+    // The query parser decodes, once plus signs are out of its way.
+    let query = format!("x={}", path.replace('+', "%2B"));
+    let url = Url::parse(&format!("http://x/?{query}")).unwrap();
+    url.query_pairs().next().unwrap().1.into_owned()
+}
+
 #[derive(Default)]
-pub struct Store {
-    pub objects: Mutex<HashMap<String, Vec<u8>>>,
-    pub signatures: Mutex<Option<HashSet<String>>>,
+pub struct Bucket {
+    pub url: String,
+    pub objects: Mutex<BTreeMap<String, Vec<u8>>>,
+    pub seen: Mutex<Vec<Seen>>,
     /// Answer this many requests with 503 first.
     pub hiccups: AtomicUsize,
-    pub down: AtomicBool,
-    pub no_ranges: AtomicBool,
-    pub data_requests: AtomicUsize,
-    pub bytes_sent: AtomicU64,
-    /// When objects were last written, for those that came in over HTTP. Others are old.
-    pub written: Mutex<HashMap<String, chrono::DateTime<chrono::Utc>>>,
-    /// Unfinished multipart uploads: id to parts.
-    pub uploads: Mutex<HashMap<String, BTreeMap<u32, Vec<u8>>>>,
-    /// Refuse this many PUTs with 403 first, as if their links had expired.
-    pub refuse_puts: AtomicUsize,
-    /// Accept only this many parts of multipart uploads, and answer 503 to the rest.
-    pub parts_allowed: Mutex<Option<usize>>,
-    /// The keys of accepted PUTs, with the part number for parts.
-    pub puts: Mutex<Vec<String>>,
+    /// Refuse this many requests with 403 first, as if their links had run out.
+    pub refusals: AtomicUsize,
+    /// Break this many downloads off half way.
+    pub cuts: AtomicUsize,
+    /// Parts of multipart uploads.
+    parts: Mutex<BTreeMap<(String, u32), Vec<u8>>>,
 }
 
-impl Store {
-    pub async fn start() -> (Arc<Store>, String) {
-        let store = Arc::new(Store::default());
-        let shared = store.clone();
-        (store, serve(move |request| shared.answer(request)).await)
-    }
+pub fn etag(bytes: &[u8]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    bytes.hash(&mut hash);
+    format!("\"{:x}\"", hash.finish())
+}
 
-    fn answer(&self, request: Incoming) -> Answer {
-        self.data_requests.fetch_add(1, SeqCst);
-        if self.down.load(SeqCst)
-            || self
-                .hiccups
-                .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
-                .is_ok()
-        {
-            return answer(503, "down");
-        }
-        // Whoever has the bucket's own key may do anything.
-        let is_owner = request
-            .header("authorization")
-            .starts_with("AWS4-HMAC-SHA256");
-        if let Some(signatures) = &*self.signatures.lock().unwrap()
-            && !is_owner
-            && !request
-                .query
-                .get("sig")
-                .is_some_and(|sig| signatures.contains(sig))
-        {
-            return answer(403, "<Error><Code>AccessDenied</Code></Error>");
-        }
-        if request.method == "PUT" || request.method == "POST" {
-            return self.write(request);
-        }
-        if is_owner && request.query.contains_key("list-type") {
-            return self.list(&request);
-        }
-        let objects = self.objects.lock().unwrap();
-        let Some(object) = objects.get(&request.path) else {
-            return answer(404, "");
-        };
-        let (status, headers, body) = match request.range {
-            Some((start, end)) if !self.no_ranges.load(SeqCst) => {
-                let end = (end as usize + 1).min(object.len());
-                let header = format!("bytes {start}-{}/{}", end - 1, object.len());
-                (
-                    206,
-                    vec![("content-range", header)],
-                    object[start as usize..end].to_vec(),
-                )
-            }
-            _ => (200, vec![], object.clone()),
-        };
-        let mut headers = headers;
-        headers.push(("etag", format!("\"{}\"", Sha256::of(object))));
-        headers.push(("last-modified", self.modified(&request.path).to_rfc2822()));
-        self.bytes_sent.fetch_add(body.len() as u64, SeqCst);
-        (status, headers, body)
-    }
+fn take(counter: &AtomicUsize) -> bool {
+    counter
+        .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+        .is_ok()
+}
 
-    fn modified(&self, key: &str) -> chrono::DateTime<chrono::Utc> {
-        let old = || chrono::Utc::now() - chrono::Duration::days(30);
-        self.written
-            .lock()
-            .unwrap()
-            .get(key)
-            .copied()
-            .unwrap_or_else(old)
-    }
-
-    fn list(&self, request: &Incoming) -> Answer {
-        let bucket = request.path.trim_end_matches('/');
-        let prefix = request.query.get("prefix").cloned().unwrap_or_default();
-        let objects = self.objects.lock().unwrap();
-        let mut xml = String::new();
-        for (path, data) in &*objects {
-            let Some(key) = path.strip_prefix(&format!("{bucket}/")) else {
-                continue;
-            };
-            if key.starts_with(&prefix) {
-                let time = self
-                    .modified(path)
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                xml += &format!(
-                    "<Contents><Key>{key}</Key><LastModified>{time}</LastModified>\
-                     <ETag>\"{}\"</ETag><Size>{}</Size></Contents>",
-                    Sha256::of(data),
-                    data.len()
-                );
-            }
-        }
-        answer(
-            200,
-            format!("<ListBucketResult><IsTruncated>false</IsTruncated>{xml}</ListBucketResult>"),
-        )
-    }
-
-    fn write(&self, request: Incoming) -> Answer {
-        let refuse = self
-            .refuse_puts
-            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
-        if request.method == "PUT" && refuse.is_ok() {
-            return answer(403, "<Error><Code>AccessDenied</Code></Error>");
-        }
-        let etag = |data: &[u8]| vec![("etag", format!("\"{}\"", Sha256::of(data)))];
-        let id = request.query.get("uploadId");
-        if request.method == "POST" {
-            let Some(id) = id else {
-                let id = format!("u{}", self.requests());
-                self.uploads
-                    .lock()
-                    .unwrap()
-                    .insert(id.clone(), BTreeMap::new());
-                return answer(
-                    200,
-                    format!(
-                        "<InitiateMultipartUploadResult><UploadId>{id}</UploadId></InitiateMultipartUploadResult>"
-                    ),
-                );
-            };
-            let sum = self.finish_upload(&request.path, id);
-            return answer(
-                200,
-                format!(
-                    "<CompleteMultipartUploadResult><ETag>{sum}</ETag></CompleteMultipartUploadResult>"
-                ),
-            );
-        }
-        if let Some(id) = id {
-            if let Some(allowed) = &mut *self.parts_allowed.lock().unwrap() {
-                if *allowed == 0 {
-                    return answer(503, "down");
-                }
-                *allowed -= 1;
-            }
-            let n: u32 = request.query["partNumber"].parse().unwrap();
-            let mut uploads = self.uploads.lock().unwrap();
-            let Some(parts) = uploads.get_mut(id) else {
-                return answer(404, "<Error><Code>NoSuchUpload</Code></Error>");
-            };
-            self.puts
-                .lock()
-                .unwrap()
-                .push(format!("{}#{n}", request.path));
-            let headers = etag(&request.body);
-            parts.insert(n, request.body);
-            return (200, headers, vec![]);
-        }
-        // Signed links name headers that have to come along.
-        let wanted = request.query.get("checksum");
-        if wanted.is_some_and(|sum| {
-            request.header("x-amz-checksum-sha256") != sum
-                || *sum != Sha256::of(&request.body).to_string()
-        }) {
-            return answer(400, "<Error><Code>BadDigest</Code></Error>");
-        }
-        self.puts.lock().unwrap().push(request.path.clone());
-        let headers = etag(&request.body);
-        self.written
-            .lock()
-            .unwrap()
-            .insert(request.path.clone(), chrono::Utc::now());
-        self.objects
-            .lock()
-            .unwrap()
-            .insert(request.path, request.body);
-        (200, headers, vec![])
-    }
-
-    pub fn finish_upload(&self, path: &str, id: &str) -> Sha256 {
-        let parts = self.uploads.lock().unwrap().remove(id).unwrap();
-        assert!(
-            parts.keys().copied().eq(1..=parts.len() as u32),
-            "parts are missing"
-        );
-        let data: Vec<u8> = parts.into_values().flatten().collect();
-        let sum = Sha256::of(&data);
-        self.written
-            .lock()
-            .unwrap()
-            .insert(path.into(), chrono::Utc::now());
-        self.objects.lock().unwrap().insert(path.into(), data);
-        sum
-    }
-
-    pub fn has(&self, key: &str) -> bool {
-        self.objects.lock().unwrap().contains_key(key)
-    }
-
-    pub fn puts(&self) -> Vec<String> {
-        std::mem::take(&mut self.puts.lock().unwrap())
-    }
-
-    pub fn put(&self, key: &str, bytes: &[u8]) {
+impl Bucket {
+    pub fn put(&self, key: &str, bytes: impl Into<Vec<u8>>) {
         self.objects
             .lock()
             .unwrap()
             .insert(key.into(), bytes.into());
     }
-
-    pub fn flip(&self, key: &str, at: usize) {
-        self.objects.lock().unwrap().get_mut(key).unwrap()[at] ^= 1;
+    pub fn get(&self, key: &str) -> Option<Vec<u8>> {
+        self.objects.lock().unwrap().get(key).cloned()
     }
-
     pub fn requests(&self) -> usize {
-        self.data_requests.load(SeqCst)
+        self.seen.lock().unwrap().len()
     }
-}
-
-/// PLC directory and PDS in one server.
-#[derive(Default)]
-pub struct Network {
-    /// `collection/rkey` to value.
-    pub records: Mutex<HashMap<String, Value>>,
-    pub claimed_handle: Mutex<String>,
-    /// How many tokens were made. Only the newest access token of the reader works.
-    pub issued: AtomicUsize,
-    pub delegations: AtomicUsize,
-}
-
-impl Network {
-    pub async fn start() -> (Arc<Network>, String) {
-        let network = Arc::new(Network::default());
-        *network.claimed_handle.lock().unwrap() = HANDLE.into();
-        let shared = network.clone();
-        let origin = Arc::new(Mutex::new(String::new()));
-        let own = origin.clone();
-        let url = serve(move |request| shared.answer(request, &own.lock().unwrap())).await;
-        *origin.lock().unwrap() = url.clone();
-        (network, url)
+    pub fn forget_requests(&self) {
+        self.seen.lock().unwrap().clear();
     }
 
-    fn answer(&self, request: Incoming, origin: &str) -> Answer {
-        let json = |value: Value| answer(200, value.to_string());
-        let query = |name: &str| request.query.get(name).cloned().unwrap_or_default();
-        match request.path.as_str() {
-            OWNER => json(json!({
-                "id": OWNER,
-                "alsoKnownAs": [format!("at://{}", self.claimed_handle.lock().unwrap())],
-                "service": [{ "id": "#atproto_pds", "type": "AtprotoPersonalDataServer",
-                              "serviceEndpoint": origin }],
-            })),
-            READER => json(json!({
-                "id": READER,
-                "alsoKnownAs": [format!("at://{READER_HANDLE}")],
-                "service": [{ "id": "#atproto_pds", "type": "AtprotoPersonalDataServer",
-                              "serviceEndpoint": origin }],
-            })),
-            "xrpc/com.atproto.identity.resolveHandle" if query("handle") == HANDLE => {
-                json(json!({ "did": OWNER }))
-            }
-            "xrpc/com.atproto.identity.resolveHandle" if query("handle") == READER_HANDLE => {
-                json(json!({ "did": READER }))
-            }
-            // The reader's account.
-            "xrpc/com.atproto.server.createSession" => {
-                let body = request.json();
-                let is_app = body["password"] == "app-app-app";
-                if body["identifier"] != READER || (body["password"] != PASSWORD && !is_app) {
-                    return answer(
-                        401,
-                        r#"{"error":"AuthenticationRequired","message":"Invalid identifier or password"}"#,
-                    );
-                }
-                json(self.tokens(is_app))
-            }
-            "xrpc/com.atproto.server.refreshSession" => {
-                if request.header("authorization") != "Bearer refresh" {
-                    return answer(401, r#"{"error":"ExpiredToken","message":"no"}"#);
-                }
-                json(self.tokens(false))
-            }
-            "xrpc/com.atproto.server.deleteSession" => answer(200, ""),
-            "xrpc/com.atproto.space.getDelegationToken" => {
-                let newest = format!(".{}", self.issued.load(SeqCst));
-                if !request.header("authorization").ends_with(&newest) {
-                    return answer(
-                        400,
-                        r#"{"error":"ExpiredToken","message":"Token has expired"}"#,
-                    );
-                }
-                let n = self.delegations.fetch_add(1, SeqCst);
-                let space = query("space");
-                json(json!({ "token": format!("{READER}#{n} for {space}") }))
-            }
-            "xrpc/com.atproto.repo.getRecord" if query("repo") == OWNER => {
-                let key = format!("{}/{}", query("collection"), query("rkey"));
-                match self.records.lock().unwrap().get(&key) {
-                    Some(value) => json(json!({
-                        "uri": format!("at://{OWNER}/{key}"), "cid": "bafy", "value": value
-                    })),
-                    None => answer(400, r#"{"error":"RecordNotFound","message":"no"}"#),
-                }
-            }
-            // One record per page, to exercise the cursor.
-            "xrpc/com.atproto.repo.listRecords" => {
-                let records = self.records.lock().unwrap();
-                let prefix = format!("{}/", query("collection"));
-                let mut keys: Vec<_> = records.keys().filter(|k| k.starts_with(&prefix)).collect();
-                keys.sort();
-                let at: usize = query("cursor").parse().unwrap_or(0);
-                let page: Vec<_> = keys
-                    .get(at)
-                    .map(|k| json!({ "uri": format!("at://{OWNER}/{k}"), "value": records[*k] }))
-                    .into_iter()
-                    .collect();
-                let mut body = json!({ "records": page });
-                if at + 1 < keys.len() {
-                    body["cursor"] = (at + 1).to_string().into();
-                }
-                json(body)
-            }
-            _ => answer(404, r#"{"error":"NotFound"}"#),
-        }
-    }
-
-    fn tokens(&self, is_app: bool) -> Value {
-        let n = self.issued.fetch_add(1, SeqCst) + 1;
-        // {"scope":"com.atproto.access"} and {"scope":"com.atproto.appPass"}.
-        let claims = if is_app {
-            "eyJzY29wZSI6ImNvbS5hdHByb3RvLmFwcFBhc3MifQ"
-        } else {
-            "eyJzY29wZSI6ImNvbS5hdHByb3RvLmFjY2VzcyJ9"
+    fn answer(&self, request: Seen) -> Answer {
+        self.seen.lock().unwrap().push(request.clone());
+        let xml = |status, code: &str| Answer {
+            status,
+            body: format!("<Error><Code>{code}</Code><X>{SIGNATURE}</X></Error>").into(),
+            ..Default::default()
         };
-        json!({ "did": READER, "accessJwt": format!("x.{claims}.{n}"), "refreshJwt": "refresh" })
-    }
-
-    pub fn put_record(&self, collection: &str, rkey: &str, value: Value) {
-        self.records
-            .lock()
-            .unwrap()
-            .insert(format!("{collection}/{rkey}"), value);
-    }
-}
-
-pub fn entry(path: &str, data: &[u8]) -> FileEntry {
-    let hashes = hash_reader(data, data.len() as u64).unwrap();
-    FileEntry {
-        path: path.into(),
-        key: blob_key(&hashes.sha256),
-        size: hashes.size,
-        sha256: hashes.sha256,
-        blake3: Some(hashes.blake3),
-        outboard: (!hashes.outboard.is_empty()).then(|| OutboardRef {
-            key: outboard_key(&hashes.blake3),
-            size: hashes.outboard.len() as u64,
-        }),
-        format: Format::from_path(path),
-        rows: None,
-        schema: None,
-    }
-}
-
-pub fn column(name: &str, column_type: &str) -> Column {
-    Column {
-        name: name.into(),
-        column_type: column_type.into(),
-    }
-}
-
-/// A version as its publisher would make it.
-pub struct Version {
-    pub manifest: Manifest,
-    pub bytes: Vec<u8>,
-    pub reference: ManifestRef,
-    pub record: VersionRecord,
-    pub data: Vec<Vec<u8>>,
-}
-
-impl Version {
-    pub fn new(number: u64, files: Vec<(FileEntry, Vec<u8>)>) -> Self {
-        let (entries, data): (Vec<_>, Vec<_>) = files.into_iter().unzip();
-        let manifest = Manifest {
-            igloo: 1,
-            owner: OWNER.parse().unwrap(),
-            dataset: "usbr".parse().unwrap(),
-            version: number,
-            created_at: "2026-12-23T18:12:00Z".parse().unwrap(),
-            files: entries,
-        };
-        let bytes = manifest.to_bytes().unwrap();
-        let reference = manifest_ref(&bytes);
-        let record = VersionRecord::for_manifest(&manifest, reference, Some("note".into()));
-        record.validate().unwrap();
-        Self {
-            manifest,
-            bytes,
-            reference,
-            record,
-            data,
+        if !request.header("authorization").is_empty() {
+            return xml(400, "TokenSentToTheBucket");
         }
-    }
-
-    pub fn upload(&self, store: &Store, root: &str) {
-        store.put(
-            &format!("{root}{}", manifest_key(&self.reference.sha256)),
-            &self.bytes,
-        );
-        for (file, data) in self.manifest.files.iter().zip(&self.data) {
-            store.put(&format!("{root}{}", file.key), data);
-            if let Some(outboard) = &file.outboard {
-                let hashes = hash_reader(&data[..], data.len() as u64).unwrap();
-                store.put(&format!("{root}{}", outboard.key), &hashes.outboard);
-            }
-        }
-    }
-
-    pub fn dataset_record(&self, locations: Value) -> Value {
-        json!({
-            "$type": DATASET_COLLECTION, "name": "usbr", "locations": locations,
-            "latest": { "version": self.record.version, "manifest": self.reference,
-                        "createdAt": "2026-12-23T18:12:00Z" },
-            "createdAt": "2026-10-02T18:12:00Z",
-        })
-    }
-
-    pub fn publish(&self, network: &Network, locations: Value) {
-        let rkey = self.record.rkey();
-        network.put_record(VERSION_COLLECTION, &rkey, json!(self.record));
-        network.put_record(DATASET_COLLECTION, "usbr", self.dataset_record(locations));
-    }
-}
-
-/// Everything a test needs: a network, two public locations and a cache directory.
-pub struct World {
-    pub network: Arc<Network>,
-    pub network_url: String,
-    pub first: Arc<Store>,
-    pub second: Arc<Store>,
-    pub locations: Value,
-    pub dir: tempfile::TempDir,
-}
-
-impl World {
-    pub async fn new() -> Self {
-        let (network, network_url) = Network::start().await;
-        let (first, first_url) = Store::start().await;
-        let (second, second_url) = Store::start().await;
-        // One root with a path and a trailing slash, one bare.
-        let locations = json!([
-            { "type": "https", "url": format!("{first_url}/my%20data/") },
-            { "type": "https", "url": second_url },
-        ]);
-        let dir = tempfile::tempdir().unwrap();
-        Self {
-            network,
-            network_url,
-            first,
-            second,
-            locations,
-            dir,
-        }
-    }
-
-    pub fn publish(&self, version: &Version) {
-        version.upload(&self.first, "my%20data/");
-        version.upload(&self.second, "");
-        version.publish(&self.network, self.locations.clone());
-    }
-
-    pub fn builder(&self) -> ClientBuilder {
-        Client::builder()
-            .identity(IdentityConfig {
-                plc_url: self.network_url.clone(),
-                doh_url: "http://127.0.0.1:1/".into(),
-                handle_resolver: Some(self.network_url.clone()),
-            })
-            .allow_loopback(true)
-            .cache_dir(self.dir.path().join("cache"))
-            .retry(RetryPolicy {
-                attempts: 3,
-                base_delay: Duration::from_millis(5),
-            })
-    }
-
-    pub fn client(&self) -> Client {
-        self.builder().build().unwrap()
-    }
-
-    pub fn requests(&self) -> usize {
-        self.first.requests() + self.second.requests()
-    }
-}
-
-/// An instance's gate for one dataset, handing out links into a signed store.
-pub struct Gate {
-    pub url: String,
-    pub store: Arc<Store>,
-    pub used_tokens: Mutex<HashSet<String>>,
-    pub members: Mutex<HashSet<String>>,
-    pub private: bool,
-    pub link_seconds: AtomicU64,
-    pub asked: AtomicUsize,
-    /// The most files answered for "*".
-    pub most_files: AtomicUsize,
-}
-
-impl Gate {
-    pub async fn start(private: bool, version: Arc<Version>) -> Arc<Gate> {
-        let (store, store_url) = Store::start().await;
-        *store.signatures.lock().unwrap() = Some(HashSet::new());
-        version.upload(&store, "");
-        let gate = Arc::new(Mutex::new(None::<Arc<Gate>>));
-        let own = gate.clone();
-        let url = serve(move |request| {
-            let gate = own.lock().unwrap().clone().unwrap();
-            gate.answer(request, &version, &store_url)
-        })
-        .await;
-        let built = Arc::new(Gate {
-            url,
-            store,
-            used_tokens: Default::default(),
-            members: Mutex::new([READER.to_string()].into()),
-            private,
-            link_seconds: AtomicU64::new(300),
-            asked: Default::default(),
-            most_files: AtomicUsize::new(10_000),
-        });
-        *gate.lock().unwrap() = Some(built.clone());
-        built
-    }
-
-    fn answer(&self, request: Incoming, version: &Version, store_url: &str) -> Answer {
-        let refused = || answer(404, r#"{"error":"NotFound"}"#);
-        let count = self.asked.fetch_add(1, SeqCst);
-        if request.path != "igloo/v1/links" || request.method != "POST" {
-            return refused();
-        }
-        let body: Value = serde_json::from_slice(&request.body).unwrap();
-        if self.private {
-            // Tokens are `<did>#<n> for <space>` and work once.
-            let token = body["delegationToken"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            let (who, space) = token.split_once(" for ").unwrap_or_default();
-            let who = who.split('#').next().unwrap();
-            let expected = format!("at:space/{OWNER}/{DATASET_COLLECTION}/usbr");
-            if !self.used_tokens.lock().unwrap().insert(token.clone())
-                || space != expected
-                || !self.members.lock().unwrap().contains(who)
-            {
-                return refused();
-            }
-        }
-        let asked = body["manifest"].as_str();
-        if body["owner"] != OWNER
-            || body["dataset"] != "usbr"
-            || asked.is_some_and(|m| m != version.reference.sha256.to_string())
-            || body["version"]
-                .as_u64()
-                .is_some_and(|n| n != version.record.version)
+        if request.query.get("X-Amz-Signature").map(String::as_str) != Some(SIGNATURE)
+            || take(&self.refusals)
         {
-            return refused();
+            return xml(403, "AccessDenied");
         }
-        let signature = format!("s{count}");
-        self.store
-            .signatures
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .insert(signature.clone());
-        let link = |key: &str| format!("{store_url}/{key}?sig={signature}");
-        let all = body["files"] == "*";
-        let most = if all {
-            self.most_files.load(SeqCst)
-        } else {
-            usize::MAX
-        };
-        let files: Vec<_> = version
-            .manifest
-            .files
-            .iter()
-            .filter(|f| all || body["files"].as_array().unwrap().contains(&json!(f.path)))
-            .take(most)
-            .map(|f| {
-                let mut file = json!({ "path": f.path, "sha256": f.sha256, "size": f.size,
-                                       "url": link(&f.key) });
-                if let (Some(outboard), Some(true)) = (&f.outboard, body["outboards"].as_bool()) {
-                    file["outboardUrl"] = link(&outboard.key).into();
+        if take(&self.hiccups) {
+            return xml(503, "SlowDown");
+        }
+        let key = request.path[1..].to_owned();
+        if request.method == "PUT" {
+            assert!(request.header("transfer-encoding").is_empty());
+            let tag = etag(&request.body);
+            match request.query.get("partNumber") {
+                Some(n) => {
+                    let part = (key, n.parse().unwrap());
+                    self.parts.lock().unwrap().insert(part, request.body);
                 }
-                file
-            })
-            .collect();
-        let seconds = self.link_seconds.load(SeqCst) as i64;
-        let expires = chrono::Utc::now() + chrono::Duration::seconds(seconds);
-        let locations = json!([{ "type": "gate", "url": self.url }]);
-        let mut body = json!({
-            "expiresAt": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "dataset": version.dataset_record(locations),
-            "version": version.record,
-            "manifest": { "sha256": version.reference.sha256, "size": version.reference.size,
-                          "url": link(&manifest_key(&version.reference.sha256)) },
-            "files": files,
-        });
-        if all && version.manifest.files.len() > most {
-            body["truncated"] = true.into();
+                None => self.put(&key, request.body),
+            }
+            return Answer {
+                status: 200,
+                headers: vec![("etag", tag)],
+                ..Default::default()
+            };
         }
-        answer(200, body.to_string())
+        match self.get(&key) {
+            Some(bytes) => self.send(bytes, &request),
+            None => xml(404, "NoSuchKey"),
+        }
     }
 
-    pub fn publish_instance(&self, network: &Network) {
-        let host = self.url.strip_prefix("http://").unwrap();
-        network.put_record(
-            INSTANCE_COLLECTION,
-            host,
-            json!({ "$type": INSTANCE_COLLECTION, "url": self.url, "name": "Maya's data",
-                    "createdAt": "2026-12-23T18:12:00Z" }),
+    fn send(&self, bytes: Vec<u8>, request: &Seen) -> Answer {
+        let tag = etag(&bytes);
+        let size = bytes.len();
+        let if_range = request.header("if-range");
+        let range = request.header("range").strip_prefix("bytes=");
+        let range = range.filter(|_| if_range.is_empty() || if_range == tag);
+        let mut headers = vec![("etag", tag)];
+        let (status, body) = match range {
+            None => (200, bytes),
+            Some(range) => {
+                let (from, to) = range.split_once('-').unwrap();
+                let from: usize = from.parse().unwrap();
+                let to = to.parse().map_or(size, |to: usize| (to + 1).min(size));
+                headers.push(("content-range", format!("bytes {from}-{}/{size}", to - 1)));
+                (206, bytes[from..to].to_vec())
+            }
+        };
+        let cut = (body.len() > 1 && take(&self.cuts)).then_some(body.len() / 2);
+        Answer {
+            status,
+            headers,
+            body,
+            cut,
+        }
+    }
+}
+
+pub struct Instance {
+    pub url: String,
+    pub bucket: Arc<Bucket>,
+    /// By slug. The files are the bucket's, below `<slug>/`.
+    pub datasets: Mutex<BTreeMap<String, Value>>,
+    pub seen: Mutex<Vec<Seen>>,
+    /// Send the bytes instead of a link.
+    pub stream: AtomicBool,
+    pub writable: AtomicBool,
+    pub part_size: AtomicUsize,
+    pub scope: Mutex<String>,
+    pub page_size: AtomicUsize,
+    /// What polling for a sign-in answers, in order. The last one stays.
+    pub device: Mutex<Vec<(u16, Value)>>,
+    /// What bucket checks answer, in order. The last one stays.
+    pub checks: Mutex<Vec<Value>>,
+    pub buckets: Mutex<Vec<Value>>,
+    pub shares: Mutex<Vec<Value>>,
+    /// Send file requests on to here.
+    pub redirect: Mutex<Option<String>>,
+}
+
+pub fn fixture(name: &str) -> Value {
+    let path = format!(
+        "{}/../../spec/fixtures/api/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+impl Instance {
+    /// With the public dataset `flows` and the private one `drafts`.
+    pub async fn start() -> Arc<Self> {
+        let bucket = Arc::new_cyclic(|_| Bucket::default());
+        let shared = bucket.clone();
+        let bucket_url = serve(move |request| shared.answer(request)).await;
+        bucket.put("flows/2026/may.csv", "site,flow\na,1.5\nb,2\n");
+        bucket.put("flows/2026/june.csv", "site,flow\na,3\nc,\n");
+        bucket.put("flows/notes.txt", "Measured by hand.\n");
+        bucket.put("drafts/a b/zip codes.csv", "zip,n\n01234,1\n");
+
+        let cell = Arc::new(std::sync::OnceLock::<Arc<Self>>::new());
+        let shared = cell.clone();
+        let url = serve(move |request| shared.get().unwrap().answer(request)).await;
+        let instance = Arc::new(Self {
+            url,
+            bucket,
+            datasets: Mutex::default(),
+            seen: Mutex::default(),
+            stream: AtomicBool::default(),
+            writable: AtomicBool::new(true),
+            part_size: AtomicUsize::new(0),
+            scope: Mutex::new("admin".into()),
+            page_size: AtomicUsize::new(1000),
+            device: Mutex::new(vec![(
+                200,
+                json!({ "token": TOKEN, "info": fixture("instance.token") }),
+            )]),
+            checks: Mutex::new(vec![fixture("check.pass")]),
+            buckets: Mutex::new(vec![]),
+            shares: Mutex::new(vec![]),
+            redirect: Mutex::new(Some(bucket_url)),
+        });
+        instance.add(
+            "flows",
+            true,
+            json!({ "title": "River flows", "tags": ["water"] }),
         );
+        instance.add("drafts", false, json!({}));
+        assert!(cell.set(instance.clone()).is_ok());
+        instance
     }
-}
 
-/// A signed-in reader whose PDS hands out numbered tokens.
-pub struct FakeSession {
-    did: Did,
-    issued: AtomicUsize,
-}
-
-impl FakeSession {
-    pub fn new(did: &str) -> Arc<Self> {
-        Arc::new(Self {
-            did: did.parse().unwrap(),
-            issued: AtomicUsize::new(0),
-        })
+    pub fn add(&self, slug: &str, public: bool, more: Value) {
+        let mut dataset = json!({
+            "slug": slug, "tags": [], "public": public, "createdAt": NOW, "updatedAt": NOW,
+        });
+        let more = more.as_object().unwrap().clone();
+        dataset.as_object_mut().unwrap().extend(more);
+        self.datasets.lock().unwrap().insert(slug.into(), dataset);
     }
-}
 
-#[async_trait]
-impl Session for FakeSession {
-    fn did(&self) -> &Did {
-        &self.did
+    /// `127.0.0.1:1234`.
+    pub fn host(&self) -> &str {
+        self.url.strip_prefix("http://").unwrap()
     }
-    async fn delegation_token(&self, space: &SpaceId) -> igloo_core::Result<String> {
-        Ok(format!(
-            "{}#{} for {space}",
-            self.did,
-            self.issued.fetch_add(1, SeqCst)
-        ))
+
+    pub fn requests(&self, method: &str) -> Vec<Seen> {
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .filter(|r| r.method == method)
+            .cloned()
+            .collect()
     }
-}
 
-/// The documented fixture formula, see `spec/fixtures/hashing/README.md`.
-pub fn sample(size: u64) -> Vec<u8> {
-    (0..size)
-        .map(|i| (i * 31 + (i >> 8) * 17 + (i >> 16) * 101) as u8)
-        .collect()
-}
+    fn answer(&self, request: Seen) -> Answer {
+        self.seen.lock().unwrap().push(request.clone());
+        match request.token() {
+            Some(TOKEN) | None => {}
+            Some(_) => return refuse(401, "InvalidToken", "This token isn't valid."),
+        }
+        let path: Vec<_> = request.path[1..].split('/').collect();
+        match &*path {
+            ["api", "v1", rest @ ..] => self.api(&request, rest),
+            ["s", SHARE, rest @ ..] => self.file(&request, "drafts", &rest.join("/")),
+            [slug, rest @ ..] if self.readable(&request, slug) => {
+                self.file(&request, slug, &rest.join("/"))
+            }
+            _ => refuse(404, "NotFound", "There is nothing here."),
+        }
+    }
 
-pub fn sha256(data: &[u8]) -> Sha256 {
-    Sha256::of(data)
+    fn readable(&self, request: &Seen, slug: &str) -> bool {
+        let datasets = self.datasets.lock().unwrap();
+        let dataset = datasets.get(slug);
+        dataset.is_some_and(|d| d["public"] == true || request.token().is_some())
+    }
+
+    fn file(&self, request: &Seen, slug: &str, path: &str) -> Answer {
+        let key = format!("{slug}/{path}");
+        let Some(bytes) = self.bucket.get(&key) else {
+            return refuse(404, "NotFound", "There is no such file.");
+        };
+        if self.stream.load(SeqCst) {
+            return self.bucket.send(bytes, request);
+        }
+        let to = self.redirect.lock().unwrap().clone().unwrap();
+        let mut to = Url::parse(&to).unwrap();
+        to.path_segments_mut().unwrap().extend(key.split('/'));
+        to.set_query(Some(&format!("X-Amz-Signature={SIGNATURE}")));
+        Answer {
+            status: 302,
+            headers: vec![("location", to.into())],
+            ..Default::default()
+        }
+    }
+
+    fn files(&self, slug: &str) -> Vec<Value> {
+        let objects = self.bucket.objects.lock().unwrap();
+        let start = format!("{slug}/");
+        let files = objects.iter().filter_map(|(key, bytes)| {
+            let path = key.strip_prefix(&start)?;
+            let plain = path.trim_end_matches(".gz");
+            let mut file = json!({
+                "path": path, "size": bytes.len(), "etag": etag(bytes), "lastModified": NOW,
+            });
+            let known = ["parquet", "csv", "tsv", "json", "jsonl", "arrow"];
+            if let Some(format) = known.iter().find(|f| plain.ends_with(&format!(".{f}"))) {
+                file["format"] = json!(format);
+            }
+            Some(file)
+        });
+        files.collect()
+    }
+
+    fn list(&self, request: &Seen, slug: &str) -> Answer {
+        let mut files = self.files(slug);
+        let mut answer_body = json!({});
+        if let Some(folder) = request.query.get("folder") {
+            let mut folders: Vec<String> = vec![];
+            files.retain(|file| {
+                let Some(rest) = file["path"].as_str().unwrap().strip_prefix(&**folder) else {
+                    return false;
+                };
+                if let Some((sub, _)) = rest.split_once('/') {
+                    folders.push(format!("{folder}{sub}/"));
+                    return false;
+                }
+                true
+            });
+            folders.dedup();
+            answer_body["folders"] = json!(folders);
+        }
+        let from: usize = request
+            .query
+            .get("cursor")
+            .map_or(0, |c| c.parse().unwrap());
+        let size = self.page_size.load(SeqCst);
+        if files.len() > from + size {
+            answer_body["cursor"] = json!((from + size).to_string());
+        }
+        answer_body["files"] = files.into_iter().skip(from).take(size).collect();
+        answer(200, answer_body)
+    }
+
+    fn dataset(&self, request: &Seen, slug: &str, rest: &[&str]) -> Answer {
+        let method = &*request.method;
+        match (method, rest) {
+            ("GET", []) => {
+                let mut dataset = self.datasets.lock().unwrap()[slug].clone();
+                if let Some(readme) = self.bucket.get(&format!("{slug}/README.md")) {
+                    dataset["readme"] = json!(String::from_utf8(readme).unwrap());
+                    dataset["readmeFrom"] = json!("bucket");
+                }
+                answer(200, dataset)
+            }
+            ("GET", ["files"]) => self.list(request, slug),
+            ("GET", ["preview"]) => {
+                let path = &request.query["path"];
+                let Some(bytes) = self.bucket.get(&format!("{slug}/{path}")) else {
+                    return refuse(404, "NotFound", "There is no such file.");
+                };
+                if !path.ends_with(".csv") {
+                    return refuse(422, "NotATable", "This file isn't a table.");
+                }
+                let text = String::from_utf8(bytes).unwrap();
+                let mut lines = text.lines().map(|line| line.split(',').collect::<Vec<_>>());
+                let columns = lines.next().unwrap().into_iter();
+                let columns = columns.map(|name| json!({ "name": name, "type": "VARCHAR" }));
+                let rows: usize = request.query["rows"].parse().unwrap();
+                answer(
+                    200,
+                    json!({ "path": path, "format": "csv", "sampled": true,
+                            "columns": columns.collect::<Vec<_>>(),
+                            "rows": lines.take(rows).collect::<Vec<_>>() }),
+                )
+            }
+            ("PATCH", []) => {
+                let mut datasets = self.datasets.lock().unwrap();
+                let mut dataset = datasets.remove(slug).unwrap();
+                for (name, value) in request.json().as_object().unwrap() {
+                    if value.is_null() {
+                        dataset.as_object_mut().unwrap().remove(name);
+                    } else {
+                        dataset[name] = value.clone();
+                    }
+                }
+                let slug = dataset["slug"].as_str().unwrap().to_owned();
+                datasets.insert(slug, dataset.clone());
+                answer(200, dataset)
+            }
+            ("DELETE", []) => {
+                self.datasets.lock().unwrap().remove(slug);
+                answer(200, json!({}))
+            }
+            ("GET", ["shares"]) => answer(200, json!({ "shares": *self.shares.lock().unwrap() })),
+            ("POST", ["shares"]) => {
+                let new = request.json();
+                let mut share = json!({ "id": "sh_1", "createdAt": NOW, "expiresAt": NOW });
+                for key in ["name", "path"] {
+                    if !new[key].is_null() {
+                        share[key] = new[key].clone();
+                    }
+                }
+                self.shares.lock().unwrap().push(share.clone());
+                answer(
+                    201,
+                    json!({ "share": share, "url": format!("{}/s/{SHARE}", self.url) }),
+                )
+            }
+            ("POST", ["uploads"]) => self.uploads(request, slug),
+            ("POST", ["uploads", "complete"]) => {
+                let done = request.json();
+                let key = format!("{slug}/{}", done["path"].as_str().unwrap());
+                let mut whole = vec![];
+                for part in done["parts"].as_array().unwrap() {
+                    let n = part["n"].as_u64().unwrap() as u32;
+                    let part_bytes = self.bucket.parts.lock().unwrap()[&(key.clone(), n)].clone();
+                    assert_eq!(part["etag"], etag(&part_bytes));
+                    whole.extend(part_bytes);
+                }
+                self.bucket.put(&key, whole);
+                answer(200, json!({}))
+            }
+            _ => refuse(404, "NotFound", "There is no such route."),
+        }
+    }
+
+    fn uploads(&self, request: &Seen, slug: &str) -> Answer {
+        if !self.writable.load(SeqCst) {
+            return refuse(409, "ReadOnly", "This bucket is connected read-only.");
+        }
+        let wanted = request.json();
+        let part_size = self.part_size.load(SeqCst);
+        let mut uploads = vec![];
+        for file in wanted["files"].as_array().unwrap() {
+            let path = file["path"].as_str().unwrap();
+            let key = format!("{slug}/{path}");
+            if self.bucket.get(&key).is_some() && wanted["overwrite"] != true {
+                return refuse(409, "FileExists", &format!("{path} exists already."));
+            }
+            let mut url = Url::parse(self.redirect.lock().unwrap().as_ref().unwrap()).unwrap();
+            url.path_segments_mut().unwrap().extend(key.split('/'));
+            url.set_query(Some(&format!("X-Amz-Signature={SIGNATURE}")));
+            let size = file["size"].as_u64().unwrap() as usize;
+            uploads.push(if part_size > 0 && size > part_size {
+                let parts = (1..=size.div_ceil(part_size))
+                    .map(|n| json!({ "n": n, "url": format!("{url}&partNumber={n}") }));
+                json!({ "path": path, "multipart": {
+                    "id": "up", "partSize": part_size, "parts": parts.collect::<Vec<_>>() } })
+            } else {
+                json!({ "path": path, "url": url.as_str() })
+            });
+        }
+        answer(200, json!({ "uploads": uploads, "expiresAt": NOW }))
+    }
+
+    fn api(&self, request: &Seen, path: &[&str]) -> Answer {
+        let next = |answers: &Mutex<Vec<Value>>| {
+            let mut answers = answers.lock().unwrap();
+            if answers.len() > 1 {
+                answers.remove(0)
+            } else {
+                answers[0].clone()
+            }
+        };
+        let method = &*request.method;
+        match (method, path) {
+            ("GET", []) => {
+                let you = match request.token() {
+                    Some(_) => json!({ "kind": "token", "name": "test", "datasets": ["*"],
+                                       "scope": *self.scope.lock().unwrap() }),
+                    None => json!({ "kind": "anyone" }),
+                };
+                answer(
+                    200,
+                    json!({ "igloo": 1, "version": "0.3.0", "name": "Test", "you": you }),
+                )
+            }
+            ("POST", ["auth", "device"]) => answer(
+                200,
+                json!({ "deviceCode": "dev_secret", "userCode": "WXYZ-2345", "expiresIn": 600,
+                        "interval": 0, "url": format!("{}/connect?code=WXYZ-2345", self.url) }),
+            ),
+            ("POST", ["auth", "device", "token"]) => {
+                assert_eq!(request.json()["deviceCode"], "dev_secret");
+                let mut answers = self.device.lock().unwrap();
+                let (status, body) = if answers.len() > 1 {
+                    answers.remove(0)
+                } else {
+                    answers[0].clone()
+                };
+                answer(status, body)
+            }
+            ("GET", ["datasets"]) => {
+                let q = request.query.get("q").map_or("", String::as_str);
+                let datasets = self.datasets.lock().unwrap();
+                let found = datasets.iter().filter(|(slug, dataset)| {
+                    slug.contains(q) && (dataset["public"] == true || request.token().is_some())
+                });
+                let found: Vec<_> = found.map(|(_, dataset)| dataset).collect();
+                answer(200, json!({ "datasets": found }))
+            }
+            (_, ["shares", SHARE, rest @ ..]) if method == "GET" => {
+                self.dataset(request, "drafts", rest)
+            }
+            (_, ["datasets", slug, rest @ ..]) => {
+                if !self.readable(request, slug) {
+                    return refuse(404, "NotFound", "There is no such dataset.");
+                }
+                if method != "GET" && request.token().is_none() {
+                    return refuse(401, "SignInNeeded", "Sign in to do this.");
+                }
+                self.dataset(request, slug, rest)
+            }
+            _ if request.token().is_none() => refuse(401, "SignInNeeded", "Sign in to do this."),
+            ("POST", ["datasets"]) => {
+                let new = request.json();
+                let slug = new["slug"].as_str().unwrap();
+                if self.datasets.lock().unwrap().contains_key(slug) {
+                    return refuse(409, "NameTaken", "There is a dataset with this name.");
+                }
+                self.add(slug, new["public"] == true, new.clone());
+                answer(201, self.datasets.lock().unwrap()[slug].clone())
+            }
+            ("DELETE", ["shares", id]) => {
+                self.shares
+                    .lock()
+                    .unwrap()
+                    .retain(|share| share["id"] != *id);
+                answer(200, json!({}))
+            }
+            ("GET", ["buckets"]) => {
+                answer(200, json!({ "buckets": *self.buckets.lock().unwrap() }))
+            }
+            ("POST", ["buckets", "check"] | ["buckets", _, "check"]) => {
+                answer(200, next(&self.checks))
+            }
+            ("POST", ["buckets"]) => {
+                let new = request.json();
+                let mut saved = fixture("buckets")["buckets"][0].clone();
+                for key in ["name", "provider", "endpoint", "region", "bucket"] {
+                    saved[key] = new[key].clone();
+                }
+                self.buckets.lock().unwrap().push(saved.clone());
+                answer(201, saved)
+            }
+            ("DELETE", ["buckets", _]) => {
+                if request.query.get("datasets").map(String::as_str) != Some("forget") {
+                    return refuse(409, "InUse", "2 datasets use this bucket.");
+                }
+                answer(200, json!({}))
+            }
+            ("GET", ["buckets", _, "objects"]) => answer(
+                200,
+                json!({
+                "folders": fixture("objects")["folders"], "files": fixture("objects")["files"] }),
+            ),
+            ("GET", ["buckets", _, "suggestions"]) => answer(200, fixture("suggestions")),
+            _ => refuse(404, "NotFound", "There is no such route."),
+        }
+    }
 }

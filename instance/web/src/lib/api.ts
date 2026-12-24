@@ -1,41 +1,36 @@
-/** The console API: instance/docs/console-api.md. */
+/** The server's API, /api/v1 (docs/spec.md, section 4), as functions. */
 import { invalidate } from "$app/navigation";
 import type {
-  Account,
-  BucketObject,
-  Column,
+  ApiErrorBody,
+  AuthState,
+  Bucket,
+  BucketObjects,
+  CheckResult,
+  ConnectionInput,
+  CreateBucket,
+  CreateDataset,
+  CreatedShare,
+  CreatedToken,
   Dataset,
   DatasetDetail,
-  DatasetMeta,
-  DraftFile,
-  GateLogEntry,
-  InstanceDetail,
-  InstanceProfile,
-  Member,
-  Published,
-  PublicDataset,
-  RebuildResult,
-  SelfTestResult,
-  Status,
-  Terms,
+  DevicePending,
+  FileList,
+  InstanceInfo,
+  Preview,
+  Scope,
+  Share,
+  Suggestions,
   Token,
-  TokenAction,
-  UpdateCheck,
-  UploadInstruction,
-  Version,
-} from "@igloo/shared";
-import type { ManifestFile } from "@igloo/lexicon";
+  UpdateDataset,
+  UploadsResponse,
+  UploadTarget,
+} from "@igloo/api";
 import { ApiError } from "./errors.ts";
 
-export { ApiError, explain } from "./errors.ts";
+type Fetch = typeof fetch;
 
-export async function request<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-  fetcher: typeof fetch = fetch,
-): Promise<T> {
-  const res = await fetcher(path, {
+async function request<T>(method: string, path: string, body?: unknown, fetcher: Fetch = fetch) {
+  const res = await fetcher(`/api/v1${path}`, {
     method,
     ...(body !== undefined && {
       headers: { "content-type": "application/json" },
@@ -44,123 +39,122 @@ export async function request<T>(
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    // The session ended: ask who is signed in again, which shows the sign-in form.
-    if (res.status === 401) void invalidate("igloo:session");
-    throw new ApiError(
-      res.status,
-      {
-        // A proxy in front of the instance can say this too, in its own words.
-        error: res.status === 429 ? "RateLimited" : "Failed",
-        message: `The server answered ${res.status}`,
-        ...data,
-      },
-      Number(res.headers.get("retry-after")) || undefined,
-    );
+    const error: ApiErrorBody = data?.message
+      ? data
+      : { error: "Failed", message: `The server answered ${res.status}.` };
+    // The session ended. Asking again who is signed in leads to the sign-in page.
+    if (error.error === "SignInNeeded") void invalidate("igloo:session");
+    throw new ApiError(res.status, error);
   }
   return data as T;
 }
-
-const get = <T>(path: string) => request<T>("GET", path);
+const get = <T>(path: string, fetcher?: Fetch) => request<T>("GET", path, undefined, fetcher);
 const post = <T>(path: string, body: unknown = {}) => request<T>("POST", path, body);
+const patch = (path: string, body: unknown) => request<unknown>("PATCH", path, body);
+const del = (path: string) => request<unknown>("DELETE", path);
+
 const enc = encodeURIComponent;
-const at = (slug: string, rest = "") => `/api/datasets/${enc(slug)}${rest}`;
-
-// --- For anyone ---
-
-export const getStatus = (fetcher?: typeof fetch) =>
-  request<Status>("GET", "/api/status", undefined, fetcher);
-export const login = (handle: string, setupCode?: string) =>
-  post<{ url: string }>("/api/auth/login", { handle, setupCode });
-export const logout = (everywhere = false) =>
-  post(`/api/auth/logout${everywhere ? "?everywhere=1" : ""}`);
-export const listPublicDatasets = () => get<{ datasets: PublicDataset[] }>("/api/public/datasets");
-
-export const getTerms = () => get<Terms>("/api/terms");
-
-// --- The instance ---
-
-export const getInstance = () => get<InstanceDetail>("/api/instance");
-export const saveProfile = (profile: { name?: string; description?: string }) =>
-  request<{ profile: InstanceProfile }>("PUT", "/api/instance", profile);
-export const selfTest = () => post<SelfTestResult>("/api/instance/self-test");
-export const checkUpdate = () => get<UpdateCheck>("/api/instance/update");
-export const rebuild = () => post<RebuildResult>("/api/instance/rebuild");
-/** `version` is the one that was on the screen. */
-export const acceptTerms = (version: string) =>
-  post<{ acceptedAt: string; version: string }>("/api/account/terms", { accept: true, version });
-export const gateLog = (query: { dataset?: string; cursor?: string }) => {
-  const params = new URLSearchParams(Object.entries(query).filter(([, v]) => v));
-  return get<{ entries: GateLogEntry[]; cursor?: string }>(`/api/gate-log?${params}`);
+const query = (values: Record<string, string | number | undefined>) => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  return params.size ? `?${params}` : "";
 };
+
+// --- The instance and signing in ---
+
+export const getInstance = (fetcher?: Fetch) => get<InstanceInfo>("", fetcher);
+export const saveInstance = (change: { name?: string; description?: string | null }) =>
+  patch("", change);
+export const getAuth = (fetcher?: Fetch) => get<AuthState>("/auth", fetcher);
+export const setUp = (code: string, password: string) => post("/auth/setup", { code, password });
+export const login = (password: string) => post("/auth/login", { password });
+export const logout = () => post("/auth/logout");
+export const changePassword = (current: string, password: string) =>
+  post("/auth/password", { current, password });
+export const getDevice = (code: string) => get<DevicePending>(`/auth/device${query({ code })}`);
+export const answerDevice = (code: string, allow: boolean, scope?: Scope) =>
+  post("/auth/device/answer", { code, allow, scope });
+
+// --- Reading a dataset, by its name or through a share link ---
+
+/** Where a dataset's API answers and where its pages and files are. */
+export type Place = { api: string; path: string };
+export const datasetPlace = (slug: string): Place => ({
+  api: `/datasets/${enc(slug)}`,
+  path: `/${enc(slug)}`,
+});
+export const sharePlace = (share: string): Place => ({
+  api: `/shares/${enc(share)}`,
+  path: `/s/${enc(share)}`,
+});
+
+export const getDetail = (at: Place, fetcher?: Fetch) => get<DatasetDetail>(at.api, fetcher);
+export const listFiles = (
+  at: Place,
+  options: { folder?: string; cursor?: string; limit?: number } = {},
+) => get<FileList>(`${at.api}/files${query(options)}`);
+export const getPreview = (at: Place, path: string, rows = 20) =>
+  get<Preview>(`${at.api}/preview${query({ path, rows })}`);
 
 // --- Datasets ---
 
-export type MetaChange = { [K in keyof DatasetMeta]?: DatasetMeta[K] | null };
-
-export const listDatasets = () => get<{ datasets: Dataset[] }>("/api/datasets");
-export const createDataset = (request: { slug: string; private: boolean; title?: string }) =>
-  post<DatasetDetail>("/api/datasets", request);
-export const getDataset = (slug: string) => get<DatasetDetail>(at(slug));
-export const changeDataset = (slug: string, change: MetaChange & { private?: boolean }) =>
-  request<DatasetDetail>("PATCH", at(slug), change);
-export const changeLocations = (
-  slug: string,
-  change: { add?: { type: "https" | "gate"; url: string }[]; remove?: string[] },
-) => post<DatasetDetail>(at(slug, "/locations"), change);
-export const deleteDataset = (slug: string) => request("DELETE", at(slug));
-export const getVersion = (slug: string, version: number) =>
-  get<{ version: Version; files: ManifestFile[] }>(at(slug, `/versions/${version}`));
-export const publish = (slug: string, body: { private?: boolean; note?: string }) =>
-  post<Published>(at(slug, "/publish"), body);
-export const unpublish = (slug: string) => post<DatasetDetail>(at(slug, "/unpublish"));
-export const aiDraft = (slug: string) =>
-  post<{ draft: { description: string; tags: string[]; readme: string } }>(at(slug, "/ai-draft"));
-
-// --- The next version ---
-
-export const startDraft = (slug: string, from: "latest" | "empty") =>
-  post<DatasetDetail>(at(slug, "/draft"), { from });
-export const discardDraft = (slug: string) => request<DatasetDetail>("DELETE", at(slug, "/draft"));
+export const listDatasets = () => get<{ datasets: Dataset[] }>("/datasets");
+export const createDataset = (dataset: CreateDataset) => post("/datasets", dataset);
+export const updateDataset = (slug: string, change: UpdateDataset) =>
+  patch(`/datasets/${enc(slug)}`, change);
+export const forgetDataset = (slug: string) => del(`/datasets/${enc(slug)}`);
+export const refreshDataset = (slug: string) => post(`/datasets/${enc(slug)}/refresh`);
 export const requestUploads = (
   slug: string,
-  files: { path: string; size: number; sha256?: string }[],
-) => post<{ uploads: UploadInstruction[] }>(at(slug, "/draft/uploads"), { files });
-export const completeUpload = (slug: string, id: string, parts?: { n: number; etag: string }[]) =>
-  post<{ file: DraftFile }>(at(slug, `/draft/uploads/${enc(id)}/complete`), { parts });
-export const listBucket = (prefix: string, cursor?: string) =>
-  get<{ objects: BucketObject[]; cursor?: string }>(
-    `/api/bucket?${new URLSearchParams({ prefix, ...(cursor && { cursor }) })}`,
-  );
-export const registerFiles = (slug: string, from: { prefix: string } | { keys: string[] }) =>
-  post<{ files: DraftFile[] }>(at(slug, "/draft/register"), from);
-export const editFile = (
+  files: { path: string; size: number }[],
+  overwrite: boolean,
+) => post<UploadsResponse>(`/datasets/${enc(slug)}/uploads`, { files, overwrite });
+export const completeUpload = (
   slug: string,
-  id: string,
-  change: { path?: string; profile?: { format?: string; rows?: number; schema?: Column[] } },
-) => request<{ file: DraftFile }>("PATCH", at(slug, `/draft/files/${enc(id)}`), change);
-export const removeFile = (slug: string, id: string) =>
-  request("DELETE", at(slug, `/draft/files/${enc(id)}`));
-export const fileLink = (slug: string, id: string) =>
-  get<{ url: string; expiresAt: string }>(at(slug, `/draft/files/${enc(id)}/link`));
+  target: UploadTarget,
+  parts: { n: number; etag: string }[],
+) =>
+  post(`/datasets/${enc(slug)}/uploads/complete`, {
+    path: target.path,
+    id: target.multipart!.id,
+    parts,
+  });
 
-// --- Members, tokens, accounts ---
+export const listShares = (slug: string) =>
+  get<{ shares: Share[] }>(`/datasets/${enc(slug)}/shares`);
+export const createShare = (slug: string, share: { name?: string; path?: string; days: number }) =>
+  post<CreatedShare>(`/datasets/${enc(slug)}/shares`, share);
+export const revokeShare = (id: string) => del(`/shares/${enc(id)}`);
 
-export type Members = { members: Member[]; limits: { linkSeconds: number; recordSeconds: number } };
-export const getMembers = (slug: string) => get<Members>(at(slug, "/members"));
-export const changeMembers = (slug: string, change: { add?: string[]; remove?: string[] }) =>
-  post<Members>(at(slug, "/members"), change);
+// --- Buckets ---
 
-export const listTokens = () => get<{ tokens: Token[] }>("/api/tokens");
+export const listBuckets = () => get<{ buckets: Bucket[] }>("/buckets");
+export const checkConnection = (connection: ConnectionInput) =>
+  post<CheckResult>("/buckets/check", connection);
+export const createBucket = (bucket: CreateBucket) => post("/buckets", bucket);
+export const updateBucket = (
+  name: string,
+  change: Partial<
+    Pick<Bucket, "name" | "access" | "delivery"> & { accessKeyId: string; secretAccessKey: string }
+  >,
+) => patch(`/buckets/${enc(name)}`, change);
+export const checkBucket = (name: string) => post<CheckResult>(`/buckets/${enc(name)}/check`);
+export const forgetBucket = (name: string, datasets: boolean) =>
+  del(`/buckets/${enc(name)}${datasets ? "?datasets=forget" : ""}`);
+export const browseBucket = (name: string, options: { folder?: string; cursor?: string }) =>
+  get<BucketObjects>(`/buckets/${enc(name)}/objects${query(options)}`);
+export const suggestFolders = (name: string) =>
+  get<Suggestions>(`/buckets/${enc(name)}/suggestions`);
+
+// --- Tokens ---
+
+export const listTokens = () => get<{ tokens: Token[] }>("/tokens");
 export const createToken = (token: {
   name: string;
+  scope: Scope;
   datasets: string[];
-  actions: TokenAction[];
   expiresAt?: string;
-}) => post<{ secret: string; token: Token }>("/api/tokens", token);
-export const revokeToken = (id: string) => request("DELETE", `/api/tokens/${enc(id)}`);
-
-export const listAccounts = () => get<{ accounts: Account[] }>("/api/admin/accounts");
-export const hideAccount = (did: string, hidden: boolean) =>
-  request<{ account: Account }>("PATCH", `/api/admin/accounts/${enc(did)}`, { hidden });
-export const deleteAccountFiles = (did: string) =>
-  request<{ deleted: number; account: Account }>("DELETE", `/api/admin/accounts/${enc(did)}/files`);
+}) => post<CreatedToken>("/tokens", token);
+export const revokeToken = (id: string) => del(`/tokens/${enc(id)}`);

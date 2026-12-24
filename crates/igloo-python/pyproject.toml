@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "igloo-data"
-description = "Load datasets by name from people's own storage, verified, as Arrow tables"
+description = "Load datasets from an Igloo instance, a layer over your own object storage, as Arrow tables"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -37,6 +37,7 @@ include = [{ path = "python/igloo/py.typed", format = ["sdist", "wheel"] }]
 testpaths = ["tests"]
 
 [tool.ruff]
+src = ["python"]
 line-length = 100
 
 [tool.ruff.lint]

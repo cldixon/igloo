@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import _igloo
-from ._igloo import IglooError
 
 if TYPE_CHECKING:
     import duckdb
@@ -16,39 +15,37 @@ if TYPE_CHECKING:
     import polars
     import pyarrow
 
-_PINNED = b"igloo.pinned"
-
 
 class File(NamedTuple):
-    """One file of a dataset, as its publisher described it."""
+    """One file of a dataset."""
 
     path: str
     size: int
-    sha256: str
     format: str | None
-    rows: int | None
-    schema: list[tuple[str, str]] | None
-    """Column names and their DuckDB types."""
+    """parquet, csv, tsv, json, jsonl or arrow, from the file's name."""
+    last_modified: str | None
+    url: str
+    """Its lasting address. Private files need an ``authorization: Bearer <token>`` header."""
 
 
-class Problem(NamedTuple):
-    """A location that failed. What was read came from another one."""
+class DatasetSummary(NamedTuple):
+    """A dataset in a list. See :func:`igloo.datasets`."""
 
-    location: str
-    what: str
-    """A file's path, or ``manifest``."""
-    kind: str
-    """``corrupt``, ``missing`` or ``unavailable``."""
-    message: str
-
-    def __str__(self) -> str:
-        return f"{self.location} ({self.what}): {self.message}"
+    name: str
+    """Its full name, to pass to :func:`igloo.load`."""
+    title: str | None
+    description: str | None
+    public: bool
+    files: int | None
+    """None until the instance has counted them. ``bytes`` too."""
+    bytes: int | None
 
 
 class Dataset:
-    """One version of a dataset. Get one from :func:`igloo.dataset`.
+    """A dataset's description and files, as they were when it was opened.
 
-    Libraries that read Arrow streams, such as Polars and DuckDB, accept it as a table.
+    Get one from :func:`igloo.dataset`. Libraries that read Arrow streams, such as Polars and
+    DuckDB, accept it as a table.
     """
 
     def __init__(self, native: _igloo.Dataset) -> None:
@@ -56,13 +53,8 @@ class Dataset:
 
     @property
     def name(self) -> str:
-        """``owner/dataset``."""
+        """The full name, such as ``data.example.com/flows``."""
         return self._native.name
-
-    @property
-    def pinned(self) -> str:
-        """The name that will always mean exactly these bytes. Cite this one."""
-        return self._native.pinned
 
     @property
     def title(self) -> str | None:
@@ -86,65 +78,48 @@ class Dataset:
         return self._native.readme
 
     @property
-    def version(self) -> int:
-        return self._native.version
-
-    @property
-    def private(self) -> bool:
-        return self._native.private
+    def public(self) -> bool:
+        """Whether anyone can read it."""
+        return self._native.public
 
     @property
     def files(self) -> list[File]:
-        """The files, sorted by path."""
         return [File(*file) for file in self._native.files()]
 
-    @property
-    def problems(self) -> list[Problem]:
-        """Locations that failed or served wrong bytes so far, even if reading worked."""
-        return [Problem(*problem) for problem in self._native.problems()]
-
     def __repr__(self) -> str:
-        return f"<igloo.Dataset {self.name} version {self.version}, {len(self.files)} file(s)>"
+        return f"<igloo.Dataset {self.name}, {len(self.files)} file(s)>"
 
     def scan(
         self,
-        path: str | Sequence[str] | None = None,
+        files: str | Sequence[str] | None = None,
         *,
         columns: Sequence[str] | None = None,
         limit: int | None = None,
     ) -> Reader:
-        """Read a file batch by batch, or several, or by default every table in the dataset.
+        """Read batch by batch, for data that does not fit in memory.
 
-        Files are read one after the other and must have the same columns.
+        ``files`` is a path, a folder ending in ``/``, a pattern such as ``2026/*.parquet``, or a
+        list of these. By default it is every file that is a table: Parquet, CSV, TSV, JSON Lines
+        and Arrow files. They are read one after the other and must have the same columns.
         """
-        if path is None:
-            paths = self._native.tables()
-            if not paths:
-                raise IglooError(f"{self.name} has no files that can be read as a table")
-        else:
-            paths = [path] if isinstance(path, str) else list(path)
-            if not paths:
-                raise ValueError("no files were chosen")
         if isinstance(columns, str):
             raise TypeError("columns must be a list of names")
         chosen = None if columns is None else list(columns)
-        return Reader(self._native.scan(paths, chosen, limit))
+        return Reader(self._native.scan(_patterns(files), chosen, limit))
 
     def to_arrow(
         self,
-        path: str | Sequence[str] | None = None,
+        files: str | Sequence[str] | None = None,
         *,
         columns: Sequence[str] | None = None,
         limit: int | None = None,
     ) -> pyarrow.Table:
         """Read into a pyarrow Table. Which files: see :meth:`scan`."""
-        table = self.scan(path, columns=columns, limit=limit).read_all()
-        metadata = {**(table.schema.metadata or {}), _PINNED: self.pinned.encode()}
-        return table.replace_schema_metadata(metadata)
+        return self.scan(files, columns=columns, limit=limit).read_all()
 
     def to_polars(
         self,
-        path: str | Sequence[str] | None = None,
+        files: str | Sequence[str] | None = None,
         *,
         columns: Sequence[str] | None = None,
         limit: int | None = None,
@@ -152,24 +127,24 @@ class Dataset:
         """Read into a Polars DataFrame. Which files: see :meth:`scan`."""
         import polars
 
-        return polars.DataFrame(self.scan(path, columns=columns, limit=limit)._collect())
+        return polars.DataFrame(self.scan(files, columns=columns, limit=limit)._collect())
 
     def to_pandas(
         self,
-        path: str | Sequence[str] | None = None,
+        files: str | Sequence[str] | None = None,
         *,
         columns: Sequence[str] | None = None,
         limit: int | None = None,
     ) -> pandas.DataFrame:
         """Read into a pandas DataFrame. Which files: see :meth:`scan`."""
-        return self.to_arrow(path, columns=columns, limit=limit).to_pandas()
+        return self.to_arrow(files, columns=columns, limit=limit).to_pandas()
 
     def to_duckdb(
         self,
         con: duckdb.DuckDBPyConnection | None = None,
         *,
         view: str | None = None,
-        path: str | Sequence[str] | None = None,
+        files: str | Sequence[str] | None = None,
         columns: Sequence[str] | None = None,
         limit: int | None = None,
     ) -> duckdb.DuckDBPyRelation:
@@ -187,33 +162,37 @@ class Dataset:
             view = re.sub(r"\W", "_", self.name.rpartition("/")[2])
             if view[0].isdigit():
                 view = f"_{view}"
-        con.register(view, self.scan(path, columns=columns, limit=limit)._collect())
+        con.register(view, self.scan(files, columns=columns, limit=limit)._collect())
         return con.table(view)
 
     def open(self, path: str) -> io.BufferedReader:
-        """Open a file for reading, like ``open(path, "rb")``. Every byte returned is verified.
-
-        Only the parts that are read are downloaded, if the publisher made that possible.
-        """
+        """Open a file for reading, like ``open(path, "rb")``. Only what is read is fetched."""
         return io.BufferedReader(_RawFile(self._native.open(path), path), 256 * 1024)
 
     def download(
         self, dir: str | os.PathLike[str], files: str | Sequence[str] | None = None
     ) -> list[Path]:
-        """Download the files to a folder, below which they keep their paths.
+        """Download files to a folder, below which they keep their paths. Returns where they are.
 
-        Files already there with the right contents are kept, so calling this again continues an
-        interrupted download. Returns where the files are.
+        ``files`` is as for :meth:`scan`. Files that are there already are skipped, and broken off
+        downloads go on where they were.
         """
-        if files is not None:
-            files = [files] if isinstance(files, str) else list(files)
-        return [Path(path) for path in self._native.download(dir, files)]
+        return [Path(path) for path in self._native.download(dir, _patterns(files))]
 
     def __arrow_c_stream__(self, requested_schema: object = None) -> object:
         return self.scan().__arrow_c_stream__(requested_schema)
 
     def __arrow_c_schema__(self) -> object:
         return self.scan().__arrow_c_schema__()
+
+
+def _patterns(files: str | Sequence[str] | None) -> list[str] | None:
+    if files is None:
+        return None
+    chosen = [files] if isinstance(files, str) else list(files)
+    if not chosen:
+        raise ValueError("no files were chosen")
+    return chosen
 
 
 class Reader:

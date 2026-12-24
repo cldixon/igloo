@@ -1,282 +1,165 @@
 //! The one error type of this crate.
 
-use crate::name::{Did, Handle};
+use std::time::Duration;
 
 /// Shorthand for results of this crate.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Why a location did not provide something. Kept per dataset, so tools can report locations that
-/// are down or serve corrupt bytes even when a read succeeded from another one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocationProblem {
-    /// The location's URL, as written in the record.
-    pub location: String,
-    /// What was being fetched: a file path, or `manifest`.
-    pub what: String,
-    pub kind: ProblemKind,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ProblemKind {
-    /// The location served bytes that do not match their hash.
-    Corrupt,
-    /// The location does not have the object, or refused it.
-    Missing,
-    /// The location could not be reached or answered with an error.
-    Unavailable,
-}
-
-impl std::fmt::Display for LocationProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({}): {}", self.location, self.what, self.message)
-    }
-}
-
 /// Everything that can go wrong. Messages are written for people; match on the variant in code.
 ///
-/// Messages never contain a signed link's signature or a token: URLs lose their query string.
+/// Messages name a server only by its host: a signed link, a share link and a token never appear.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    #[error("invalid name {input:?}: {reason}")]
-    InvalidName { input: String, reason: String },
+    /// A name, address or path that cannot be one.
+    #[error("{0}")]
+    InvalidName(String),
 
-    #[error("invalid hash {0:?}: expected 64 lowercase hex characters")]
-    InvalidHash(String),
-
-    #[error("invalid time {0:?}: expected RFC 3339 with an offset")]
-    InvalidTime(String),
-
-    #[error("invalid {collection} record: {reason}")]
-    InvalidRecord {
-        collection: &'static str,
-        reason: String,
+    /// An instance said no, in its own words.
+    #[error("{message}")]
+    Api {
+        host: String,
+        status: u16,
+        /// Such as `NotFound` or `ReadOnly`.
+        code: String,
+        message: String,
+        hint: Option<String>,
+        /// What a bucket check found, with `CheckFailed`.
+        check: Option<Box<crate::api::CheckResult>>,
     },
 
-    #[error("invalid manifest: {0}")]
-    InvalidManifest(String),
+    #[error(
+        "{host} is getting too many requests from here; try again {}",
+        .retry_after.map_or("in a minute".into(), |wait| format!("in {} s", wait.as_secs().max(1)))
+    )]
+    RateLimited {
+        host: String,
+        retry_after: Option<Duration>,
+    },
 
-    #[error("invalid URL {url:?}: {reason}")]
-    InvalidUrl { url: String, reason: String },
+    #[error("could not reach {host}: {message}")]
+    Network { host: String, message: String },
 
-    #[error("invalid range {start}..{end} for a file of {size} bytes")]
-    InvalidRange { start: u64, end: u64, size: u64 },
+    #[error("unexpected answer from {host}: {reason}")]
+    UnexpectedAnswer { host: String, reason: String },
 
-    #[error("could not resolve the handle {0}")]
-    HandleNotFound(Handle),
+    /// The bucket refused a signed link.
+    #[error("the bucket at {host} answered {status}{}", .code.as_ref().map(|c| format!(" {c}")).unwrap_or_default())]
+    Bucket {
+        host: String,
+        status: u16,
+        code: Option<String>,
+    },
 
-    /// The DID document does not list the handle, so the handle's claim is one-sided.
-    #[error("{handle} points to {did}, but that account does not claim the handle")]
-    HandleMismatch { handle: Handle, did: Did },
-
-    #[error("no DID document found for {0}")]
-    DidNotFound(Did),
-
-    #[error("the DID document of {0} has no usable PDS endpoint")]
-    NoPds(Did),
-
-    /// Deliberately the same for a dataset that is missing and one the reader may not see.
-    #[error("{0}: not found, or you do not have access")]
-    NotFound(String),
-
-    #[error("{0} has no published version yet")]
-    NoVersions(String),
-
-    #[error("{name} has no version {version}")]
-    VersionNotFound { name: String, version: u64 },
+    /// There is no usable sign-in, or no instance to use.
+    #[error("{0}")]
+    SignIn(String),
 
     #[error("the dataset has no file {0:?}")]
     FileNotFound(String),
 
-    #[error("{url} answered {status}{}", .message.as_ref().map(|m| format!(": {m}")).unwrap_or_default())]
-    Http {
-        url: String,
-        status: u16,
-        message: Option<String>,
-    },
-
-    /// Too many requests (429). `retry_after` is how long the service asks to wait.
-    #[error(
-        "{url} is getting too many requests from here; try again {}",
-        .retry_after.map_or("in a minute".into(), |wait| format!("in {} s", wait.as_secs().max(1)))
-    )]
-    RateLimited {
-        url: String,
-        retry_after: Option<std::time::Duration>,
-    },
-
-    #[error("could not reach {url}: {message}")]
-    Network { url: String, message: String },
-
-    #[error("unexpected answer from {url}: {reason}")]
-    InvalidResponse { url: String, reason: String },
-
-    #[error("{url} does not support range requests")]
-    RangeUnsupported { url: String },
-
-    /// Bytes did not match the hash they were supposed to have.
-    #[error("{what} failed verification: {reason}")]
-    Verification { what: String, reason: String },
-
-    /// Part of a large file was asked for and there is no way to verify just that part.
-    #[error(
-        "{path} is {size} bytes and has no partial-read data, so part of it cannot be verified \
-         without fetching all of it (limit {limit} bytes); raise the limit, download the file, or \
-         read it unverified"
-    )]
-    PartialReadUnavailable { path: String, size: u64, limit: u64 },
-
-    #[error("no location could provide {what}: {}", list_problems(.problems))]
-    AllLocationsFailed {
-        what: String,
-        problems: Vec<LocationProblem>,
-    },
-
-    /// The instance or PDS does not accept the token or session (401).
-    #[error("{url} did not accept the sign-in: {message}")]
-    Unauthorized { url: String, message: String },
-
-    /// The token is good but does not allow this (403).
-    #[error("{url} refused: {message}")]
-    Forbidden { url: String, message: String },
-
-    /// The instance's bucket key can only read, so files must already be in the bucket.
-    #[error(
-        "the instance's bucket is read-only, so it takes no uploads; put the files in the bucket \
-         yourself and publish them in place (igloo publish s3://bucket/prefix)"
-    )]
-    ReadOnly,
-
-    /// The instance does not take uploads from this account.
-    #[error("the instance has uploads turned off: {0}")]
-    UploadsOff(String),
-
-    /// Another version was published meanwhile.
-    #[error("another version was published meanwhile; the next version is {expected}")]
-    VersionConflict { expected: u64 },
-
-    /// The bucket has other bytes where an upload would go, and nothing is ever overwritten.
-    #[error(
-        "the instance's bucket already has a different file where this one would go, and igloo \
-         never overwrites one, so nothing was published; if an earlier upload broke off, delete \
-         that object from the bucket and publish again ({0})"
-    )]
-    KeyTaken(String),
-
-    /// Any other refusal of an instance's tool API.
-    #[error("{url} answered {status} {code}: {message}")]
-    Instance {
-        url: String,
-        status: u16,
-        code: String,
-        message: String,
-    },
-
-    /// There is no usable sign-in for what was asked.
-    #[error("{0}")]
-    SignIn(String),
+    #[error("{0} changed while it was being read; try again")]
+    Changed(String),
 
     /// Several files were to be read as one table, and are not alike.
-    #[cfg(feature = "arrow")]
-    #[error(
-        "the files do not have the same columns ({path:?} differs from {first:?}), so they cannot \
-         be read as one table"
-    )]
+    #[error("{path} does not have the same columns as {first}, so they are not one table")]
     DifferentColumns { first: String, path: String },
 
     #[error("{0}")]
     Unsupported(String),
 
+    /// SQL that cannot run, or failed.
+    #[error("{0}")]
+    Sql(String),
+
+    #[error("{path}: {error}")]
+    File { path: String, error: std::io::Error },
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    #[cfg(feature = "arrow")]
     #[error(transparent)]
     Arrow(#[from] arrow_schema::ArrowError),
 
-    #[cfg(feature = "arrow")]
     #[error(transparent)]
     Parquet(#[from] parquet::errors::ParquetError),
 }
 
-fn list_problems(problems: &[LocationProblem]) -> String {
-    if problems.is_empty() {
-        return "the dataset lists no usable location".into();
-    }
-    problems
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
 impl Error {
-    pub(crate) fn verification(what: impl Into<String>, reason: impl Into<String>) -> Self {
-        Self::Verification {
-            what: what.into(),
-            reason: reason.into(),
+    /// What to do about it, if something is known.
+    pub fn hint(&self) -> Option<&str> {
+        match self {
+            Self::Api { hint, .. } => hint.as_deref(),
+            _ => None,
         }
     }
 
-    /// The error of this crate that is at the bottom of this one. Table readers wrap the errors of
-    /// the files they read, so match on this rather than on the error itself.
-    pub fn root(&self) -> &Self {
-        let mut found = self;
-        let mut next: Option<&(dyn std::error::Error + 'static)> = Some(self);
-        while let Some(error) = next {
-            let ours = error.downcast_ref::<Self>();
-            found = ours.unwrap_or(found);
-            // `source` of these skips the wrapped error itself when it has no source of its own.
-            next = match ours {
-                #[cfg(feature = "arrow")]
-                Some(Self::Parquet(inner)) => Some(inner),
-                #[cfg(feature = "arrow")]
-                Some(Self::Arrow(inner)) => Some(inner),
-                _ => error.source(),
-            };
+    /// The instance's code for the error, such as `NotFound`.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Api { code, .. } => Some(code),
+            _ => None,
         }
-        found
+    }
+
+    /// The error of this crate at the bottom of this one. Table readers wrap the errors of the
+    /// files they read.
+    pub fn root(&self) -> &Self {
+        find(self).unwrap_or(self)
     }
 
     /// Worth trying the same request again after a pause.
-    pub fn is_transient(&self) -> bool {
+    pub(crate) fn is_transient(&self) -> bool {
         match self {
-            Self::Network { .. } | Self::RateLimited { .. } => true,
-            Self::Http { status, .. } | Self::Instance { status, .. } => {
+            Self::Network { .. } => true,
+            Self::Api { status, .. } | Self::Bucket { status, .. } => {
                 matches!(status, 408 | 425 | 500 | 502 | 503 | 504)
             }
             _ => false,
         }
     }
 
-    pub(crate) fn problem_kind(&self) -> ProblemKind {
-        match self {
-            Self::Verification { .. } | Self::InvalidManifest(_) => ProblemKind::Corrupt,
-            Self::NotFound(_)
-            | Self::Http {
-                status: 403 | 404 | 410,
-                ..
-            } => ProblemKind::Missing,
-            _ => ProblemKind::Unavailable,
+    pub(crate) fn file(path: &std::path::Path, error: std::io::Error) -> Self {
+        Self::File {
+            path: path.display().to_string(),
+            error,
         }
     }
 }
 
-#[cfg(all(test, feature = "arrow"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_the_error_inside_table_errors() {
-        let cause = || Box::new(Error::FileNotFound("a".into()));
-        for wrapped in [
-            Error::Parquet(parquet::errors::ParquetError::External(cause())),
-            Error::Arrow(arrow_schema::ArrowError::ExternalError(cause())),
-        ] {
-            assert!(matches!(wrapped.root(), Error::FileNotFound(_)));
-        }
-        let plain = Error::Arrow(arrow_schema::ArrowError::DivideByZero);
-        assert!(matches!(plain.root(), Error::Arrow(_)));
+/// The deepest error of this crate among an error and its causes.
+pub(crate) fn find<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a Error> {
+    use arrow_schema::ArrowError;
+    use datafusion::error::DataFusionError;
+    use parquet::errors::ParquetError;
+    let mut found = None;
+    let mut next = Some(error);
+    while let Some(error) = next {
+        let ours = error.downcast_ref::<Error>();
+        found = ours.or(found);
+        // `source` of a transparent error skips the wrapped one, and some boxed errors are wrapped
+        // in an Arc or have no source, so look inside the known ones.
+        next = match ours {
+            Some(Error::Parquet(inner)) => Some(inner),
+            Some(Error::Arrow(inner)) => Some(inner),
+            _ => match (
+                error.downcast_ref::<DataFusionError>(),
+                error.downcast_ref::<ParquetError>(),
+                error.downcast_ref::<ArrowError>(),
+                error.downcast_ref::<object_store::Error>(),
+            ) {
+                (Some(DataFusionError::External(inner)), ..) => Some(&**inner),
+                (Some(DataFusionError::Shared(inner)), ..) => Some(&**inner),
+                (Some(DataFusionError::ParquetError(inner)), ..) => Some(&**inner),
+                (Some(DataFusionError::ArrowError(inner, _)), ..) => Some(&**inner),
+                (Some(DataFusionError::ObjectStore(inner)), ..) => Some(&**inner),
+                (Some(DataFusionError::Context(_, inner)), ..) => Some(&**inner),
+                (_, Some(ParquetError::External(inner)), ..) => Some(&**inner),
+                (_, _, Some(ArrowError::ExternalError(inner)), _) => Some(&**inner),
+                (_, _, _, Some(object_store::Error::Generic { source, .. })) => Some(&**source),
+                _ => error.source(),
+            },
+        };
     }
+    found
 }

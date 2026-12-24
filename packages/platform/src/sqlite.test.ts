@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { migratedDb, type Migration } from "./migrate.ts";
+import { migrate, type Migration } from "./migrate.ts";
 import { openDatabase, type SqliteDatabase } from "./sqlite.ts";
 import { createTestDb, createTestFileDb } from "./testing.ts";
 
@@ -20,7 +20,7 @@ describe("statements", () => {
   let dispose: () => Promise<void>;
   beforeEach(async () => {
     ({ db, dispose } = await createTestDb());
-    await migratedDb(MIGRATIONS)(db);
+    await migrate(db, MIGRATIONS);
   });
   afterEach(() => dispose());
 
@@ -129,14 +129,14 @@ describe("a database file", () => {
 
   test("survives close and reopen; migrations run once", async () => {
     const { db, reopen } = files;
-    await migratedDb(MIGRATIONS)(db);
+    await migrate(db, MIGRATIONS);
     await db.prepare("INSERT INTO items (name) VALUES ('kept')").run();
     const applied = await db.prepare("SELECT * FROM _migrations").all();
     db.close();
 
     const again = reopen();
     // A new getter, as in a new process: it must find nothing to do.
-    await migratedDb(MIGRATIONS)(again);
+    await migrate(again, MIGRATIONS);
     expect((await again.prepare("SELECT * FROM _migrations").all()).results).toEqual(
       applied.results,
     );
@@ -151,7 +151,7 @@ describe("a database file", () => {
 
   test("backup makes a readable copy while the source stays in use", async () => {
     const { db, dir, reopen } = files;
-    await migratedDb(MIGRATIONS)(db);
+    await migrate(db, MIGRATIONS);
     const insert = db.prepare("INSERT INTO items (name) VALUES (?)");
     await insert.bind("before").run();
     const second = reopen();
@@ -182,9 +182,9 @@ describe("a database file", () => {
     const { path, db } = files;
     const writer = `
       import { openDatabase } from ${JSON.stringify(join(import.meta.dir, "sqlite.ts"))};
-      import { migratedDb } from ${JSON.stringify(join(import.meta.dir, "migrate.ts"))};
+      import { migrate } from ${JSON.stringify(join(import.meta.dir, "migrate.ts"))};
       const db = openDatabase(${JSON.stringify(path)});
-      await migratedDb(${JSON.stringify(MIGRATIONS)})(db);
+      await migrate(db, ${JSON.stringify(MIGRATIONS)});
       await db.prepare("INSERT OR IGNORE INTO items (id, name, n) VALUES (1, 'counter', 0)").run();
       for (let i = 0; i < 100; i++) {
         await db.batch([

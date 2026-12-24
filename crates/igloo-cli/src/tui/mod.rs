@@ -1,36 +1,32 @@
-//! `igloo tui`: search, then look at a dataset's versions, files, columns and first rows.
+//! `igloo` alone: datasets, their folders and files, and first rows.
 //!
 //! [`state`] decides what happens, [`view`] draws it, and this module does the input and output.
 
 mod state;
 mod view;
 
-use std::{io::IsTerminal, sync::Arc};
-
 use anyhow::{Result, bail};
-use igloo_core::{
-    Client,
-    site::{SearchQuery, SiteClient},
-};
+use igloo_core::{Instance, api::FileEntry};
 use ratatui::crossterm::event::{self, Event};
 use tokio::sync::mpsc;
 
-use crate::cli::Tui;
-use crate::commands::{cat, search::find_private};
-use crate::context::Context;
-use crate::output::{line, paragraph};
-use state::{App, Found, Message, Shown, Work};
+use crate::{
+    Context,
+    commands::{data::render_preview, day, size},
+    output::{bytes, line, paragraph},
+};
+use state::{App, Contents, Message, Row, Target, Work};
 
-const PREVIEW_ROWS: usize = 100;
+const ROWS: usize = 100;
+/// Tables wider than this are cut. The rest can be scrolled to.
+const WIDTH: usize = 1000;
+/// How much of a file that is no table is shown.
+const TEXT: u64 = 64 * 1024;
 
-pub async fn run(ctx: &Context, args: Tui) -> Result<()> {
-    if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
-        bail!("this needs a terminal; `igloo search` and `igloo info` work without one");
-    }
-    let client = ctx.client().await?;
-    // Before the screen is taken over, because it may have something to say.
-    let private = find_private(ctx, &SearchQuery::default()).await?;
-    let private = Arc::new(private);
+pub async fn run(ctx: &Context) -> Result<()> {
+    // Before the screen is taken over, because it may say how to sign in.
+    let instance = ctx.client.instance(None).await?;
+    let info = instance.info().await?;
 
     let (sender, mut messages) = mpsc::unbounded_channel();
     let keys = sender.clone();
@@ -47,12 +43,17 @@ pub async fn run(ctx: &Context, args: Tui) -> Result<()> {
         }
     });
 
-    let (mut app, first) = App::new(args.query.join(" "));
+    let (mut app, first) = App::new(line(&format!("{} ({})", info.name, instance.address())));
     let start = |work: Work| {
-        let (sender, client, private) = (sender.clone(), client.clone(), private.clone());
+        let (sender, instance) = (sender.clone(), instance.clone());
         tokio::spawn(async move {
+            let result = load(&instance, &work.target).await;
+            let result = result.map_err(|error| line(&error.to_string()));
             // Nobody listens any more once the user has left.
-            let _ = sender.send(perform(work, &client, &private).await);
+            let _ = sender.send(Message::Loaded {
+                id: work.id,
+                result,
+            });
         });
     };
     start(first);
@@ -75,77 +76,67 @@ pub async fn run(ctx: &Context, args: Tui) -> Result<()> {
     result
 }
 
-async fn perform(
-    work: Work,
-    client: &Client,
-    private: &[igloo_core::site::DatasetSummary],
-) -> Message {
-    match work {
-        Work::Search { id, query } => {
-            let query = SearchQuery {
-                q: (!query.trim().is_empty()).then_some(query),
-                limit: Some(100),
-                ..Default::default()
-            };
-            let own = private
-                .iter()
-                .filter(|dataset| igloo_core::index::matches(dataset, &query))
-                .map(|dataset| Found::new(dataset, true));
-            let mut found: Vec<_> = own.collect();
-            let site = async { SiteClient::from_env()?.search(&query).await }.await;
-            let error = match site {
-                Ok(results) => {
-                    found.extend(
-                        results
-                            .datasets
-                            .iter()
-                            .map(|dataset| Found::new(dataset, false)),
-                    );
-                    None
+async fn load(instance: &Instance, target: &Target) -> Result<Contents> {
+    let (slug, path) = match target {
+        Target::Datasets => {
+            let datasets = instance.datasets(None).await?;
+            let rows = datasets.into_iter().map(|dataset| {
+                let access = if dataset.public { "public" } else { "private" };
+                let title = dataset.title.as_deref().unwrap_or_default();
+                Row {
+                    cells: [
+                        line(&dataset.slug),
+                        format!("{access}, {}", size(dataset.stats.as_ref())),
+                        line(title),
+                    ],
+                    target: Target::Folder(dataset.slug, String::new()),
                 }
-                Err(error) => Some(line(&error.to_string())),
-            };
-            Message::Found { id, found, error }
+            });
+            return Ok(Contents::Rows(rows.collect()));
         }
-        Work::Open { id, name } => Message::Opened {
-            id,
-            result: open(client, &name)
-                .await
-                .map_err(|error| line(&error.to_string())),
-        },
-        Work::Preview {
-            id,
-            pinned,
-            path,
-            table,
-        } => Message::Previewed {
-            id,
-            result: preview(client, &pinned, &path, table)
-                .await
-                .map_err(|error| line(&error.to_string())),
-        },
+        Target::Folder(slug, folder) => {
+            let list = instance.dataset(slug).all_files(Some(folder)).await?;
+            let name = |path: &str| line(path.strip_prefix(&**folder).unwrap_or(path));
+            let folders = list
+                .folders
+                .unwrap_or_default()
+                .into_iter()
+                .map(|path| Row {
+                    cells: [name(&path), "folder".into(), String::new()],
+                    target: Target::Folder(slug.clone(), path),
+                });
+            let files = list.files.into_iter().map(|file| {
+                let FileEntry {
+                    path,
+                    size,
+                    last_modified,
+                    ..
+                } = file;
+                let changed = last_modified.as_deref().map_or(String::new(), day);
+                Row {
+                    cells: [name(&path), bytes(size), changed],
+                    target: Target::File(slug.clone(), path),
+                }
+            });
+            return Ok(Contents::Rows(folders.chain(files).collect()));
+        }
+        Target::File(slug, path) => (slug, path),
+    };
+    let handle = instance.dataset(slug);
+    match handle.preview(path, ROWS).await {
+        Ok(preview) => return Ok(Contents::Text(render_preview(&preview, Some(WIDTH)))),
+        Err(error) if error.code() != Some("NotATable") => return Err(error.into()),
+        Err(_) => {}
     }
-}
-
-async fn open(client: &Client, name: &str) -> Result<Shown> {
-    let dataset = client.resolve(name).await?;
-    let versions = client.versions(&dataset, 50).await?;
-    Ok(Shown::new(&dataset, &versions))
-}
-
-async fn preview(client: &Client, pinned: &str, path: &str, table: bool) -> Result<String> {
-    /// Text files larger than this are not worth fetching for a look.
-    const MOST: u64 = 1 << 20;
-    let dataset = client.resolve(pinned).await?;
-    if table {
-        return cat::preview(&dataset, path, PREVIEW_ROWS).await;
-    }
-    let file = dataset.open(path)?;
-    if file.size() > MOST {
-        bail!("not a table, and too large to show here; use `igloo get`");
-    }
-    match std::str::from_utf8(&file.read().await?) {
-        Ok(text) => Ok(paragraph(text)),
-        Err(_) => bail!("neither a table nor text"),
-    }
+    let file = handle.open().await?.file(path)?;
+    let start = file.read_range(0..file.size().min(TEXT)).await?;
+    let text = match std::str::from_utf8(&start) {
+        Ok(text) => text,
+        // The end may have been cut within a letter.
+        Err(error) if start.len() - error.valid_up_to() < 4 => {
+            std::str::from_utf8(&start[..error.valid_up_to()])?
+        }
+        Err(_) => bail!("neither a table nor text; use `igloo get`"),
+    };
+    Ok(Contents::Text(paragraph(text)))
 }

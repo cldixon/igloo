@@ -1,25 +1,31 @@
-//! `igloo`: find, download, verify, publish and share datasets.
+//! `igloo`: work with the datasets of an Igloo instance.
 
 mod cli;
 mod commands;
-mod context;
+mod mcp;
 mod output;
 mod progress;
-#[cfg(feature = "tui")]
+mod prompt;
 mod tui;
 
-use std::process::ExitCode;
+use std::{io::IsTerminal, process::ExitCode};
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{CommandFactory, Parser};
+use igloo_core::Client;
 
 use cli::{Cli, Command};
-use context::Context;
 
-/// The command did its work, and the answer is no: a copy that does not verify, for instance.
+/// What commands share.
+pub struct Context {
+    pub json: bool,
+    pub client: Client,
+}
+
+/// The command did its work, and the answer is no: a bucket check that failed, for instance.
 /// Everything worth saying has been printed.
 #[derive(Debug)]
-struct AnswerIsNo;
+pub struct AnswerIsNo;
 
 impl std::fmt::Display for AnswerIsNo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,47 +45,70 @@ async fn main() -> ExitCode {
         },
         _ = tokio::signal::ctrl_c() => {
             output::note("Stopped.");
-            // `run` was dropped, and its temporary files with it. Do not wait for blocking work.
-            // 130 is what shells expect after an interrupt.
+            // Do not wait for blocking work. 130 is what shells expect after an interrupt.
             std::process::exit(130);
         }
     };
-    if error.is::<AnswerIsNo>() {
-        return ExitCode::FAILURE;
-    }
-    // Messages may quote names and server answers.
-    let message = output::paragraph(&format!("{error:#}"));
-    if json {
-        output::note(serde_json::json!({ "error": message }).to_string());
-    } else {
-        output::note(format!("igloo: {message}"));
+    if !error.is::<AnswerIsNo>() {
+        report(&error, json);
     }
     ExitCode::FAILURE
 }
 
+/// Messages may quote names and servers, so they are cleaned like everything else.
+fn report(error: &anyhow::Error, json: bool) {
+    let ours = error.downcast_ref::<igloo_core::Error>();
+    let message = output::paragraph(&format!("{error:#}"));
+    let hint = ours.and_then(|e| e.hint()).map(output::paragraph);
+    if json {
+        let mut value = serde_json::json!({
+            "error": ours.and_then(|e| e.code()).unwrap_or("Failed"),
+            "message": message,
+        });
+        if let Some(hint) = hint {
+            value["hint"] = hint.into();
+        }
+        output::note(value.to_string());
+        return;
+    }
+    output::note(format!("igloo: {message}"));
+    if let Some(hint) = hint {
+        output::note(hint);
+    }
+}
+
 async fn run(cli: Cli) -> Result<()> {
-    let ctx = Context::new(cli.global)?;
-    match cli.command {
-        Command::Get(args) => commands::get::run(&ctx, args).await,
-        Command::Info(args) => commands::info::info(&ctx, args.name).await,
-        Command::Ls(args) => commands::info::ls(&ctx, args.name).await,
-        Command::Log(args) => commands::info::log(&ctx, args).await,
-        Command::Verify(args) => commands::verify::run(&ctx, args).await,
-        Command::Cat(args) => commands::cat::run(&ctx, args).await,
-        Command::Search(args) => commands::search::run(&ctx, args).await,
-        Command::Publish(args) => commands::publish::run(&ctx, *args).await,
-        Command::Edit(args) => commands::edit::edit(&ctx, *args).await,
-        Command::Locations(args) => commands::edit::locations(&ctx, *args).await,
-        Command::Share(args) => commands::members::share(&ctx, args).await,
-        Command::Unshare(args) => commands::members::unshare(&ctx, args).await,
-        Command::Members(args) => commands::members::list(&ctx, args).await,
-        Command::Mirror(args) => commands::mirror::run(&ctx, args).await,
-        Command::Login(args) => commands::account::login(&ctx, args).await,
-        Command::Logout(args) => commands::account::logout(&ctx, args).await,
-        Command::Whoami(args) => commands::account::whoami(&ctx, args).await,
-        Command::Cache(args) => commands::cache::run(&ctx, args),
-        #[cfg(feature = "tui")]
-        Command::Tui(args) => tui::run(&ctx, args).await,
-        Command::Mcp => commands::mcp::run().await,
+    let mut client = Client::from_env()?;
+    if let Some(instance) = cli.global.instance {
+        client = client.default_instance(instance);
+    }
+    let ctx = Context {
+        json: cli.global.json,
+        client,
+    };
+    let Some(command) = cli.command else {
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            return output::print(Cli::command().render_help().to_string());
+        }
+        return tui::run(&ctx).await;
+    };
+    use commands::{account, bucket, data, manage};
+    match command {
+        Command::Login(args) => account::login(&ctx, args).await,
+        Command::Logout(args) => account::logout(&ctx, args.address).await,
+        Command::Whoami => account::whoami(&ctx).await,
+        Command::Ls(args) => data::ls(&ctx, args).await,
+        Command::Info(args) => data::info(&ctx, args.name).await,
+        Command::Head(args) => data::head(&ctx, args).await,
+        Command::Query(args) => data::query(&ctx, args).await,
+        Command::Get(args) => data::get(&ctx, args).await,
+        Command::Open(args) => data::open(&ctx, args.name).await,
+        Command::Put(args) => manage::put(&ctx, args).await,
+        Command::Share(args) => manage::share(&ctx, args).await,
+        Command::Add(args) => manage::add(&ctx, *args).await,
+        Command::Edit(args) => manage::edit(&ctx, *args).await,
+        Command::Forget(args) => manage::forget(&ctx, args).await,
+        Command::Bucket(command) => bucket::run(&ctx, command).await,
+        Command::Mcp(args) => mcp::run(ctx.client, args).await,
     }
 }

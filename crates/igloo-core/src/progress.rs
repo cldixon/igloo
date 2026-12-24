@@ -1,31 +1,16 @@
-//! How long work tells whoever started it how far it is.
+//! Following transfers.
 
-/// What is being done.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Stage {
-    /// Reading local or stored files to hash and measure them.
-    Hashing,
-    Uploading,
-    /// Copying to a mirror, or checking what a location serves.
-    Downloading,
-}
-
-/// Receives progress. Every method may be called from any thread. `()` ignores it all.
+/// Told how a download or upload is getting on. Calls come from several tasks at once.
 pub trait Progress: Send + Sync {
-    /// A stage begins. `bytes` is how many it will go through.
-    fn start(&self, stage: Stage, bytes: u64) {
-        let _ = (stage, bytes);
-    }
-    /// So many bytes further. Negative when a failed attempt starts over.
-    fn advance(&self, bytes: i64) {
-        let _ = bytes;
-    }
-    /// The stage is over.
+    /// `bytes` in all are about to be transferred.
+    fn start(&self, bytes: u64);
+    /// Bytes that got there. Negative when some have to be sent again.
+    fn advance(&self, bytes: i64);
     fn finish(&self) {}
-    /// Something worth telling, such as a retry.
-    fn note(&self, message: &str) {
-        let _ = message;
-    }
 }
 
-impl Progress for () {}
+/// Shows nothing.
+impl Progress for () {
+    fn start(&self, _: u64) {}
+    fn advance(&self, _: i64) {}
+}

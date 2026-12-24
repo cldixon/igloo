@@ -1,14 +1,14 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { Button, Dialog, Field } from "@igloo/ui";
+  import { Button, Dialog } from "@igloo/ui";
+  import { ApiError } from "$lib/errors";
   import Problem from "./Problem.svelte";
 
-  /** Ask before doing something hard to undo. With `typed`, that has to be typed first. */
+  /** Ask before doing something, and stay open with the reason when it fails. */
   let {
     open = $bindable(false),
     title,
     action,
-    typed,
     onconfirm,
     children,
   }: {
@@ -16,26 +16,20 @@
     title: string;
     /** What the button says. */
     action: string;
-    typed?: string;
-    /** Closes the dialog when it succeeds; shows what went wrong when it throws. */
     onconfirm: () => Promise<unknown>;
     children?: Snippet;
   } = $props();
 
-  let written = $state("");
   let busy = $state(false);
   let error = $state<unknown>(null);
-  let ready = $derived(!typed || written.trim() === typed);
 
   $effect(() => {
-    if (open) return;
-    written = "";
-    error = null;
+    if (!open) error = null;
   });
 
   async function confirm(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (busy) return;
     busy = true;
     error = null;
     try {
@@ -49,26 +43,13 @@
 </script>
 
 <Dialog bind:open {title}>
-  <form class="grid gap-4" onsubmit={confirm}>
-    {#if children}<div class="grid gap-2 text-meta">{@render children()}</div>{/if}
-    {#if typed}
-      <Field label={`Type ${typed} to confirm`}>
-        <input
-          class="input data"
-          name="confirm"
-          bind:value={written}
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-        />
-      </Field>
-    {/if}
-    <Problem {error} />
+  <form class="grid gap-5" onsubmit={confirm}>
+    {#if children}<div class="grid gap-3">{@render children()}</div>{/if}
+    <!-- A failed check is shown step by step by whoever asked, so don't say it twice. -->
+    {#if !(error instanceof ApiError && error.body.check)}<Problem {error} />{/if}
     <div class="flex flex-wrap justify-end gap-2">
       <Button onclick={() => (open = false)}>Cancel</Button>
-      <Button type="submit" variant="primary" disabled={!ready || busy}
-        >{busy ? "Working…" : action}</Button
-      >
+      <Button type="submit" variant="primary" disabled={busy}>{busy ? "Working…" : action}</Button>
     </div>
   </form>
 </Dialog>

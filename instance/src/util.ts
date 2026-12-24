@@ -24,8 +24,7 @@ export class Mutex {
   private readonly tails = new Map<string, Promise<unknown>>();
 
   run<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const before = this.tails.get(key) ?? Promise.resolve();
-    const mine = before.then(work, work);
+    const mine = (this.tails.get(key) ?? Promise.resolve()).then(work);
     const tail = mine.catch(() => {});
     this.tails.set(key, tail);
     void tail.then(() => {
@@ -35,34 +34,50 @@ export class Mutex {
   }
 }
 
-/** A request's body, or null when it is larger than `limit`. Stops reading at the limit. */
-export async function readBody(req: Request, limit: number): Promise<Uint8Array | null> {
-  if (Number(req.headers.get("content-length") ?? 0) > limit) return null;
-  if (!req.body) return new Uint8Array();
+/** Remembers answers for a while, and forgets the oldest when there are too many. */
+export class Recent<T> {
+  private readonly entries = new Map<string, { until: number; value: T }>();
+  constructor(
+    private readonly ms: number,
+    private readonly max = 5000,
+  ) {}
+
+  get(key: string): T | undefined {
+    const entry = this.entries.get(key);
+    return entry && entry.until > Date.now() ? entry.value : undefined;
+  }
+  set(key: string, value: T): void {
+    this.entries.delete(key);
+    this.entries.set(key, { until: Date.now() + this.ms, value });
+    if (this.entries.size > this.max) this.entries.delete(this.entries.keys().next().value!);
+  }
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+}
+
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
+/** Read a JSON body, and stop when it is too large. */
+export async function readBody(req: Request): Promise<unknown> {
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const chunk of req.body as unknown as AsyncIterable<Uint8Array>) {
+  for await (const chunk of (req.body ?? []) as AsyncIterable<Uint8Array>) {
     size += chunk.byteLength;
-    if (size > limit) return null;
+    if (size > MAX_JSON_BYTES) {
+      throw new ApiError(413, "TooLarge", "The request is larger than 2 MiB.");
+    }
     chunks.push(chunk);
   }
-  return new Uint8Array(Buffer.concat(chunks));
-}
-
-const MAX_JSON_BYTES = 8 * 1024 * 1024;
-
-/** Read and check a JSON body, for routes that may say what is wrong with it. */
-export async function readJson<T extends z.ZodType>(req: Request, schema: T): Promise<z.output<T>> {
-  const bytes = await readBody(req, MAX_JSON_BYTES);
-  if (!bytes) throw new ApiError(413, "TooLarge", "The request is larger than 8 MiB");
-  let json: unknown;
   try {
-    json = bytes.length === 0 ? {} : JSON.parse(new TextDecoder().decode(bytes));
+    return size === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
-    throw invalid("The request is not JSON");
+    throw invalid("The request isn't JSON.");
   }
-  return check(schema, json);
 }
+
+export const readJson = async <T extends z.ZodType>(req: Request, schema: T) =>
+  check(schema, await readBody(req));
 
 export function check<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
   const result = schema.safeParse(input);
@@ -73,22 +88,40 @@ export function check<T extends z.ZodType>(schema: T, input: unknown): z.output<
   throw invalid(issues.join("; "));
 }
 
-/** An error and its causes on one line, for the log. OAuth failures wrap the real reason. */
-export function describe(error: unknown): string {
-  const lines: string[] = [];
-  for (let e = error, depth = 0; e && depth < 6; depth++) {
-    lines.push(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
-    e = e instanceof Error ? e.cause : undefined;
-  }
-  // Other servers write some of these: keep each error to one line, and short.
-  return lines
-    .join(" <- ")
+/** An error on one line, for the log. */
+export const describe = (error: unknown): string =>
+  (error instanceof Error ? `${error.name}: ${error.message}` : String(error))
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
-    .slice(0, 1000);
-}
+    .slice(0, 500);
 
-/** The part of a list of keys or paths that fits in an error message. */
+/** The part of a list of paths that fits in a message. */
 export function some(list: string[], max = 5): string {
   const more = list.length - max;
   return list.slice(0, max).join(", ") + (more > 0 ? ` and ${more} more` : "");
+}
+
+/** An object without its null and undefined fields: a missing value is absent, never null. */
+export const present = <T extends object>(
+  fields: T,
+): { [K in keyof T]: Exclude<T[K], null | undefined> } =>
+  Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== null && value !== undefined),
+  ) as never;
+
+/** Lets a few run at a time; the rest wait their turn. */
+export class Slots {
+  private readonly waiting: (() => void)[] = [];
+  constructor(private free: number) {}
+
+  async run<T>(work: () => Promise<T>): Promise<T> {
+    if (this.free > 0) this.free--;
+    else await new Promise<void>((go) => this.waiting.push(go));
+    try {
+      return await work();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.free++;
+    }
+  }
 }

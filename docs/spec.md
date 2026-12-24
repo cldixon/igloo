@@ -46,9 +46,10 @@ A dataset is named in tools as `data.example.com/flows` (an `https://` in front 
 `api`, `mcp`, `s`, `login`, `setup`, `connect`, `healthz`, `assets`, `static`, `robots`, `favicon`,
 `docs`, `about`.
 
-A dataset's `prefix` is `""` (the whole bucket), a folder ending in `/`, or one object's key. A
-file's `path` is its key without the prefix; for a one-file dataset it is the file's own name. Keys
-ending in `/` and `.DS_Store` files are skipped.
+A dataset's `prefix` is `""` (the whole bucket), a folder ending in `/`, or one object's key; for a
+bucket connected with a prefix of its own, it starts from there. A file's `path` is its key without
+the prefix; for a one-file dataset it is the file's own name. Keys ending in `/`, `.DS_Store` files
+and keys no address can name (an empty, `.` or `..` segment, a backslash) are skipped.
 
 ### Files
 
@@ -60,7 +61,8 @@ owner session; or `authorization: Bearer <token>` with `read`. Same for `/s/<sha
 - `GET` answers `302` to a signed link to that one object, good for 5 minutes; or streams the bytes,
   with `Range`, when: the request comes from a script in a browser (`Origin`, or
   `Sec-Fetch-Mode: cors`), so no bucket needs a CORS rule to be read; or the bucket's `delivery` is
-  `stream`; or `?stream=1`.
+  `stream`; or `?stream=1`; or the request carries a token, since many tools would send it on to the
+  bucket when redirected (Igloo's own tools don't, and ask for the link with `?redirect=1`).
 - Streamed bytes come from the instance's own origin, so they always carry `content-disposition:
 attachment`, `x-content-type-options: nosniff` and `content-security-policy: sandbox`.
 - CORS is open (`*`, never with credentials). Private answers are `cache-control: no-store`.
@@ -87,7 +89,7 @@ carry an `Origin` equal to the instance's own. Wrong passwords and codes are lim
 | `admin` | also connect, change and forget buckets, and change the instance's name           |
 
 A token may be limited to some datasets (`datasets: ["flows"]`, else `["*"]`); a limited token can
-only be `read` or `write`, and can't add datasets. Tokens, sessions and the password are managed
+only be `read` or `write`, and can't add datasets or browse buckets. Tokens, sessions and the password are managed
 only with an owner session.
 
 **Signing in from the command line** (device flow): `POST /api/v1/auth/device` with
@@ -145,6 +147,11 @@ may not read, which is always 404 `NotFound`. A bad token is never treated as no
 
 Admin routes that name datasets for a limited token answer only for its datasets.
 
+A `POST` that makes something answers `201` with it (`Dataset`, `Bucket`, `CreatedShare`,
+`CreatedToken`); `PATCH` and `refresh` answer what is now; `auth/setup`, `login`, `logout` and
+`password` answer `AuthState`; `DELETE`, `uploads/complete` and `auth/device/answer` answer `204`.
+Saving a bucket that fails its check is `422 CheckFailed`, with the `CheckResult` as `check`.
+
 **Counting.** A dataset's `stats` (files, bytes, formats) come from listing its folder in the
 background when it is added and when they are over 10 minutes old and someone looks; the old numbers
 are shown meanwhile. Counting stops at 100,000 files and says so (`"partial": true`).
@@ -159,8 +166,8 @@ one if the bucket has none, and otherwise says exactly what to add.
 50,000 bytes). `readmeFrom` says which.
 
 **Preview.** Parquet: types and row count from the footer, rows from the first row group. CSV, TSV,
-JSONL: from the first 1 MiB, `"sampled": true`, types measured on those rows (BIGINT, DOUBLE,
-BOOLEAN, DATE, TIMESTAMP, else VARCHAR). `.gz` of those is fine. Other formats: `422
+JSONL: from the first 1 MiB, types measured on those rows (BIGINT, DOUBLE, BOOLEAN, DATE, TIMESTAMP,
+else VARCHAR); `"sampled": true` when the file is longer, else its `rowCount`. Every BIGINT is text. `.gz` of those is fine. Other formats: `422
 NotATable`.
 
 ## 5. Connecting a bucket
@@ -192,8 +199,8 @@ its own). `read` is skipped for an empty bucket. Every problem has a `code`: `Un
 `NoReadPermission`, `NoWritePermission`, `ClockSkew`, `Other`.
 
 **From the environment.** `IGLOO_S3_*` describes one bucket, named `default`, that the platform
-manages: it can't be edited in the console, and it is how the Railway button connects the bucket it
-creates.
+manages: it can't be edited in the console (so no other bucket may be called `default`), and it is how
+the Railway button connects the bucket it creates. It is checked in the background at each start.
 
 `delivery` is `redirect`, or `stream` for storage that readers can't reach themselves. It starts as
 `stream` when the endpoint is `localhost`, a private address or a name without a dot.
@@ -224,10 +231,13 @@ there. Files are only in the buckets.
 
 ## 7. Command line
 
-One program, `igloo`. `igloo login <address>` opens the browser (section 3); `--token` and
-`IGLOO_TOKEN` + `IGLOO_INSTANCE` are for CI. Tokens are kept per instance in the system keychain, or a
+One program, `igloo`. `igloo login <address>` opens the browser (section 3); `--token` (which
+reads one from stdin) and `IGLOO_TOKEN` + `IGLOO_INSTANCE` are for CI. Tokens are kept per instance in the system keychain, or a
 private file. A token is only ever sent to the instance it was made for, never on a redirect to a
-bucket. Every command has `--json`.
+bucket. Every command has `--json`, and `--instance <address>` for those signed in to several.
+
+`IGLOO_CONFIG_DIR` moves what the command keeps on this computer, and `IGLOO_KEYCHAIN=0` keeps tokens
+in the private file. It exits with 0, 1 when something went wrong, 2 for a command it can't read.
 
 | Command                                               | Does                                                                           |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -235,7 +245,7 @@ bucket. Every command has `--json`.
 | `igloo ls`                                            | datasets; `igloo ls flows [folder]` lists files                                |
 | `igloo info flows`                                    | what it is, its files, columns and README                                      |
 | `igloo head flows/may.csv [-n 20]`                    | the first rows of a file                                                       |
-| `igloo query "select … from flows"`                   | SQL, run on this computer                                                      |
+| `igloo query "select … from flows"`                   | SQL, run on this computer; `-n` rows, `--csv`                                  |
 | `igloo get flows [-o dir] [-f path…]`                 | download, resuming and skipping what is there already                          |
 | `igloo put flows file… [--to folder] [--overwrite]`   | upload into a dataset on a writable bucket                                     |
 | `igloo share flows [file] [--days 7] [--name …]`      | make a link; `--list`, `--revoke <id>`                                         |
@@ -247,7 +257,10 @@ bucket. Every command has `--json`.
 
 `query` runs DataFusion. In SQL a dataset is a table when its tabular files share columns (`flows`),
 and a file is always one (`"flows/2026/may.parquet"`); for another instance, use the full name in
-double quotes. Only the bytes a query needs are downloaded.
+double quotes. Only the bytes a query needs are downloaded. SQL can only read: no local files, no other
+addresses, no writing.
+
+A share link works wherever a dataset's name does for reading.
 
 `get` writes to a partial file and renames it when its size matches, and asks for a range with
 `if-range` when it resumes, so a file that changed is fetched afresh.
@@ -256,7 +269,8 @@ double quotes. Only the bytes a query needs are downloaded.
 
 `igloo mcp` (local, uses the command line's sign-in): `list_datasets`, `describe_dataset`,
 `list_files`, `preview_file`, `query`, `download_file`; and with `--allow-write` `create_share_link`,
-`update_dataset`.
+`update_dataset`. `query` gives up to 200 rows. Downloads go to one folder, which only the person can
+choose (`--download-dir`), and `update_dataset` can't make a dataset public.
 
 `https://<instance>/mcp` (streamable HTTP, stateless): the first four and `get_file_link`. Without a
 token it covers public datasets; with `authorization: Bearer` whatever the token may read.
@@ -275,7 +289,8 @@ igloo.datasets("data.example.com")                         # what is there
 igloo.query("select site, avg(flow) from flows group by 1")
 ```
 
-It uses the command line's sign-in, or `token=`, or `IGLOO_TOKEN` with `IGLOO_INSTANCE`.
+It uses the command line's sign-in, or `token=`, or `IGLOO_TOKEN` with `IGLOO_INSTANCE`. Errors are
+`igloo.IglooError`, and `igloo.NotFound` for what isn't there or may not be seen.
 
 ## 10. Left out on purpose
 

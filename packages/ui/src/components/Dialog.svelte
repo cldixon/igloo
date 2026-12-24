@@ -3,34 +3,23 @@
   import { Dialog } from "bits-ui";
 
   /**
-   * A modal for one focused task (mirror, confirm). Escape and the backdrop
+   * A modal for one focused task (confirm, name something). Escape and the backdrop
    * close it; focus is trapped inside while it's open.
    */
   let {
     open = $bindable(false),
-    onOpenChange,
     title,
     description,
-    trigger,
     children,
-    footer,
   }: {
     open?: boolean;
-    onOpenChange?: (open: boolean) => void;
     title: string;
     description?: string;
-    trigger?: Snippet<[Record<string, unknown>]>;
     children?: Snippet;
-    footer?: Snippet;
   } = $props();
 </script>
 
-<Dialog.Root bind:open {onOpenChange}>
-  {#if trigger}
-    <Dialog.Trigger>
-      {#snippet child({ props })}{@render trigger(props)}{/snippet}
-    </Dialog.Trigger>
-  {/if}
+<Dialog.Root bind:open>
   <Dialog.Portal>
     <Dialog.Overlay class="fixed inset-0 z-40 bg-black/50" />
     <Dialog.Content
@@ -43,7 +32,6 @@
           >{/if}
       </div>
       {@render children?.()}
-      {#if footer}<div class="flex flex-wrap justify-end gap-2">{@render footer()}</div>{/if}
     </Dialog.Content>
   </Dialog.Portal>
 </Dialog.Root>

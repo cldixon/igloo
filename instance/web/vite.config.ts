@@ -12,9 +12,13 @@ const SERVER = process.env.IGLOO_DEV_SERVER ?? "http://127.0.0.1:8787";
 export default defineConfig({
   plugins: [tailwindcss(), sveltekit()],
   server: {
-    // Not localhost: AT Protocol sign-in and its cookie need this exact name.
     host: "127.0.0.1",
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), resolve(here, "..")] },
-    proxy: { "/api": SERVER, "/igloo": SERVER, "/oauth": SERVER },
+    proxy: {
+      "/api": SERVER,
+      "/mcp": SERVER,
+      // A file of a dataset or a share link: any address whose last part has a dot in it.
+      "^/(?!@|src/|node_modules/|\\.svelte-kit/|admin)[^?]+/[^/?]*\\.[^/?]+(\\?.*)?$": SERVER,
+    },
   },
 });

@@ -1,72 +1,66 @@
 # igloo
 
-The command for Igloo datasets: find, download, verify, publish and share files published from
-people's own storage.
+The command line for [Igloo](https://github.com/cldixon/igloo), a layer over your own object storage:
+browse, query, download and share the datasets of an instance.
 
 ```sh
-igloo get cldixon.com/usbr                   # download; every byte is checked
-igloo info cldixon.com/usbr@3                # what is in version 3
-igloo cat cldixon.com/usbr flows.csv         # the first rows, without downloading
-igloo search "reservoir storage" --type DOUBLE
-
-igloo login maya.example.com                 # to read private datasets shared with you
-igloo login --instance https://data.example.com --token-stdin < token.txt   # to publish
-igloo publish ./out --as maya.example.com/flows --note "Adds 2026"
-igloo publish ./out --as maya.example.com/drafts --private
-igloo share maya.example.com/drafts sam.example.org
-igloo edit maya.example.com/flows --title "Daily flows" --tag water         # no new version
-igloo mirror maya.example.com/flows --to s3://backup/igloo --public-url https://… --add-location
-igloo locations maya.example.com/flows       # and --add, --remove
+igloo login data.example.com               # opens the browser; --token reads one from stdin
+igloo ls                                   # datasets; igloo ls flows lists its files
+igloo info flows                           # files, columns and README
+igloo head flows/may.csv                   # the first rows
+igloo query "select site, avg(flow) from flows group by site"
+igloo get flows -o ./flows                 # resumes, and skips what is there already
+igloo put flows june.csv --to 2026         # needs a writable bucket
+igloo share flows may.csv --days 7         # a link that expires; --list, --revoke <id>
+igloo                                      # browse in the terminal
 ```
 
-`igloo help <command>` has the rest. Every command takes `--json`.
+For an instance's owner:
 
-## Signing in
+```sh
+igloo bucket add                           # asks for what it needs, and checks it
+igloo bucket browse main
+igloo add flows --bucket main --folder flows/
+igloo edit flows --title "River flows" --public
+igloo forget flows                         # its files stay in the bucket
+```
 
-There are two kinds of sign-in, and published data needs neither.
+`igloo help <command>` has the rest. Every command takes `--json`. With several instances, give the
+address too, as in `data.example.com/flows`, or use `--instance`. Share links work as names.
 
-- **An account** (`igloo login <handle>`) reads private datasets shared with it. The Python package
-  and the MCP server use it too.
-- **A publishing token** (`igloo login --instance <url>`) is made in an instance's console, and
-  publishes and shares through that instance. In a pipeline, set `IGLOO_INSTANCE` and `IGLOO_TOKEN`
-  instead. `IGLOO_TOKEN` alone is not enough, unless you are logged in to the owner's instance: a
-  token is never sent to an address that was only found in someone's public record.
+## SQL
 
-Both are kept in the system's keychain, or without one in a file that only you can read.
-`igloo whoami` lists them and `igloo logout` forgets them.
+A dataset is a table when its CSV, Parquet, JSON Lines and Arrow files share columns, and a file is
+always one: `select * from "flows/2026/may.parquet"`. Queries run on this computer and download only
+the bytes they need. They can't write, read local files or reach other addresses.
 
-## `igloo mcp`, and why it has no SQL
+## MCP
 
 `igloo mcp` is an [MCP](https://modelcontextprotocol.io) server on stdin and stdout, with the tools
-`search`, `describe`, `preview` and `download`, and for those logged in to an instance `publish`,
-`share` and `unshare`. See [igloo-mcp](../igloo-mcp/README.md) for how to add it to a client.
-
-The released `igloo` has no `query` tool. SQL needs a query engine that is bigger than everything else
-here: 79 MB against 33 MB on Linux. If you want it, use the `igloo-mcp` program, which is the same server with SQL,
-or build it in:
+`list_datasets`, `describe_dataset`, `list_files`, `preview_file`, `query` and `download_file`:
 
 ```sh
-cargo install --path crates/igloo-cli                  # without SQL
-cargo install --path crates/igloo-cli --features sql   # with it
+claude mcp add igloo -- igloo mcp
 ```
 
-Build `igloo` and `igloo-mcp` with separate cargo commands. Asked for both at once
-(`cargo build -p igloo-cli -p igloo-mcp`, or `--workspace`), cargo gives the shared code the features
-of both, and `igloo` has SQL in it after all.
+`--allow-write` adds `create_share_link` and `update_dataset`; no tool can make a dataset public.
+Downloads go to one folder, `Downloads/igloo` unless you give `--download-dir`. Names, READMEs and
+rows are marked as untrusted data.
 
 ## Settings
 
-| Variable                                 | Meaning                                                                    |
-| ---------------------------------------- | -------------------------------------------------------------------------- |
-| `IGLOO_ACCOUNT`                          | Which signed-in account to read as. Default: the last one that signed in   |
-| `IGLOO_INSTANCE`, `IGLOO_TOKEN`          | An instance and its publishing token, instead of the saved ones            |
-| `IGLOO_MAIN_SITE`                        | Where `search` looks. Default `https://igloo.cldixon.dev`                  |
-| `IGLOO_CACHE_DIR`, `IGLOO_CONFIG_DIR`    | Where downloads and sign-ins are kept                                      |
-| `IGLOO_KEYCHAIN`                         | `0` keeps sign-ins in a file even if there is a keychain                   |
-| `IGLOO_ALLOW_LOOPBACK`                   | `1` follows records and links that point to this computer, for development |
-| `IGLOO_PLC_URL`, `IGLOO_HANDLE_RESOLVER` | Another AT Protocol network, for development                               |
-| `AWS_*`                                  | Your own S3 credentials, for `mirror` and `publish s3://…`                 |
+| Variable                        | Meaning                                                      |
+| ------------------------------- | ------------------------------------------------------------ |
+| `IGLOO_INSTANCE`, `IGLOO_TOKEN` | sign in without `igloo login`, for CI                        |
+| `IGLOO_CONFIG_DIR`              | where sign-ins are kept                                      |
+| `IGLOO_KEYCHAIN=0`              | keep tokens in a private file there, not the system keychain |
+| `IGLOO_DOWNLOAD_DIR`            | the same as `igloo mcp --download-dir`                       |
+| `IGLOO_S3_SECRET_ACCESS_KEY`    | the secret for `igloo bucket add`, instead of a prompt       |
 
-## Tests
+A token is only ever sent to the instance it was made for, never to a bucket. Secrets are taken from a
+prompt, stdin or the environment.
 
-See [tests/README.md](tests/README.md).
+## Working on it
+
+`cargo test -p igloo-cli` needs no network. `tests/e2e.sh` runs the command, the MCP server and the
+Python package against a real instance.

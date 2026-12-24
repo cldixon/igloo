@@ -1,90 +1,109 @@
 <script lang="ts">
-  import {
-    Avatar,
-    Band,
-    Button,
-    DatasetRow,
-    EmptyState,
-    Loading,
-    PageHeader,
-    Section,
-    plural,
-  } from "@igloo/ui";
-  import { listPublicDatasets } from "$lib/api";
+  import { page } from "$app/state";
+  import { Band, Button, EmptyState, Loading, PageHeader, Section, plural } from "@igloo/ui";
+  import { listDatasets } from "$lib/api";
+  import DatasetRow from "$lib/components/DatasetRow.svelte";
   import Problem from "$lib/components/Problem.svelte";
-  import { QUERYABLE, nameOf } from "$lib/text";
+  import UseIt from "$lib/components/UseIt.svelte";
+  import { hostName, mcpSnippet } from "$lib/snippets";
 
   let { data } = $props();
-  let status = $derived(data.status);
-  // The names of datasets are unique only within an account.
-  const href = (did: string, slug: string, tab?: string) => {
-    const query = new URLSearchParams({
-      ...(status.mode === "multi" && { owner: did }),
-      ...(tab && { tab }),
-    }).toString();
-    return `/d/${slug}${query && `?${query}`}`;
-  };
+  let signedIn = $derived(data.auth.signedIn);
+  let origin = $derived(page.url.origin);
+  let datasets = $derived.by(() => {
+    void signedIn;
+    return listDatasets();
+  });
+  let filter = $state("");
 </script>
 
-{#if !status.claimed}
+{#if data.auth.setup}
   <Band aurora size="lg">
     <div class="grid justify-items-start gap-5">
-      <h1 class="text-page font-semibold">This instance isn't set up yet</h1>
+      <h1 class="max-w-xl text-page font-semibold">Welcome to your new Igloo</h1>
       <p class="max-w-lg text-[1.125rem] text-fg/85">
-        It will publish its owner's datasets from their own storage. Whoever deployed it can claim
-        it with the setup code from its log.
+        It is running, and nobody owns it yet. Choose a password, connect your storage, and your
+        folders become datasets.
       </p>
-      <Button href="/admin" variant="primary">Set it up</Button>
+      <Button href="/setup" variant="primary">Set it up</Button>
     </div>
   </Band>
 {:else}
   <Band aurora>
     <PageHeader
-      title={status.name ?? "Datasets"}
-      description={status.description ??
-        "Datasets published from their owner's own storage. Query them here, or load them by name."}
+      title={data.instance.name}
+      description={data.instance.description ??
+        "Datasets from their owner's own storage. Look through them here, or use them from your own tools."}
     >
-      {#snippet meta()}{#if status.owner}<span class="flex items-center gap-2.5 pt-1"
-            ><Avatar name={nameOf(status.owner)} size={24} /><span
-              >Published by <span class="text-fg">{nameOf(status.owner)}</span></span
-            ></span
+      {#snippet actions()}{#if signedIn}<Button href="/admin">Open the console</Button
           >{/if}{/snippet}
     </PageHeader>
   </Band>
   <div>
-    {#await listPublicDatasets()}
+    {#await datasets}
       <Loading />
     {:then { datasets }}
       {#if datasets.length > 0}
-        <Section title={plural(datasets.length, "dataset")}>
-          <div class="border-t border-line-soft">
-            {#each datasets as { owner, dataset, version } (`${owner.did}/${dataset.name}`)}
-              <DatasetRow
-                name="{nameOf(owner)}/{dataset.name}"
-                href={href(owner.did, dataset.name)}
-                title={dataset.title}
-                description={dataset.description}
-                license={dataset.license}
-                tags={dataset.tags}
-                latest={version}
-                updatedAt={dataset.updatedAt ?? version.createdAt}
-                filesHref={href(owner.did, dataset.name, "files")}
-                queryHref={version.formats?.some((f) => QUERYABLE.includes(f))
-                  ? href(owner.did, dataset.name, "query")
-                  : null}
-              />
-            {/each}
-          </div>
-        </Section>
-      {:else}
+        {const words = $derived(filter.toLowerCase().split(/\s+/).filter(Boolean))}
+        {const shown = $derived(
+          datasets.filter((d) => {
+            const text = [d.slug, d.title, d.description, ...d.tags].join(" ").toLowerCase();
+            return words.every((word) => text.includes(word));
+          }),
+        )}
+        <div class="grid gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+          <Section title={plural(datasets.length, "dataset")}>
+            {#snippet actions()}
+              {#if datasets.length > 8}
+                <input
+                  class="input"
+                  type="search"
+                  placeholder="Find a dataset"
+                  aria-label="Find a dataset"
+                  bind:value={filter}
+                />
+              {/if}
+            {/snippet}
+            <div class="border-t border-line-soft">
+              {#each shown as dataset (dataset.slug)}<DatasetRow {dataset} />{:else}
+                <p class="py-6 text-muted">Nothing matches "{filter}".</p>{/each}
+            </div>
+          </Section>
+          <aside>
+            <UseIt
+              title="Use them from your tools"
+              snippets={[
+                {
+                  id: "cli",
+                  tab: "Terminal",
+                  code: `igloo ls ${hostName(origin)}`,
+                  note: "Lists what is here.",
+                },
+                {
+                  id: "python",
+                  tab: "Python",
+                  code: `# pip install igloo-data\nimport igloo\n\nigloo.datasets("${hostName(origin)}")`,
+                },
+                mcpSnippet(origin),
+              ]}
+            />
+          </aside>
+        </div>
+      {:else if signedIn}
         <EmptyState title="Nothing here yet">
-          No public dataset has been published from this instance.
-          {#snippet action()}{#if status.account}<Button href="/admin">Go to your datasets</Button
-              >{/if}{/snippet}
+          Connect a bucket and choose some folders. They stay private until you make them public.
+          {#snippet action()}<Button href="/admin" variant="primary">Open the console</Button
+            >{/snippet}
+        </EmptyState>
+      {:else}
+        <EmptyState title="Nothing public yet">
+          The owner of this instance hasn't made any datasets public. If this is yours, sign in to
+          see the private ones.
+          {#snippet action()}<Button href="/login">Sign in</Button>{/snippet}
         </EmptyState>
       {/if}
     {:catch error}
-      <Problem {error} />
+      <Problem {error} title="The datasets can't be listed right now" />
     {/await}
   </div>
 {/if}

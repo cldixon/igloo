@@ -1,25 +1,37 @@
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { ApiErrorBody, CheckResult, ErrorCode } from "@igloo/api";
 
-/**
- * A refusal to show the caller, on the tool API and the console API alike.
- * The gate has no such thing: all its refusals look the same.
- */
+/** A refusal, in words for the caller. */
 export class ApiError extends Error {
   override readonly name = "ApiError";
   constructor(
-    readonly status: ContentfulStatusCode,
-    readonly code: string,
+    readonly status: number,
+    readonly code: ErrorCode,
     message: string,
-    /** More fields for the answer. */
-    readonly details: Record<string, unknown> = {},
+    readonly more: { hint?: string; check?: CheckResult; retryAfter?: number } = {},
   ) {
     super(message);
   }
 
-  body() {
-    return { error: this.code, message: this.message, ...this.details };
+  response(): Response {
+    const { retryAfter, ...details } = this.more;
+    const body: ApiErrorBody = { error: this.code, message: this.message, ...details };
+    return Response.json(body, {
+      status: this.status,
+      headers: {
+        "cache-control": "no-store",
+        ...(retryAfter && { "retry-after": String(retryAfter) }),
+        ...(this.status === 401 && { "www-authenticate": 'Bearer realm="igloo"' }),
+      },
+    });
   }
 }
 
-export const notFound = (what: string) => new ApiError(404, "NotFound", `There is no ${what}`);
-export const invalid = (message: string) => new ApiError(400, "InvalidRequest", message);
+/** One answer for what isn't there and for what the caller may not know about. */
+export const notFound = () => new ApiError(404, "NotFound", "There is nothing here.");
+export const invalid = (message: string, hint?: string) =>
+  new ApiError(400, "InvalidRequest", message, hint ? { hint } : {});
+export const tooMany = (seconds: number) =>
+  new ApiError(429, "RateLimited", "Too many tries.", {
+    hint: `Wait ${seconds < 90 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`} and try again.`,
+    retryAfter: seconds,
+  });
