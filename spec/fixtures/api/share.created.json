@@ -1,0 +1,9 @@
+{
+  "share": {
+    "id": "sh_1",
+    "name": "For Sam",
+    "createdAt": "2026-12-24T05:00:00.000Z",
+    "expiresAt": "2026-12-31T05:00:00.000Z"
+  },
+  "url": "https://data.example.com/s/igs_abc"
+}

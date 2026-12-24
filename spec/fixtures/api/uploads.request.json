@@ -1,0 +1,13 @@
+{
+  "files": [
+    {
+      "path": "2026/june.csv",
+      "size": 10
+    },
+    {
+      "path": "big.parquet",
+      "size": 100000000
+    }
+  ],
+  "overwrite": false
+}

@@ -13,7 +13,7 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
   },
   "dependencies": {
-    "@igloo/lexicon": "workspace:*",
+    "@igloo/api": "workspace:*",
     "@igloo/query": "workspace:*",
     "@igloo/ui": "workspace:*"
   },

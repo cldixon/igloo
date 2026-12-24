@@ -1,7 +1,7 @@
 {
   "name": "@igloo/ui",
   "version": "0.1.0",
-  "description": "igloo's shared design system: tokens, base styles and Svelte components for instances, the AppView and docs",
+  "description": "igloo's shared design system: tokens, base styles and Svelte components for the server's pages and the docs site",
   "type": "module",
   "private": true,
   "svelte": "./src/index.ts",

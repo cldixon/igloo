@@ -1,0 +1,30 @@
+{
+  "ok": true,
+  "steps": [
+    {
+      "step": "reach",
+      "status": "pass"
+    },
+    {
+      "step": "key",
+      "status": "pass"
+    },
+    {
+      "step": "bucket",
+      "status": "pass"
+    },
+    {
+      "step": "list",
+      "status": "pass"
+    },
+    {
+      "step": "read",
+      "status": "pass"
+    }
+  ],
+  "use": {
+    "endpoint": "https://abc.r2.cloudflarestorage.com",
+    "region": "auto",
+    "delivery": "redirect"
+  }
+}

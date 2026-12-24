@@ -1,0 +1,14 @@
+{
+  "token": "igloo_abc",
+  "info": {
+    "igloo": 1,
+    "version": "0.3.0",
+    "name": "Maya's data",
+    "you": {
+      "kind": "token",
+      "name": "igloo on maya-laptop",
+      "scope": "admin",
+      "datasets": ["*"]
+    }
+  }
+}
