@@ -55,9 +55,8 @@ For each service: New, GitHub Repo, `cldixon/igloo`, then
 | Start command    | leave empty                                                                          |
 | Networking       | Generate Domain, port 8080                                                           |
 
-**Set the Dockerfile path in both places.** On a real deploy the variable alone left one service on
-Railway's default builder, and its build failed. In the service's settings, choose the Dockerfile builder
-under Build and type the path there. The build log says which builder ran.
+The variable alone was enough on a real deploy; setting the path in the service's settings as well does
+no harm. The build log says which builder ran.
 
 The containers start as root only to take over the disk, which Railway hands out owned by root, and
 then become an ordinary user. `RAILWAY_RUN_UID` isn't needed.
