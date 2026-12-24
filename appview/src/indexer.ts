@@ -72,12 +72,12 @@ export class Indexer {
       moderation: Moderation;
       /** For addresses strangers choose (see net.ts). */
       fetch: FetchLike;
-      settings: Pick<Settings, "plcUrl" | "handleService" | "relayUrl">;
+      settings: Pick<Settings, "plcUrl" | "handleResolver" | "relayUrl">;
     },
   ) {
     this.handles = createHandleResolver({
       fetch: deps.fetch,
-      handleService: deps.settings.handleService,
+      handleResolverUrl: deps.settings.handleResolver ?? undefined,
     });
   }
 

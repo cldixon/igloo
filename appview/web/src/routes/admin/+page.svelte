@@ -14,6 +14,7 @@
 
   let { data, form } = $props();
   let s = $derived(data.stats);
+  let p = $derived(data.publisher);
   const when = (ms: number | null) => (ms ? formatDateTime(new Date(ms).toISOString()) : "-");
   const review = (did: string) => `/admin?tab=${data.tab}&did=${encodeURIComponent(did)}`;
 </script>
@@ -55,8 +56,7 @@
     ]}
   />
 
-  {#if data.publisher}
-    {@const p = data.publisher}
+  {#if p}
     <section class="grid gap-4 border border-line p-4">
       <div class="grid gap-1">
         <h2 class="text-title font-semibold">

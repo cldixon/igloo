@@ -73,14 +73,14 @@ export class Auth {
   }
 
   private client() {
-    const { publicUrl, secret, plcUrl, handleService } = this.settings;
+    const { publicUrl, secret, plcUrl, handleResolver } = this.settings;
     return oauthClientFor(this.db, publicUrl, {
       scope: "atproto",
       clientName: "Igloo",
       sealer: sealer(secret),
       fetch: this.fetch,
       plcDirectoryUrl: plcUrl,
-      handleService,
+      handleResolverUrl: handleResolver ?? undefined,
     });
   }
 

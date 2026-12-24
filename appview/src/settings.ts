@@ -28,8 +28,8 @@ export type Settings = {
   reportEmail: string | null;
   jetstream: JetstreamSettings;
   plcUrl: string;
-  /** Fallback for resolving handles. */
-  handleService: string;
+  /** Asked for handles instead of DNS, for networks that aren't in it. */
+  handleResolver: string | null;
   /** Asked once a day which repos hold igloo records. Null: only known owners are walked. */
   relayUrl: string | null;
   /** Development only: allow PDSes and locations on this machine. */
@@ -88,6 +88,7 @@ export function readSettings(env: Env): Settings {
     if (!isDid(did)) throw new SettingsError(`IGLOO_ADMIN_DIDS: ${did} is not a DID`);
   }
 
+  const resolver = get("IGLOO_HANDLE_RESOLVER");
   const relay = env.IGLOO_RELAY_URL === undefined ? undefined : env.IGLOO_RELAY_URL.trim();
   return {
     publicUrl,
@@ -104,10 +105,7 @@ export function readSettings(env: Env): Settings {
       maxKbps: number("IGLOO_JETSTREAM_MAX_KBPS", 16, 0.1, 10_000),
     },
     plcUrl: origin("IGLOO_PLC_URL", get("IGLOO_PLC_URL") ?? "https://plc.directory"),
-    handleService: origin(
-      "IGLOO_HANDLE_RESOLVER",
-      get("IGLOO_HANDLE_RESOLVER") ?? get("IGLOO_HANDLE_SERVICE") ?? "https://public.api.bsky.app",
-    ),
+    handleResolver: resolver ? origin("IGLOO_HANDLE_RESOLVER", resolver) : null,
     relayUrl:
       relay === ""
         ? null

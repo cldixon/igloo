@@ -72,14 +72,18 @@
     if (m) return "Counting rows and columns in this browser…";
     return measurable(f) ? "Rows and columns not counted" : (f.format ?? "");
   }
+
+  /** How the file differs from the latest version's, if it does. */
+  function changed(f: DraftFile) {
+    const change = diff?.changes.get(f.path);
+    return change === "unchanged" ? undefined : change;
+  }
 </script>
 
 <div class="grid gap-3">
   <Problem {error} />
   <ul class="border-t border-line">
     {#each files.slice(0, shown) as f (f.id)}
-      {@const change = diff?.changes.get(f.path)}
-      {@const bad = f.status === "failed" || f.status === "uploading"}
       <li
         class="grid gap-x-4 gap-y-0.5 border-b border-line-soft py-2 sm:grid-cols-[minmax(0,1fr)_auto]"
         data-file={f.path}
@@ -88,11 +92,13 @@
       >
         <p class="data break-all">
           {f.path}
-          {#if change && change !== "unchanged"}<span class="font-bold">({change})</span>{/if}
+          {#if changed(f)}<span class="font-bold">({changed(f)})</span>{/if}
         </p>
         <p class="data text-muted sm:text-right">{formatBytes(f.size)}</p>
         <p
-          class="text-meta break-words {bad ? 'font-semibold' : 'text-muted'}"
+          class="text-meta break-words {f.status === 'failed' || f.status === 'uploading'
+            ? 'font-semibold'
+            : 'text-muted'}"
           role={f.status === "failed" ? "alert" : undefined}
         >
           {facts(f)}{f.key ? " · stays where it is in the bucket" : ""}

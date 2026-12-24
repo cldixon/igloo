@@ -39,11 +39,10 @@ below it, so `maya.<pds-host>` leads nowhere, and Igloo has to ask this server i
 | Where                   | Setting                                    |
 | ----------------------- | ------------------------------------------ |
 | `instance`              | `IGLOO_HANDLE_RESOLVER=https://<pds-host>` |
-| `main-site`             | `IGLOO_HANDLE_SERVICE=https://<pds-host>`  |
+| `main-site`             | `IGLOO_HANDLE_RESOLVER=https://<pds-host>` |
 | The CLI, MCP and Python | `IGLOO_HANDLE_RESOLVER=https://<pds-host>` |
 
-(The spec gives both servers `IGLOO_HANDLE_RESOLVER`. The main site doesn't read it yet; setting both
-there does no harm.)
+Handles are then asked of this server only, so accounts elsewhere can't sign in by handle.
 
 Signing in then works by typing the handle. Typing the DID works without any of this. With a domain of
 your own and a wildcard record (`*.pds.example.com`) pointing at the service, none of it is needed.

@@ -1,7 +1,6 @@
 /**
- * The database interface everything in igloo is written against: the small
- * part of Cloudflare D1's API the code grew up with. `openDatabase` in
- * `@igloo/platform/sqlite` is the implementation; a D1 binding also fits.
+ * The database interface everything in igloo is written against.
+ * `openDatabase` in `@igloo/platform/sqlite` is the implementation.
  */
 export interface SqlDatabase {
   /** One statement. Nothing is checked or run until first(), all(), run() or batch(). */

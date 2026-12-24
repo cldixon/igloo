@@ -224,9 +224,7 @@ export function clientMetadata(
 /**
  * Resolve handles the decentralized way first (DNS TXT over HTTPS, then the
  * handle's /.well-known/atproto-did), and fall back to asking a service's
- * com.atproto.identity.resolveHandle. The fallback matters on Workers: a
- * Worker can't always reach Cloudflare's own DNS-over-HTTPS endpoint, so the
- * DNS path alone fails for handles that are DNS-only, like bsky.app.
+ * com.atproto.identity.resolveHandle, for when DNS over HTTPS can't be reached.
  */
 export class FallbackHandleResolver implements HandleResolver {
   constructor(private readonly resolvers: HandleResolver[]) {}
@@ -246,33 +244,6 @@ export class FallbackHandleResolver implements HandleResolver {
   }
 }
 
-/**
- * The AT Protocol libraries build requests with `redirect: "error"` (refuse
- * redirects), which the Workers runtime's Request constructor rejects
- * outright. On Workers, make the constructor map it to "manual": a redirect
- * then comes back as a 3xx, which the libraries reject because it isn't OK,
- * so the effect is the same. Elsewhere this does nothing.
- */
-export function installWorkersRequestShim(force = false): void {
-  const g = globalThis as { Request: typeof Request; __iglooRequestShim?: true };
-  const onWorkers = globalThis.navigator?.userAgent === "Cloudflare-Workers";
-  if ((!onWorkers && !force) || g.__iglooRequestShim) return;
-  const NativeRequest = g.Request;
-  class WorkersRequest extends NativeRequest {
-    constructor(input: RequestInfo | URL, init?: RequestInit) {
-      super(input, init?.redirect === "error" ? { ...init, redirect: "manual" } : init);
-    }
-    // Requests the runtime makes (incoming ones) must still pass instanceof Request.
-    static [Symbol.hasInstance](value: unknown) {
-      return value instanceof NativeRequest;
-    }
-  }
-  g.Request = WorkersRequest as typeof Request;
-  g.__iglooRequestShim = true;
-}
-
-installWorkersRequestShim();
-
 export type FetchLike = (input: Request | string | URL, init?: RequestInit) => Promise<Response>;
 
 export type CreateOAuthClientOptions = {
@@ -284,8 +255,6 @@ export type CreateOAuthClientOptions = {
   sealer?: Sealer;
   fetch?: FetchLike;
   dohEndpoint?: string;
-  /** Service for the resolveHandle fallback. */
-  handleService?: string;
   /** Resolve handles by asking only this service, for networks that aren't in DNS. */
   handleResolverUrl?: string;
   plcDirectoryUrl?: string;
@@ -293,7 +262,7 @@ export type CreateOAuthClientOptions = {
 
 export type HandleResolverOptions = Pick<
   CreateOAuthClientOptions,
-  "fetch" | "dohEndpoint" | "handleService" | "handleResolverUrl"
+  "fetch" | "dohEndpoint" | "handleResolverUrl"
 >;
 
 /** Finds the DID for a handle: the same way for signing in as for naming other people. */
@@ -308,15 +277,13 @@ export function createHandleResolver(options: HandleResolverOptions = {}): Handl
       dohEndpoint: options.dohEndpoint ?? "https://cloudflare-dns.com/dns-query",
       fetch: doFetch,
     }),
-    new XrpcHandleResolver(options.handleService ?? "https://public.api.bsky.app", {
+    new XrpcHandleResolver("https://public.api.bsky.app", {
       fetch: doFetch,
     }),
   ]);
 }
 
 export function createOAuthClient(options: CreateOAuthClientOptions): OAuthClient {
-  // Bound through a closure: Workers' fetch throws "Illegal invocation" when
-  // called with another `this`, which is how the library calls it.
   const doFetch = (options.fetch ??
     ((input, init) => fetch(input, init))) as FetchLike as typeof fetch;
   return new OAuthClient({
@@ -359,7 +326,7 @@ export function oauthClientFor(
   origin: string,
   options: { scope: string; clientName: string; signingKeySecret?: string } & Pick<
     CreateOAuthClientOptions,
-    "sealer" | "fetch" | "dohEndpoint" | "handleService" | "handleResolverUrl" | "plcDirectoryUrl"
+    "sealer" | "fetch" | "dohEndpoint" | "handleResolverUrl" | "plcDirectoryUrl"
   >,
 ): Promise<OAuthClient> {
   const cacheKey = `${origin} ${options.scope}`;
@@ -374,8 +341,7 @@ export function oauthClientFor(
         : await signingKeyFromJwk(
             options.signingKeySecret ?? (await storedSigningJwk(db, options.sealer)),
           );
-      const { sealer, fetch, dohEndpoint, handleService, handleResolverUrl, plcDirectoryUrl } =
-        options;
+      const { sealer, fetch, dohEndpoint, handleResolverUrl, plcDirectoryUrl } = options;
       return createOAuthClient({
         db,
         metadata,
@@ -383,7 +349,6 @@ export function oauthClientFor(
         sealer,
         fetch,
         dohEndpoint,
-        handleService,
         handleResolverUrl,
         plcDirectoryUrl,
       });

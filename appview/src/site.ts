@@ -61,7 +61,7 @@ export class Site {
       options.fetch ??
       safeFetch({
         allowLoopback: settings.allowLoopback,
-        trusted: [settings.plcUrl, settings.handleService, settings.relayUrl ?? ""],
+        trusted: [settings.plcUrl, settings.handleResolver ?? "", settings.relayUrl ?? ""],
       });
     this.jobs = new JobQueue(db, options.jobs);
     this.moderation = new Moderation(db, this.jobs, settings.adminDids, settings.limits);

@@ -59,7 +59,7 @@ export async function loadDuckDB(source: DuckDBSource): Promise<DuckDB> {
     },
     eh: { mainModule: `${base}duckdb-eh.wasm`, mainWorker: `${base}duckdb-browser-eh.worker.js` },
   });
-  // Workers can't load cross-origin scripts directly; a same-origin blob can import it.
+  // Web workers can't load cross-origin scripts directly; a same-origin blob can import it.
   const workerUrl = URL.createObjectURL(
     new Blob([`importScripts("${bundle.mainWorker}");`], { type: "text/javascript" }),
   );
