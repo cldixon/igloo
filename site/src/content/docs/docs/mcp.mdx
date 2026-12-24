@@ -1,0 +1,29 @@
+---
+title: Connect an agent
+description: Igloo's MCP server lets Claude and other agents find, inspect and read your datasets.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+Igloo speaks the [Model Context Protocol](https://modelcontextprotocol.io), so an agent can look through
+your data the way you would: list the datasets, read a description, check the columns, see some rows.
+
+<Pending>The setup command and the list of tools will be confirmed with the first release.</Pending>
+
+## Claude Code
+
+The server is part of the [`igloo` command](/docs/command-line/). Once you have logged in:
+
+```sh
+claude mcp add igloo -- igloo mcp
+```
+
+## Give it only what it needs
+
+An agent can do what its token can do. Make it a token of its own, with an expiry date, so you can take it
+back without breaking anything else. A read-only token is enough for exploring.
+
+## Better answers
+
+Agents read titles, descriptions and column names to decide what to open. A sentence on what one row is,
+and what the units are, does more for the answers than any prompt.

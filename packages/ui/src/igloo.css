@@ -7,111 +7,15 @@
  *
  * The palette is Borealis (navy and mint), from the Igloo file in Paper. The
  * main site and every instance share it. Every color and font goes through a
- * token here, so a page never names one.
+ * token (tokens.css), so a page never names one.
  */
 
 @import "@fontsource-variable/geist/wght.css";
 @import "@fontsource-variable/geist-mono/wght.css";
+@import "./tokens.css";
 
 /* Let Tailwind see the classes used inside the shared components. */
 @source "./components";
-
-/* --- Palette: the only raw colors ------------------------------------------ */
-
-:root {
-  --page: #fff;
-  --ink: #061a3a;
-  --ink-muted: #4d6178;
-  --rule: #dce6ee;
-  --tile: #f1f6fa;
-  --ground: #062a66;
-  --panel: #0f3a7a;
-  --on-ground: #f4f8fb;
-  --on-ground-muted: #9fb3c8;
-  --brand: #34d6a6;
-  --on-brand: #062a66;
-  --page-link: #1450b4;
-  --ground-link: #34d6a6;
-  --accent: #7fc4f2;
-  /* Bars, steps and the aurora, between the brand color and the accent. */
-  --second: #3b9be0;
-  --aurora: linear-gradient(80deg, #3b9be0 35%, #34d6a6 90%);
-}
-
-/* --- Roles: what components use -------------------------------------------- */
-
-:root {
-  color-scheme: light;
-
-  /* Surfaces */
-  --bg: var(--page);
-  --surface: var(--page);
-  --sunken: var(--tile);
-
-  /* Text */
-  --fg: var(--ink);
-  --muted: var(--ink-muted);
-  --link: var(--page-link);
-
-  /* Lines: a table's header rule (strong), dividers and boxes (soft), and the
-     edge of something you can type in or press. */
-  --line: var(--ink);
-  --line-soft: var(--rule);
-  --edge: color-mix(in srgb, var(--ink-muted) 65%, var(--page));
-
-  /* Actions. Primary is the one filled button on a screen. */
-  --primary: var(--brand);
-  --primary-fg: var(--on-brand);
-  --focus: var(--page-link);
-
-  /* Status. "live" is published; "dark" is a draft or taken back. */
-  --live: var(--brand);
-  --dark: var(--ink-muted);
-  --danger: #c0262d;
-
-  /* Type */
-  --font-body: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: var(--font-body);
-  --font-code: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-
-  /* Shape */
-  --radius-control: 999px;
-  --radius-input: 8px;
-  --radius-panel: 12px;
-  --radius-card: 20px;
-
-  /* Widths */
-  --width-page: 75rem;
-  --width-reading: 47.5rem;
-  --width-form: 28rem;
-
-  /* Aliases read by @igloo/query's panel CSS */
-  --mono: var(--font-code);
-}
-
-/*
- * The dark ground: the top bar, a page's band, cards that stand out, and the
- * whole console. The same roles get their values for dark, so any component
- * works inside it unchanged.
- */
-.ground {
-  color-scheme: dark;
-  --bg: var(--ground);
-  --surface: var(--ground);
-  --sunken: var(--panel);
-  --fg: var(--on-ground);
-  --muted: var(--on-ground-muted);
-  --link: var(--ground-link);
-  --line: color-mix(in srgb, var(--on-ground) 45%, var(--ground));
-  --line-soft: color-mix(in srgb, var(--on-ground) 14%, var(--ground));
-  --edge: color-mix(in srgb, var(--on-ground) 45%, var(--ground));
-  --focus: var(--ground-link);
-  --live: var(--ground-link);
-  --dark: var(--on-ground-muted);
-  --danger: #ff8a80;
-  background: var(--bg);
-  color: var(--fg);
-}
 
 /* --- Tokens as Tailwind utilities (bg-bg, text-muted, border-line-soft…) --- */
 

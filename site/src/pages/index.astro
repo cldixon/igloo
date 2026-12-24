@@ -1,0 +1,163 @@
+---
+// The landing page: an ordinary Astro page, not a Starlight one, in Igloo's
+// design system (packages/ui/src/tokens.css). Anything longer belongs in the docs.
+import "@fontsource-variable/geist/wght.css";
+import "@fontsource-variable/geist-mono/wght.css";
+import "../../../packages/ui/src/tokens.css";
+import "../styles/landing.css";
+import Mark from "../components/Mark.astro";
+import { REPO, UNRELEASED } from "../consts";
+import { WAYS } from "../snippets";
+
+const title = "Igloo: a front door for your bucket";
+const description =
+  "Run one container next to your object storage and get web pages, an API, a command line and an MCP server for the files already in it.";
+
+// The example bucket in the hero: what is there, and what Igloo makes of it.
+const keys = [
+  { folder: "flows/", files: ["2024.parquet", "2025.parquet", "2026.parquet"] },
+  { folder: "stations/", files: ["stations.csv"] },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href={Astro.site} />
+    {UNRELEASED && <meta name="robots" content="noindex" />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Igloo" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={Astro.site} />
+    <meta name="twitter:card" content="summary" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="ground top">
+      <header class="wrap bar">
+        <a class="brand" href="/" translate="no"><Mark />Igloo</a>
+        <nav aria-label="Main">
+          <a href="/docs/">Docs</a>
+          <a href={REPO}>GitHub</a>
+        </nav>
+      </header>
+      <section class="hero" aria-labelledby="title">
+        <div class="aurora" aria-hidden="true"></div>
+        <div class="wrap">
+          <h1 id="title">A front door<br />for your bucket.</h1>
+          <p class="lead">
+            Run one container next to your object storage. The files already in it get web pages, an
+            API, a command line and an MCP server.
+          </p>
+          <p class="actions">
+            <a class="button primary" href="/docs/get-started/">Get started</a>
+            <a class="button" href="/docs/how-it-works/">How it works</a>
+          </p>
+          {UNRELEASED && <p class="note">Not released yet. The install steps are still being finished.</p>}
+        </div>
+      </section>
+    </div>
+
+    <main id="main">
+      <section class="wrap turn" aria-labelledby="turn">
+        <h2 id="turn">Folders in, datasets out</h2>
+        <p class="intro">
+          Point Igloo at a bucket with a key that can only read. It lists what is there and works out
+          the columns. Nothing is uploaded again, moved or renamed.
+        </p>
+        <div class="pair">
+          <figure>
+            <figcaption>Your bucket</figcaption>
+            <ul class="tree" role="list">
+              {
+                keys.map((k) => (
+                  <li>
+                    {k.folder}
+                    <ul role="list">
+                      {k.files.map((f) => (
+                        <li>{f}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))
+              }
+            </ul>
+          </figure>
+          <figure>
+            <figcaption>Your igloo</figcaption>
+            <ul class="sets" role="list">
+              <li>
+                <span class="address">data.example.com/<b>flows</b></span>
+                <span class="meta">3 files, parquet</span>
+                <span class="cols">station, date, flow_cfs</span>
+              </li>
+              <li>
+                <span class="address">data.example.com/<b>stations</b></span>
+                <span class="meta">1 file, csv</span>
+                <span class="cols">station, name, lat, lon</span>
+              </li>
+            </ul>
+          </figure>
+        </div>
+      </section>
+
+      <section class="wrap ways" aria-labelledby="ways">
+        <h2 id="ways">Use it from anywhere</h2>
+        <p class="intro">
+          The browser is one way in. These read the same datasets, under the same names.
+        </p>
+        {
+          WAYS.map((way) => (
+            <article class="way" aria-labelledby={way.id}>
+              <div>
+                <h3 id={way.id}>{way.title}</h3>
+                <p>{way.text}</p>
+                <a href={way.href}>{way.link}</a>
+              </div>
+              <pre class="ground" tabindex="0"><code>{way.code}</code></pre>
+            </article>
+          ))
+        }
+      </section>
+
+      <section class="wrap facts" aria-label="What Igloo does with your data">
+        <div>
+          <h3>Your files stay yours</h3>
+          <p>They stay in your bucket. Stop the container, and everything is where it was.</p>
+        </div>
+        <div>
+          <h3>Any S3-compatible storage</h3>
+          <p>Cloudflare R2, Amazon S3, Railway, MinIO and others. The server is one Docker image.</p>
+        </div>
+        <div>
+          <h3>You decide who sees what</h3>
+          <p>One owner login, access tokens for tools, and links that expire for everyone else.</p>
+        </div>
+      </section>
+
+      <section class="wrap">
+        <div class="ground start">
+          <div>
+            <h2>Put it in front of your data</h2>
+            <p>You need a bucket and somewhere to run one container, such as Railway.</p>
+          </div>
+          <a class="button primary" href="/docs/get-started/">Get started</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap foot">
+      <p>Igloo is open source, under the <a href={`${REPO}/blob/main/LICENSE`}>MIT licence</a>.</p>
+      <nav aria-label="Footer">
+        <a href="/docs/">Docs</a>
+        <a href={REPO}>GitHub</a>
+      </nav>
+    </footer>
+  </body>
+</html>

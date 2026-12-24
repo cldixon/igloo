@@ -1,0 +1,36 @@
+---
+// The docs header's title: the landing page's lockup, linking home, and "Docs".
+import Mark from "./Mark.astro";
+---
+
+<div class="site-title">
+  <a href="/" class="name" translate="no" aria-label="Igloo home"><Mark />Igloo</a>
+  <a href="/docs/" class="docs">Docs</a>
+</div>
+
+<style>
+  .site-title {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    white-space: nowrap;
+  }
+  a {
+    text-decoration: none;
+    font-size: 1.25rem;
+    letter-spacing: -0.03em;
+  }
+  .name {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-weight: 600;
+    color: var(--on-ground);
+  }
+  .docs {
+    color: var(--on-ground-muted);
+  }
+  .docs:hover {
+    color: var(--on-ground);
+  }
+</style>

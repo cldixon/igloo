@@ -1,0 +1,17 @@
+---
+title: Run it with Docker
+description: Run Igloo on a home server, a virtual machine or any cloud that runs containers.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+Igloo is one image. Anything that runs containers can run it, with these three things:
+
+- **A small disk**, mounted into the container, which keeps your descriptions, tokens and links.
+- **The settings** for your bucket and your login, as environment variables.
+- **A public HTTPS address**, if anyone but you will use it. Put a web server such as Caddy in front, or
+  use what your host offers.
+
+Run only one copy at a time. The disk holds a SQLite database, which can't be shared between two.
+
+<Pending>The image's name and the full command will be added when it is published.</Pending>

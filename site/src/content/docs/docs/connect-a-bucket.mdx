@@ -1,0 +1,110 @@
+---
+title: Connect a bucket
+description: How to make a read-only key for Cloudflare R2, Amazon S3, Railway or MinIO, and what to give Igloo.
+---
+
+import { Tabs, TabItem } from "@astrojs/starlight/components";
+import Pending from "../../../components/Pending.astro";
+
+Igloo needs five things to reach a bucket: its **name**, its **endpoint**, its **region**, and a key's
+**ID** and **secret**.
+
+Start with a key that can only read. Igloo can then list, preview and share everything in the bucket, and
+no mistake or break-in on the server can change a file.
+
+## Make the key
+
+<Tabs syncKey="provider">
+<TabItem label="Cloudflare R2">
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview), open **R2**
+   and choose **Manage** next to **API Tokens**.
+2. Choose **Create Account API token**.
+3. Under **Permissions**, pick **Object Read only**.
+4. Pick **Apply to specific buckets only**, and choose your bucket.
+5. Create it, and copy the **Access Key ID** and **Secret Access Key**. The secret is shown once.
+
+|          |                                                 |
+| -------- | ----------------------------------------------- |
+| Endpoint | `https://<account id>.r2.cloudflarestorage.com` |
+| Region   | `auto`                                          |
+
+</TabItem>
+<TabItem label="Amazon S3">
+
+1. In IAM, create a user for Igloo with this policy, using your bucket's name:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": "s3:ListBucket",
+         "Resource": "arn:aws:s3:::my-bucket"
+       },
+       {
+         "Effect": "Allow",
+         "Action": "s3:GetObject",
+         "Resource": "arn:aws:s3:::my-bucket/*"
+       }
+     ]
+   }
+   ```
+
+2. Create an access key for that user, and copy its ID and secret.
+
+|          |                                   |
+| -------- | --------------------------------- |
+| Endpoint | Leave it empty                    |
+| Region   | The bucket's, such as `us-east-1` |
+
+:::caution
+Amazon charges you for data that people download. If a dataset is large and public, look at the price
+first. R2 and Railway don't charge for downloads.
+:::
+
+</TabItem>
+<TabItem label="Railway">
+
+1. Open the bucket in your project and go to its **Credentials** tab.
+2. Choose **Add read-only credentials**, and copy the read-only access key ID and secret.
+3. Copy the bucket name, endpoint and region from the same tab.
+
+</TabItem>
+<TabItem label="MinIO and others">
+
+Make an access key whose policy allows `s3:ListBucket` on the bucket and `s3:GetObject` on its objects,
+as in the Amazon tab.
+
+|          |                                               |
+| -------- | --------------------------------------------- |
+| Endpoint | The storage server's own public HTTPS address |
+| Region   | Often `us-east-1`                             |
+
+Readers download straight from the bucket, so the endpoint has to be one that they can reach.
+`http://minio:9000`, inside a Docker network, won't work.
+
+</TabItem>
+</Tabs>
+
+## Give it to Igloo
+
+<Pending>
+  Where these five go is being settled with the first release. They will be environment variables,
+  listed in the [settings](/docs/settings/).
+</Pending>
+
+## If it doesn't connect
+
+| What you see                          | What to check                                                           |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| Access denied                         | The key is for this bucket, and may list it as well as read it          |
+| No such bucket                        | The name, and that the endpoint is for the right account                |
+| Signature doesn't match               | The secret was copied whole; the region is right                        |
+| The listing works but downloads don't | The endpoint can be reached from your browser, not just from the server |
+
+## Let Igloo write
+
+You only need this to upload files through Igloo. Make a second key that can read and write
+(**Object Read & Write** on R2; add `s3:PutObject` on S3) and use it instead.

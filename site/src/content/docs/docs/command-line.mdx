@@ -1,0 +1,43 @@
+---
+title: Command line
+description: The igloo command lists, previews and downloads your datasets from a terminal or a script.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+`igloo` works with your datasets from a terminal. It runs on macOS and Linux.
+
+<Pending>The commands below show the intended shape. Names and options may still change.</Pending>
+
+## Connect it
+
+Make an access token in your igloo's settings, then:
+
+```sh
+igloo login https://data.example.com
+```
+
+It asks for the token and keeps it for next time.
+
+## Look around
+
+```sh
+igloo ls                                # your datasets
+igloo ls flows                          # the files in one
+igloo info flows                        # its description, columns and size
+igloo cat flows/2026.parquet --head 5   # the first rows
+```
+
+`cat` reads only the part of the file it needs, so it is quick on large files too.
+
+## Download
+
+```sh
+igloo get flows                  # into ./flows
+igloo get flows --output data    # somewhere else
+```
+
+## In scripts
+
+Add `--json` to any command to get JSON instead of text. Without a saved login, `igloo` reads
+`IGLOO_INSTANCE` and `IGLOO_TOKEN` from the environment.

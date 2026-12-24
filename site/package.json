@@ -1,0 +1,27 @@
+{
+  "name": "igloo-site",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "check": "astro check",
+    "preview": "astro preview",
+    "deploy": "bun run build && cf-wrangler build && cf deploy --prebuilt"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.1",
+    "@fontsource-variable/geist": "^5.2.8",
+    "@fontsource-variable/geist-mono": "^5.2.7",
+    "@lucide/astro": "1.88.0",
+    "astro": "7.4.12",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.10",
+    "cf": "1.0.0-beta.21",
+    "starlight-links-validator": "0.27.0",
+    "typescript": "^5.9.3",
+    "wrangler": "4.152.0"
+  }
+}

@@ -10,3 +10,9 @@ instance/web/build/
 
 spec/fixtures/manifest.valid.json
 spec/fixtures/data/
+
+# Build output
+site/dist/
+site/.astro/
+site/.cloudflare/
+site/.wrangler/

@@ -1,0 +1,29 @@
+---
+title: Security
+description: Which keys exist, who holds them, and what to do if one leaks.
+---
+
+| Key               | Who holds it                   | What it opens               | How to cut it off                  |
+| ----------------- | ------------------------------ | --------------------------- | ---------------------------------- |
+| **Bucket key**    | The Igloo server, as a setting | The whole bucket            | Delete it at your storage provider |
+| **Owner login**   | You                            | Everything in your igloo    | Change it in the settings          |
+| **Access token**  | A tool or a job                | What you allowed it         | Delete it in your igloo            |
+| **Share link**    | Whoever has it                 | One dataset                 | End it in your igloo               |
+| **Download link** | A reader's browser or tool     | One file, for a few minutes | It runs out by itself              |
+
+## Keep it safe
+
+- **Use a read-only bucket key** unless you upload through Igloo. Then the worst a break-in can do is read.
+- **Use one key per bucket**, not one for your whole storage account.
+- **Give each tool its own token**, with an expiry date.
+- **Install updates.** An old version keeps its old flaws until you do.
+
+## What Igloo doesn't protect
+
+Datasets that aren't public are access-controlled, not encrypted. Your storage provider, and whoever runs
+your server, could read them.
+
+## Report a problem
+
+Please report flaws privately, under **Security** on
+[GitHub](https://github.com/cldixon/igloo/security), rather than in an issue.

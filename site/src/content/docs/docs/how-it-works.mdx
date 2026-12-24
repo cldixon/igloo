@@ -1,0 +1,37 @@
+---
+title: How it works
+description: What the Igloo server does, where everything is kept, and how a file gets from your bucket to a reader.
+---
+
+import Diagram from "../../../components/Diagram.astro";
+
+An igloo has two parts: **your bucket**, which holds the files, and **one container**, which holds
+everything else.
+
+<Diagram />
+
+## From a bucket to datasets
+
+When you connect a bucket, Igloo lists its keys. It doesn't copy the files or change them. It groups them
+into datasets and reads just enough of each file to learn its columns. For Parquet that is the footer, a
+few kilobytes even when the file is very large.
+
+## When someone downloads a file
+
+1. Their tool asks Igloo for the file.
+2. Igloo checks that they may have it.
+3. Igloo answers with a **signed link**: an address in your bucket that works for a few minutes.
+4. The file comes straight from the bucket.
+
+So large files don't pass through the container, and a small one is enough. Your bucket key never leaves
+the server.
+
+## What is kept where
+
+| What                                         | Where                 | If you lose it                                      |
+| -------------------------------------------- | --------------------- | --------------------------------------------------- |
+| Your files                                   | Your bucket           | They are gone, unless you have another copy         |
+| Titles, descriptions, tokens and share links | The container's disk  | You'd set them up again; your files aren't affected |
+| The bucket key and other settings            | Environment variables | Enter them again                                    |
+
+That is why the bucket is the thing to [back up first](/docs/updates-and-backups/).

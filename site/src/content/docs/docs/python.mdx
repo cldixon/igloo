@@ -1,0 +1,30 @@
+---
+title: Python
+description: Load a dataset from your igloo into Arrow, pandas, Polars or DuckDB.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+<Pending>The package isn't on PyPI yet, and names may still change.</Pending>
+
+```sh
+pip install igloo-data
+```
+
+```python
+import igloo
+
+table = igloo.load("data.example.com/flows")
+table = igloo.load("data.example.com/flows", columns=["date", "flow_cfs"])
+```
+
+With `columns`, only those columns are downloaded from Parquet files.
+
+pandas, Polars and DuckDB are optional:
+
+```sh
+pip install "igloo-data[pandas,polars,duckdb]"
+```
+
+The package uses the login that the [command line](/docs/command-line/) saved. In a notebook or a job
+without one, set `IGLOO_TOKEN`.

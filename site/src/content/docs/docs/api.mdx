@@ -1,0 +1,24 @@
+---
+title: HTTP API
+description: List datasets, read their columns and get download links over HTTP.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+Everything the pages show is also available as JSON, at your igloo's own address.
+
+<Pending>The routes will be listed here with the first release.</Pending>
+
+## Signing in
+
+Send an access token with each request. Public datasets don't need one.
+
+```sh
+curl https://data.example.com/api/datasets/flows \
+  -H "Authorization: Bearer $IGLOO_TOKEN"
+```
+
+## Downloads
+
+A download answers with a redirect to a signed link in your bucket, which works for a few minutes. Follow
+redirects (`curl -L`), and ask again for a new link rather than keeping an old one.

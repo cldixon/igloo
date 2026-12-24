@@ -1,0 +1,32 @@
+---
+title: Updates and backups
+description: How to move to a new version, what to back up, and how to replace a bucket key.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+## Update
+
+Each release is a new version of the image. Change the version your host runs, and start it again. The
+database updates itself when the new version starts.
+
+<Pending>The exact steps for Railway and Docker will be added with the first release.</Pending>
+
+## Back up
+
+1. **The bucket, first.** It holds your files, and Igloo has no other copy. Turn on versioning if your
+   provider has it, or copy the bucket to a second one.
+2. **The disk.** It holds titles, descriptions, tokens and share links. On Railway, turn on backups for the
+   volume.
+3. **The settings.** Keep them in a password manager.
+
+## Replace the bucket key
+
+Do this now and then, and at once if the key may have leaked.
+
+1. Make a second key at your provider, for the same bucket.
+2. Put it in Igloo's settings and restart.
+3. Check that your datasets still open.
+4. Delete the old key.
+
+Download links signed with the old key stop working when you delete it. Tools ask for a new one.

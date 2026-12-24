@@ -1,0 +1,30 @@
+---
+title: Share and control access
+description: Owner login, access tokens and expiring links, and which one to use.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+There are three ways to get into an igloo:
+
+|                     | For                                           | Lasts                                          |
+| ------------------- | --------------------------------------------- | ---------------------------------------------- |
+| **The owner login** | You, in the browser                           | Until you sign out                             |
+| **Access tokens**   | Your tools: command line, agents, API, Python | Until the date you set, or until you delete it |
+| **Share links**     | Someone else, for one dataset                 | Until the date you set                         |
+
+You can also make a dataset public. Anyone can then read it, without a login.
+
+<Pending>Where to click for each of these will be added with the first release.</Pending>
+
+## Which to use
+
+- **A colleague needs one dataset this week:** a share link. They need no account.
+- **A nightly job reads a dataset:** a token of its own, so that you can replace it without touching
+  anything else.
+- **The whole world may have it:** make it public.
+
+## What to know about links
+
+Anyone who has a share link can use it, so send it the way you would send the data itself. Ending a link
+stops new downloads. It can't take back what someone has already downloaded.
