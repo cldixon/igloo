@@ -59,7 +59,7 @@ const keys = [
             <a class="button primary" href="/docs/get-started/">Get started</a>
             <a class="button" href="/docs/how-it-works/">How it works</a>
           </p>
-          {UNRELEASED && <p class="note">Not released yet. The install steps are still being finished.</p>}
+          {UNRELEASED && <p class="note">Not released yet. The downloads aren't published.</p>}
         </div>
       </section>
     </div>
@@ -68,8 +68,7 @@ const keys = [
       <section class="wrap turn" aria-labelledby="turn">
         <h2 id="turn">Folders in, datasets out</h2>
         <p class="intro">
-          Point Igloo at a bucket with a key that can only read. It lists what is there and works out
-          the columns. Nothing is uploaded again, moved or renamed.
+          Connect a bucket with a key that can only read, and tick the folders you want. Each becomes a dataset with its own address, private until you say otherwise. Nothing is copied or moved.
         </p>
         <div class="pair">
           <figure>
@@ -110,7 +109,7 @@ const keys = [
       <section class="wrap ways" aria-labelledby="ways">
         <h2 id="ways">Use it from anywhere</h2>
         <p class="intro">
-          The browser is one way in. These read the same datasets, under the same names.
+          Each dataset has a page in the browser. Everything else reaches it under the same name.
         </p>
         {
           WAYS.map((way) => (
@@ -137,7 +136,7 @@ const keys = [
         </div>
         <div>
           <h3>You decide who sees what</h3>
-          <p>One owner login, access tokens for tools, and links that expire for everyone else.</p>
+          <p>Datasets start private. Give a tool a token, send a person a link that expires, or make a dataset public.</p>
         </div>
       </section>
 

@@ -5,7 +5,7 @@ description: Load a dataset from your igloo into Arrow, pandas, Polars or DuckDB
 
 import Pending from "../../../components/Pending.astro";
 
-<Pending>The package isn't on PyPI yet, and names may still change.</Pending>
+<Pending>`igloo-data` isn't on PyPI yet.</Pending>
 
 ```sh
 pip install igloo-data
@@ -14,17 +14,36 @@ pip install igloo-data
 ```python
 import igloo
 
-table = igloo.load("data.example.com/flows")
-table = igloo.load("data.example.com/flows", columns=["date", "flow_cfs"])
+table = igloo.load("data.example.com/flows")    # an Arrow table
 ```
 
-With `columns`, only those columns are downloaded from Parquet files.
+Load less, and it downloads less:
 
-pandas, Polars and DuckDB are optional:
-
-```sh
-pip install "igloo-data[pandas,polars,duckdb]"
+```python
+igloo.load("data.example.com/flows", files="2026/*.parquet", columns=["date", "flow_cfs"])
 ```
 
-The package uses the login that the [command line](/docs/command-line/) saved. In a notebook or a job
-without one, set `IGLOO_TOKEN`.
+## Look before you load
+
+```python
+igloo.datasets("data.example.com")              # what is there
+
+ds = igloo.dataset("data.example.com/flows")
+ds.title
+ds.files
+ds.to_pandas()                                  # or to_polars(), to_duckdb()
+ds.download()
+```
+
+## Query
+
+```python
+igloo.query("select station, avg(flow_cfs) from flows group by 1")
+```
+
+This runs on your computer. The short name `flows` works when you are signed in.
+
+## Sign in
+
+Python uses the [command line's sign-in](/docs/command-line/#sign-in). Where there isn't one, such as in a
+hosted notebook, set `IGLOO_INSTANCE` and `IGLOO_TOKEN`, or pass `token=`. Public datasets need neither.

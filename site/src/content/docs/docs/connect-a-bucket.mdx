@@ -4,13 +4,12 @@ description: How to make a read-only key for Cloudflare R2, Amazon S3, Railway o
 ---
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
-import Pending from "../../../components/Pending.astro";
 
-Igloo needs five things to reach a bucket: its **name**, its **endpoint**, its **region**, and a key's
-**ID** and **secret**.
+In your igloo, choose **Connect a bucket** and pick your provider. Igloo asks only for what that provider
+needs, and shows where to make the key.
 
-Start with a key that can only read. Igloo can then list, preview and share everything in the bucket, and
-no mistake or break-in on the server can change a file.
+Use a key that can only read, for that one bucket. Igloo can then list, preview and share what is in it,
+and no mistake or break-in on the server can change a file.
 
 ## Make the key
 
@@ -77,34 +76,63 @@ first. R2 and Railway don't charge for downloads.
 Make an access key whose policy allows `s3:ListBucket` on the bucket and `s3:GetObject` on its objects,
 as in the Amazon tab.
 
-|          |                                               |
-| -------- | --------------------------------------------- |
-| Endpoint | The storage server's own public HTTPS address |
-| Region   | Often `us-east-1`                             |
+|          |                              |
+| -------- | ---------------------------- |
+| Endpoint | The storage server's address |
+| Region   | Often `us-east-1`            |
 
-Readers download straight from the bucket, so the endpoint has to be one that they can reach.
-`http://minio:9000`, inside a Docker network, won't work.
+Backblaze B2, Tigris, DigitalOcean Spaces and Google Cloud Storage work too.
 
 </TabItem>
 </Tabs>
 
-## Give it to Igloo
+## Paste it in
 
-<Pending>
-  Where these five go is being settled with the first release. They will be environment variables,
-  listed in the [settings](/docs/settings/).
-</Pending>
+One box takes whatever the provider gave you: lines from a `.env` file, the output of `aws configure`, or
+an endpoint URL with the bucket in it. Igloo fills in the fields it recognizes. Then it checks the
+connection:
 
-## If it doesn't connect
+| It checks that it can | If not, look at                                                                |
+| --------------------- | ------------------------------------------------------------------------------ |
+| Reach the service     | The endpoint, or your account ID                                               |
+| Use the key           | Whether the ID and the secret were both copied whole                           |
+| Find the bucket       | Its name. Leave the name empty, and Igloo offers the buckets your key can list |
+| List its files        | Whether the key may list, not just read                                        |
+| Read part of one      | Whether the key may read, not just list                                        |
 
-| What you see                          | What to check                                                           |
-| ------------------------------------- | ----------------------------------------------------------------------- |
-| Access denied                         | The key is for this bucket, and may list it as well as read it          |
-| No such bucket                        | The name, and that the endpoint is for the right account                |
-| Signature doesn't match               | The secret was copied whole; the region is right                        |
-| The listing works but downloads don't | The endpoint can be reached from your browser, not just from the server |
+A wrong region is corrected when the provider says which one is right.
 
-## Let Igloo write
+The key is stored encrypted, and never shown again.
 
-You only need this to upload files through Igloo. Make a second key that can read and write
-(**Object Read & Write** on R2; add `s3:PutObject` on S3) and use it instead.
+## Pick folders
+
+Next come the bucket's folders. Tick the ones to add, and each becomes a dataset. A dataset can also be the
+whole bucket, or one file.
+
+A dataset shows whatever is in its folder now. When a pipeline adds a file tomorrow, the file is there; you
+don't have to publish anything. The counts of files and bytes catch up within about ten minutes.
+
+## If readers can't reach the storage
+
+Downloads normally go straight from the bucket. For storage on a private network, such as a MinIO at
+`http://minio:9000`, Igloo passes the files through itself instead. It chooses this by itself when the
+endpoint is `localhost`, a private address or a name without a dot, and you can change it in the bucket's
+settings.
+
+## Let Igloo add files
+
+A bucket is read-only in Igloo until you change it. You only need to if you want to upload through Igloo:
+
+1. Make a key that can also write: **Object Read & Write** on R2, or `s3:PutObject` as well on S3.
+2. Change the bucket's access to **write** in its settings, with the new key.
+
+Igloo then tests it by writing one empty file under `.igloo-check/` and removing it. Apart from that file of
+its own, Igloo never deletes anything in a bucket.
+
+To upload from the browser, the bucket also needs a CORS rule. If it has none, Igloo tries to set one, and
+otherwise it shows you what to add.
+
+## Connect it from outside
+
+Hosting platforms can connect one bucket with [environment variables](/docs/settings/#a-bucket). It appears
+as `default`, and can't be changed in the browser.

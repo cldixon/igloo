@@ -7,26 +7,39 @@ import Pending from "../../../components/Pending.astro";
 
 ## Update
 
-Each release is a new version of the image. Change the version your host runs, and start it again. The
-database updates itself when the new version starts.
+The database updates itself when a new version starts. With Docker:
 
-<Pending>The exact steps for Railway and Docker will be added with the first release.</Pending>
+```sh
+docker pull ghcr.io/cldixon/igloo
+docker stop igloo && docker rm igloo
+```
+
+Then use the same `docker run` command as before. Your data is in the `igloo` volume, so removing the container
+doesn't touch it. On Railway, redeploy the service.
+
+<Pending>There is no release to update to yet.</Pending>
 
 ## Back up
 
-1. **The bucket, first.** It holds your files, and Igloo has no other copy. Turn on versioning if your
-   provider has it, or copy the bucket to a second one.
-2. **The disk.** It holds titles, descriptions, tokens and share links. On Railway, turn on backups for the
-   volume.
-3. **The settings.** Keep them in a password manager.
+1. **The bucket, first.** It holds your files, and Igloo has no other copy. Turn on versioning if your provider
+   has it, or keep a second copy.
+2. **`/data`.** Names, descriptions, tokens and bucket connections are only there. On Railway, turn on backups
+   for the volume. With Docker:
 
-## Replace the bucket key
+   ```sh
+   docker stop igloo
+   docker run --rm -v igloo:/data:ro -v "$PWD":/backup alpine \
+     tar -czf /backup/igloo-data.tar.gz -C /data .
+   docker start igloo
+   ```
 
-Do this now and then, and at once if the key may have leaked.
+Keep that backup private. Unless you set `IGLOO_SECRET` yourself, it holds the secret that opens your bucket
+keys.
+
+## Replace a bucket key
+
+Do this now and then, and at once if a key may have leaked.
 
 1. Make a second key at your provider, for the same bucket.
-2. Put it in Igloo's settings and restart.
-3. Check that your datasets still open.
-4. Delete the old key.
-
-Download links signed with the old key stop working when you delete it. Tools ask for a new one.
+2. Enter it in the bucket's settings. Igloo checks it before saving.
+3. Delete the old key at the provider. Download links made with it stop working; tools ask for new ones.

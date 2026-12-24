@@ -1,0 +1,31 @@
+---
+title: Run it on Railway
+description: Run Igloo on Railway, with a public address and a disk.
+---
+
+import Pending from "../../../components/Pending.astro";
+
+Railway is the shortest way to an igloo with a public HTTPS address.
+
+<Pending>The Deploy on Railway button will be here with the first release.</Pending>
+
+The button makes a new, empty bucket and connects it for you. To use a bucket you already have, connect it in
+the browser afterwards.
+
+## Set it up yourself
+
+Make a service from the image `ghcr.io/cldixon/igloo`, then:
+
+| Setting      | Value                            |
+| ------------ | -------------------------------- |
+| Volume       | Mounted at `/data`               |
+| Networking   | Generate a domain, for port 8080 |
+| Health check | `/healthz`                       |
+| Replicas     | 1                                |
+
+Open the domain. The setup code is in the service's log.
+
+## Your own domain
+
+Add it to the service under **Networking**, and make the DNS record that Railway shows. Then set
+`IGLOO_PUBLIC_URL` to the new address, such as `https://data.example.com`, so that links use it.

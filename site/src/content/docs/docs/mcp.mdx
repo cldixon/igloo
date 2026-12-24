@@ -1,29 +1,56 @@
 ---
 title: Connect an agent
-description: Igloo's MCP server lets Claude and other agents find, inspect and read your datasets.
+description: Igloo's MCP server lets Claude and other agents find, inspect and query your datasets.
 ---
 
 import Pending from "../../../components/Pending.astro";
 
-Igloo speaks the [Model Context Protocol](https://modelcontextprotocol.io), so an agent can look through
-your data the way you would: list the datasets, read a description, check the columns, see some rows.
+Igloo speaks the [Model Context Protocol](https://modelcontextprotocol.io), so an agent can look through your
+data the way you would: list the datasets, read a description, check the columns, see some rows.
 
-<Pending>The setup command and the list of tools will be confirmed with the first release.</Pending>
+There are two ways to connect. Use the first if the agent runs on your computer.
 
-## Claude Code
+<Pending>The `igloo` command and the server image come with the first release.</Pending>
 
-The server is part of the [`igloo` command](/docs/command-line/). Once you have logged in:
+## On your computer
+
+This uses your [command line sign-in](/docs/command-line/#sign-in), and can run SQL and download files. In
+Claude Code:
 
 ```sh
 claude mcp add igloo -- igloo mcp
 ```
 
-## Give it only what it needs
+For other apps, the command is `igloo` and its argument is `mcp`.
 
-An agent can do what its token can do. Make it a token of its own, with an expiry date, so you can take it
-back without breaking anything else. A read-only token is enough for exploring.
+## Over the network
+
+Your igloo also serves MCP itself, at `/mcp`. Nothing has to be installed. In Claude Code:
+
+```sh
+claude mcp add --transport http igloo https://data.example.com/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Without a token, it covers your public datasets. Apps that can only sign in through a browser, and don't
+take a token, can use just those for now.
+
+## What an agent can do
+
+| Tool               | Does                              | On your computer | Over the network |
+| ------------------ | --------------------------------- | ---------------- | ---------------- |
+| `list_datasets`    | Finds datasets                    | Yes              | Yes              |
+| `describe_dataset` | Reads the description and columns | Yes              | Yes              |
+| `list_files`       | Lists files                       | Yes              | Yes              |
+| `preview_file`     | Shows the first rows              | Yes              | Yes              |
+| `query`            | Runs SQL on your computer         | Yes              | No               |
+| `download_file`    | Saves a file                      | Yes              | No               |
+| `get_file_link`    | Gets a link to a file             | No               | Yes              |
+
+It can't change anything. To let a local agent edit descriptions and make share links, add `--allow-write`
+after `igloo mcp`.
 
 ## Better answers
 
-Agents read titles, descriptions and column names to decide what to open. A sentence on what one row is,
-and what the units are, does more for the answers than any prompt.
+Agents choose what to open by its title, description and column names. A sentence on what one row is, and what
+the units are, helps more than a clever prompt.

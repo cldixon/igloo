@@ -1,24 +1,72 @@
 ---
 title: HTTP API
-description: List datasets, read their columns and get download links over HTTP.
+description: List datasets, read columns, preview rows and manage your igloo over HTTP.
 ---
 
-import Pending from "../../../components/Pending.astro";
+The API is at `/api/v1` on your igloo, and speaks JSON. The pages in the browser use the same one.
 
-Everything the pages show is also available as JSON, at your igloo's own address.
+## Sign in
 
-<Pending>The routes will be listed here with the first release.</Pending>
-
-## Signing in
-
-Send an access token with each request. Public datasets don't need one.
+Send an [access token](/docs/sharing/#access-tokens) with each request. Public datasets don't need one.
 
 ```sh
-curl https://data.example.com/api/datasets/flows \
+curl https://data.example.com/api/v1/datasets/flows \
   -H "Authorization: Bearer $IGLOO_TOKEN"
 ```
 
-## Downloads
+## Read
 
-A download answers with a redirect to a signed link in your bucket, which works for a few minutes. Follow
-redirects (`curl -L`), and ask again for a new link rather than keeping an old one.
+| Route                                | Gives                                                         |
+| ------------------------------------ | ------------------------------------------------------------- |
+| `GET /datasets`                      | The datasets you may read. `?q=` searches them                |
+| `GET /datasets/:name`                | One dataset, with its README                                  |
+| `GET /datasets/:name/files`          | Every file. `?folder=2026/` lists one level instead           |
+| `GET /datasets/:name/preview?path=…` | A file's columns, types and first rows. `rows` goes up to 200 |
+
+To get a file itself, use its [plain address](/docs/addresses/). File lists come in pages of at most 1,000:
+send the answer's `cursor` back to get the next one.
+
+## Change
+
+These need a `write` token.
+
+| Route                                | Does                                                                 |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| `POST /datasets`                     | Makes a dataset from `slug`, `bucket` and `prefix`                   |
+| `PATCH /datasets/:name`              | Changes its title, description, tags and so on, or makes it `public` |
+| `DELETE /datasets/:name`             | Forgets it. The files stay                                           |
+| `POST /datasets/:name/refresh`       | Counts its files again now                                           |
+| `POST /datasets/:name/uploads`       | Gives links to upload to, if the bucket allows writing               |
+| `GET`, `POST /datasets/:name/shares` | Lists or makes share links                                           |
+| `DELETE /shares/:id`                 | Ends a share link                                                    |
+
+## Buckets
+
+These need an `admin` token, except the two for browsing, which need `write`. A bucket's key is never in an
+answer.
+
+| Route                            | Does                                  |
+| -------------------------------- | ------------------------------------- |
+| `GET /buckets`                   | Lists them                            |
+| `POST /buckets/check`            | Tries a connection without saving it  |
+| `POST /buckets`                  | Checks a connection and saves it      |
+| `PATCH`, `DELETE /buckets/:name` | Changes or forgets one                |
+| `GET /buckets/:name/objects`     | Browses its folders and files         |
+| `GET /buckets/:name/suggestions` | Lists folders that look like datasets |
+
+## Errors
+
+An error has an ordinary HTTP status and says what went wrong:
+
+```json
+{
+  "error": "NotATable",
+  "message": "A sentence for a person",
+  "hint": "What to do about it"
+}
+```
+
+`hint` isn't always there. A private dataset that you may not read answers `404 NotFound`, the same as one that
+doesn't exist. After too many wrong passwords or codes you get `429`, with a `retry-after` header.
+
+The exact shapes are in [the source](https://github.com/cldixon/igloo/blob/main/packages/api/src/index.ts).

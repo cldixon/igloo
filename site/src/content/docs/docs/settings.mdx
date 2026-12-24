@@ -1,11 +1,35 @@
 ---
 title: Settings
-description: The environment variables Igloo reads.
+description: The environment variables Igloo reads. None is required.
 ---
 
-import Pending from "../../../components/Pending.astro";
+You manage buckets, datasets and tokens in the browser. Environment variables are for what has to be known
+from outside. **None is required.**
 
-Igloo is set up with environment variables. Titles, descriptions, tokens and links aren't settings: you
-change those in the browser.
+| Variable                 | What it's for                                                                             | If you leave it out                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `IGLOO_PUBLIC_URL`       | The address people use, for links                                                         | Railway's domain, or the address each request came to |
+| `IGLOO_PASSWORD`         | Your password, at least 10 characters                                                     | You choose one on the setup page                      |
+| `IGLOO_SETUP_CODE`       | The code the setup page asks for                                                          | One is made, and printed in the log                   |
+| `IGLOO_SECRET`           | Encrypts your bucket keys. At least 32 random characters                                  | One is made, and kept in `/data/secret`               |
+| `IGLOO_DATA_DIR`         | Where the database is                                                                     | `/data`                                               |
+| `PORT`                   | The port to listen on                                                                     | `8080`                                                |
+| `IGLOO_CLIENT_IP_HEADER` | The header in which your own proxy puts a visitor's address, for limiting wrong passwords | `x-real-ip` on Railway; none elsewhere                |
 
-<Pending>The full list will be added with the first release.</Pending>
+If you set `IGLOO_SECRET`, keep a copy. Without it, the bucket keys in a backup can't be read.
+
+## A bucket
+
+These connect one bucket from outside, named `default`. You can also connect buckets in the browser, and don't
+need these for that.
+
+| Variable                     | Value                                                    |
+| ---------------------------- | -------------------------------------------------------- |
+| `IGLOO_S3_BUCKET`            | Its name                                                 |
+| `IGLOO_S3_ENDPOINT`          | Its endpoint. Leave it out for Amazon                    |
+| `IGLOO_S3_REGION`            | Its region                                               |
+| `IGLOO_S3_ACCESS_KEY_ID`     | The key's ID                                             |
+| `IGLOO_S3_SECRET_ACCESS_KEY` | The key's secret                                         |
+| `IGLOO_S3_PREFIX`            | A folder to stay inside                                  |
+| `IGLOO_S3_ACCESS`            | `read`, which is the default, or `write`                 |
+| `IGLOO_S3_FORCE_PATH_STYLE`  | `1` for storage that needs the bucket's name in the path |

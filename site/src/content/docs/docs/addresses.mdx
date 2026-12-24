@@ -1,0 +1,54 @@
+---
+title: Addresses
+description: Every dataset and every file has a plain address that DuckDB, pandas, Polars, curl and browsers can read.
+---
+
+A dataset's address is your igloo's, plus its name:
+
+| Address                                           | What it is         |
+| ------------------------------------------------- | ------------------ |
+| `https://data.example.com/flows`                  | The dataset's page |
+| `https://data.example.com/flows/2026/`            | A folder in it     |
+| `https://data.example.com/flows/2026/may.parquet` | The file itself    |
+
+A file's address stays the same as long as the file does, so you can put it in a notebook, a script or a
+README.
+
+## Read a file
+
+For a public dataset, any tool that can read a URL can read the file:
+
+```sql
+-- DuckDB
+select * from 'https://data.example.com/flows/2026/may.parquet' limit 10;
+```
+
+```python
+import pandas as pd
+
+pd.read_parquet("https://data.example.com/flows/2026/may.parquet")
+```
+
+```sh
+curl -LO https://data.example.com/flows/2026/may.parquet
+```
+
+curl needs the `-L`, because Igloo answers with a redirect to your bucket. DuckDB and others that can read
+part of a file do so, which is quick even for large Parquet files.
+
+## Private files
+
+Send an [access token](/docs/sharing/#access-tokens):
+
+```sh
+curl -LO https://data.example.com/flows/2026/may.parquet \
+  -H "Authorization: Bearer $IGLOO_TOKEN"
+```
+
+Without one, a private file gives the same answer as one that doesn't exist: `404`. The
+[command line](/docs/command-line/) and [Python](/docs/python/) send your token for you.
+
+## In a web page
+
+Scripts on any site can fetch public files, with nothing to set up on the bucket. In that case the bytes pass
+through your igloo instead of coming straight from storage.

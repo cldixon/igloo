@@ -61,11 +61,24 @@ export default defineConfig({
         },
         {
           label: "Use your data",
-          items: ["docs/command-line", "docs/mcp", "docs/api", "docs/python", "docs/sharing"],
+          items: [
+            "docs/addresses",
+            "docs/sharing",
+            "docs/command-line",
+            "docs/mcp",
+            "docs/python",
+            "docs/api",
+          ],
         },
         {
           label: "Run it",
-          items: ["docs/docker", "docs/settings", "docs/updates-and-backups", "docs/security"],
+          items: [
+            "docs/railway",
+            "docs/docker",
+            "docs/settings",
+            "docs/updates-and-backups",
+            "docs/security",
+          ],
         },
       ],
     }),

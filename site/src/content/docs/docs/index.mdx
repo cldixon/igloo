@@ -1,35 +1,34 @@
 ---
 title: What Igloo is
-description: Igloo is a small server that puts pages, an API, a command line and MCP in front of the data in your object storage.
+description: Igloo is a small server that gives the data in your object storage addresses, pages, an API, a command line and MCP.
 prev: false
 ---
 
-Object storage is a good place to keep data and an awkward place to use it from. A bucket is a long
-list of keys. To look at one table, you need credentials, the right path and a tool that speaks S3.
+Object storage is a good place to keep data and an awkward place to use it from. To look at one table in
+a bucket, you need credentials, the right key and a tool that speaks S3.
 
-Igloo is a small server you run next to your bucket. It lists what is there as **datasets**, each with a
-short address such as `data.example.com/flows`, and lets you reach them in five ways:
+Igloo is a small server you run next to your bucket. You pick folders, and each becomes a **dataset** with
+a short address, such as `data.example.com/flows`. From then on you can reach it:
 
-|                                         |                                                              |
-| --------------------------------------- | ------------------------------------------------------------ |
-| **In the browser**                      | Pages that show each dataset's files, columns and first rows |
-| **[Command line](/docs/command-line/)** | `igloo`, for terminals and scripts                           |
-| **[MCP](/docs/mcp/)**                   | So that agents can find and read your data                   |
-| **[HTTP API](/docs/api/)**              | For anything you build yourself                              |
-| **[Python](/docs/python/)**             | From a name to a table in one line                           |
+- **In the browser**, on a page with its files, columns and first rows, where you can also query it
+- **[At a plain address](/docs/addresses/)**, from DuckDB, pandas, curl and anything else that reads a URL
+- **[On the command line](/docs/command-line/)**, with `igloo`
+- **[Through MCP](/docs/mcp/)**, so that agents can find and read it
+- **[From Python](/docs/python/)**, in one line
+- **[Over HTTP](/docs/api/)**, from anything you build yourself
 
 ## What it doesn't do
 
-- **It doesn't keep your files.** They stay in your bucket, where you put them. If you stop using Igloo,
-  nothing has to be moved back.
-- **It isn't a hosted service.** You run it, on your own domain. There is no Igloo account.
-- **It isn't a data warehouse.** It helps you find, read and share files. DuckDB, Polars, Spark and
-  others can still query the bucket directly.
+- **It doesn't keep your files.** They stay in your bucket, where you put them. Igloo never deletes one. If
+  you stop using it, nothing has to be moved back.
+- **It isn't a hosted service.** You run it, on your own address. There is no Igloo account.
+- **It isn't a database.** The server never runs SQL. Queries run in your browser, on your computer or in
+  the tools you already use.
 
 ## Is it for you?
 
-It fits if you already have Parquet, CSV or JSON files in a bucket, and you want to stop writing the same
-glue to list, preview and share them. It works for one person's projects, and for a small team where one
-person runs it.
+It fits if you have Parquet, CSV or JSON files in a bucket and keep writing the same glue to list, preview
+and share them. One person runs an igloo and signs in to it. Everyone else gets a link or a token, or
+reads what is public.
 
 Next: [get started](/docs/get-started/).

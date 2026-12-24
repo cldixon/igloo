@@ -1,57 +1,69 @@
 ---
 title: Get started
-description: Deploy Igloo on Railway or with Docker, connect a bucket and open your first dataset.
+description: Run Igloo, connect a bucket and open your first dataset.
 ---
 
 import { LinkCard, CardGrid, Steps } from "@astrojs/starlight/components";
 import Pending from "../../../components/Pending.astro";
 
-You need:
-
-- **A bucket** at any S3-compatible provider, with files in it.
-- **Somewhere to run a container.** This page uses Railway. For your own machine, see
-  [Docker](/docs/docker/).
+You need a bucket with files in it, at any S3-compatible provider, and somewhere to run a container.
 
 <Pending>
-  The Railway button and the command line downloads aren't published yet. The order of the steps is
-  settled; the details will be filled in with the first release.
+  The image `ghcr.io/cldixon/igloo` and the Railway button aren't out yet. These are the steps for
+  when they are.
 </Pending>
 
 <Steps>
 
-1. **Make a key for the bucket.**
+1. **Start it.** On your own machine, to try it:
 
-   Make one that can only read, for that bucket only. [Connect a bucket](/docs/connect-a-bucket/) says
-   where to click for each provider. You get an access key ID and a secret access key.
+   ```sh
+   docker run -d --name igloo -p 8080:8080 -v igloo:/data ghcr.io/cldixon/igloo
+   ```
 
-2. **Deploy.**
+   No settings are needed. To give it a public address, see [Docker](/docs/docker/) or
+   [Railway](/docs/railway/).
 
-   Use the Deploy on Railway button. Railway asks for the bucket's settings and your owner password,
-   then starts the container and gives it an address.
+2. **Choose a password.** Open the address, which is `http://localhost:8080` if you used the command above.
+   It asks for a setup code, which stops a stranger from claiming your igloo first. The code is in the log:
 
-3. **Sign in.**
+   ```sh
+   docker logs igloo
+   ```
 
-   Open the address and sign in as the owner. Your folders are already listed as datasets.
+3. **Connect your bucket.** Pick your provider, and Igloo shows where to make a key that can only read.
+   Paste in what the provider gives you. Igloo checks the connection step by step, and says what to change
+   if something is wrong. [More about this](/docs/connect-a-bucket/).
 
-4. **Open one.**
+4. **Pick folders.** You see the bucket's folders, with their sizes and formats. Tick the ones to add. Each
+   becomes a dataset that only you can see.
 
-   Each dataset has a page with its files, their columns and the first rows. Give it a title and a
+5. **Open one.** Its page has the files, the columns and the first rows. Give it a title and a
    description, so that people and agents can tell what it is.
-
-5. **Connect your tools.**
-
-   Make an access token in the settings, then use it with the [command line](/docs/command-line/), an
-   [agent](/docs/mcp/), the [API](/docs/api/) or [Python](/docs/python/).
 
 </Steps>
 
 ## Then
 
 <CardGrid>
-  <LinkCard title="Share a dataset" href="/docs/sharing/" description="Make a link that expires." />
   <LinkCard
-    title="Use your own domain"
-    href="/docs/settings/"
-    description="And the other settings."
+    title="Use the command line"
+    href="/docs/command-line/"
+    description="Preview, query and download from a terminal."
+  />
+  <LinkCard
+    title="Connect an agent"
+    href="/docs/mcp/"
+    description="Let Claude look through your data."
+  />
+  <LinkCard
+    title="Share a dataset"
+    href="/docs/sharing/"
+    description="With a link that expires, or with everyone."
+  />
+  <LinkCard
+    title="Keep it running"
+    href="/docs/updates-and-backups/"
+    description="Updates, and what to back up."
   />
 </CardGrid>

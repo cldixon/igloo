@@ -1,5 +1,5 @@
 ---
-// Marks a step whose exact form waits for the release. The site can't go out
+// Marks a step that needs something not published yet. The site can't go out
 // with one: it fails the build once UNRELEASED is false (src/consts.ts).
 import { Aside } from "@astrojs/starlight/components";
 import { UNRELEASED } from "../consts";
@@ -7,4 +7,4 @@ import { UNRELEASED } from "../consts";
 if (!UNRELEASED) throw new Error(`${Astro.url.pathname} still has a <Pending> step`);
 ---
 
-<Aside type="caution" title="Not final"><slot /></Aside>
+<Aside type="caution" title="Not published yet"><slot /></Aside>

@@ -1,6 +1,6 @@
 /**
  * What the landing page shows for each way in, all on one example dataset.
- * Keep these the same as the docs pages they link to.
+ * Keep these the same as the docs pages they link to, and as docs/spec.md.
  */
 export interface Way {
   id: string;
@@ -13,19 +13,31 @@ export interface Way {
 
 export const WAYS: Way[] = [
   {
+    id: "address",
+    title: "A plain address",
+    text: "Every file has a URL that doesn't change. DuckDB, pandas, Polars and curl read public ones with nothing to install.",
+    href: "/docs/addresses/",
+    link: "How addresses work",
+    code: `-- in DuckDB
+select station, avg(flow_cfs)
+from 'https://data.example.com/flows/2026.parquet'
+group by station;`,
+  },
+  {
     id: "cli",
     title: "Command line",
-    text: "List, preview and download from a terminal or a script. Every command can print JSON.",
+    text: "List, preview, query and download from a terminal or a script. SQL runs on your computer and fetches only the bytes it needs.",
     href: "/docs/command-line/",
     link: "All the commands",
     code: `igloo ls flows
-igloo cat flows/2026.parquet --head 5
+igloo head flows/2026.parquet
+igloo query "select max(flow_cfs) from flows"
 igloo get flows`,
   },
   {
     id: "mcp",
     title: "MCP",
-    text: "Give an agent a token, and it can find a dataset, read its columns and look at rows before it writes a query.",
+    text: "An agent can find a dataset, read its columns and look at rows before it writes a query.",
     href: "/docs/mcp/",
     link: "Connect an agent",
     code: `claude mcp add igloo -- igloo mcp`,
@@ -33,10 +45,10 @@ igloo get flows`,
   {
     id: "api",
     title: "HTTP API",
-    text: "Plain JSON for listings and columns. Downloads are short-lived links straight to your bucket.",
+    text: "Listings, columns and previews as plain JSON, for whatever you build on top.",
     href: "/docs/api/",
     link: "Use the API",
-    code: `curl https://data.example.com/api/datasets/flows \\
+    code: `curl https://data.example.com/api/v1/datasets/flows \\
   -H "Authorization: Bearer $IGLOO_TOKEN"`,
   },
   {

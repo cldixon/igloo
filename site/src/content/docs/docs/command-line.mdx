@@ -1,43 +1,76 @@
 ---
 title: Command line
-description: The igloo command lists, previews and downloads your datasets from a terminal or a script.
+description: The igloo command lists, previews, queries, downloads and shares your datasets from a terminal or a script.
 ---
 
 import Pending from "../../../components/Pending.astro";
 
-`igloo` works with your datasets from a terminal. It runs on macOS and Linux.
+<Pending>The downloads for macOS and Linux will be linked here with the first release.</Pending>
 
-<Pending>The commands below show the intended shape. Names and options may still change.</Pending>
-
-## Connect it
-
-Make an access token in your igloo's settings, then:
+## Sign in
 
 ```sh
-igloo login https://data.example.com
+igloo login data.example.com
 ```
 
-It asks for the token and keeps it for next time.
+This opens your browser. Check that the code on the page matches the one in your terminal, and allow it. You
+can also lower what the command line may do there.
+
+After that you can write `flows` instead of `data.example.com/flows`. Public datasets need no sign-in; use
+the full name.
 
 ## Look around
 
 ```sh
-igloo ls                                # your datasets
-igloo ls flows                          # the files in one
-igloo info flows                        # its description, columns and size
-igloo cat flows/2026.parquet --head 5   # the first rows
+igloo ls                       # your datasets
+igloo ls flows                 # the files in one
+igloo info flows               # its description, files and columns
+igloo head flows/may.csv       # the first rows; -n 50 for more
+igloo open flows               # its page, in the browser
 ```
 
-`cat` reads only the part of the file it needs, so it is quick on large files too.
+`igloo` on its own lets you browse all of this in the terminal.
+
+## Query
+
+```sh
+igloo query "select station, avg(flow_cfs) from flows group by station"
+```
+
+The SQL runs on your computer, and only the bytes it needs are downloaded. A dataset is a table when its
+files share columns. One file is always a table, by its name in double quotes:
+
+```sh
+igloo query 'select * from "flows/2026/may.parquet" limit 10'
+```
 
 ## Download
 
 ```sh
-igloo get flows                  # into ./flows
-igloo get flows --output data    # somewhere else
+igloo get flows                          # into ./flows
+igloo get flows -o data                  # somewhere else
+igloo get flows -f 2026/may.parquet      # only some files
 ```
+
+Run it again to continue a download that was cut off, or to fetch what is new.
+
+## Add and change
+
+```sh
+igloo bucket add                                   # connect a bucket; asks for what it needs
+igloo add flows --bucket main --folder flows/      # make a dataset from a folder
+igloo put flows june.parquet --to 2026             # upload; needs a bucket that allows writing
+igloo forget flows                                 # remove it from Igloo; the files stay
+```
+
+See also [`igloo share`](/docs/sharing/#share-links) and [`igloo mcp`](/docs/mcp/). Every command explains
+itself with `--help`.
 
 ## In scripts
 
-Add `--json` to any command to get JSON instead of text. Without a saved login, `igloo` reads
-`IGLOO_INSTANCE` and `IGLOO_TOKEN` from the environment.
+Every command can print JSON with `--json`. In CI, set these instead of signing in:
+
+| Variable         | Value                                           |
+| ---------------- | ----------------------------------------------- |
+| `IGLOO_INSTANCE` | `https://data.example.com`                      |
+| `IGLOO_TOKEN`    | An [access token](/docs/sharing/#access-tokens) |
