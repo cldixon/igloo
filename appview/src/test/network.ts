@@ -160,7 +160,9 @@ export async function testSite(
 ) {
   const net = options.net ?? new FakeNetwork();
   const { db, dispose } = await createTestDb();
-  const jobs: JobOptions = { settleMs: 1, backoffMs: () => 1, ...options.jobs };
+  // No wait before a retry: idle() only waits for what is due, so a retry due a moment later could
+  // still be pending when a test looks.
+  const jobs: JobOptions = { settleMs: 1, backoffMs: () => 0, ...options.jobs };
   const site = await Site.open(testSettings(env), db, { fetch: net.fetch, ...options, jobs });
   return {
     net,
