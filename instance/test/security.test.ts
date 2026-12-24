@@ -20,7 +20,8 @@ import { join } from "node:path";
 import { createConsole } from "../src/api/console.ts";
 import { clientOf } from "../src/client.ts";
 import type { InstanceDetail } from "../src/shared/types.ts";
-import { contentSecurityPolicy, staticFiles } from "../src/static.ts";
+import { contentSecurityPolicy } from "../src/csp.ts";
+import { staticFiles } from "../src/static.ts";
 import {
   askGate,
   Browser,

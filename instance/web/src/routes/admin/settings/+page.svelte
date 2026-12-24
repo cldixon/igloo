@@ -222,7 +222,12 @@
               { label: "Bucket", value: detail.storage.bucket, mono: true },
               {
                 label: "Server",
-                value: detail.storage.endpoint ? hostOf(detail.storage.endpoint) : "Amazon S3",
+                value:
+                  detail.storage.provider === "r2"
+                    ? "Cloudflare R2"
+                    : detail.storage.endpoint
+                      ? hostOf(detail.storage.endpoint)
+                      : "Amazon S3",
                 mono: true,
               },
               { label: "Region", value: detail.storage.region, mono: true },

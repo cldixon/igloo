@@ -29,7 +29,8 @@ import {
   removeMembers,
 } from "@igloo/spaces";
 import { startTestNetwork, type TestAccount, type TestNetwork } from "@igloo/spaces/testing";
-import { createStorage, staticConnections, staticCredentials } from "@igloo/storage";
+import { createStorage, staticConnections } from "@igloo/storage";
+import { s3Opener, staticCredentials } from "@igloo/storage/s3";
 import { startS3Server, type TestBucket, type TestS3Server } from "@igloo/storage/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
@@ -171,10 +172,12 @@ beforeEach(() => {
   const connection = (o: Owner) => ({ ...o.bucket.connection, id: o.account.did });
   const storage = createStorage(
     staticConnections([connection(alice), connection(bob)]),
-    staticCredentials({
-      [alice.account.did]: alice.bucket.credentials,
-      [bob.account.did]: bob.bucket.credentials,
-    }),
+    s3Opener(
+      staticCredentials({
+        [alice.account.did]: alice.bucket.credentials,
+        [bob.account.did]: bob.bucket.credentials,
+      }),
+    ),
   );
   deps = {
     published: async (owner, dataset) => {

@@ -7,9 +7,16 @@
   "scripts": {
     "start": "bun src/server.ts",
     "dev": "bun scripts/dev.ts",
+    "dev:worker": "bun run build && bun cli/igloo.ts dev --local",
     "build": "cd web && bun --bun vite build",
-    "typecheck": "tsc --noEmit",
-    "check": "cd web && bun run check"
+    "types": "IGLOO_CONFIG=igloo.config.example.json cf workers types",
+    "typecheck": "tsc --noEmit && bun run types && tsc --noEmit -p tsconfig.worker.json",
+    "check": "cd web && bun run check",
+    "setup": "bun cli/igloo.ts setup",
+    "deploy": "bun run build && bun cli/igloo.ts deploy",
+    "deploy:dry": "IGLOO_CONFIG=igloo.config.example.json cf deploy --dry-run",
+    "secrets": "bun cli/igloo.ts secrets",
+    "pack": "bun scripts/pack.ts"
   },
   "dependencies": {
     "@igloo/lexicon": "workspace:*",
@@ -23,7 +30,10 @@
   },
   "devDependencies": {
     "@types/bun": "^1.2.0",
+    "cf": "1.4.0",
     "hyparquet-writer": "0.16.11",
-    "typescript": "^5.9.3"
+    "miniflare": "5.20261217.1",
+    "typescript": "^5.9.3",
+    "wrangler": "4.177.0"
   }
 }

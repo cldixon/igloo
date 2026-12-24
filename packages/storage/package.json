@@ -1,11 +1,13 @@
 {
   "name": "@igloo/storage",
   "version": "0.1.0",
-  "description": "S3 storage built around owners and connections",
+  "description": "Bucket storage (S3 and R2) built around owners and connections",
   "type": "module",
   "private": true,
   "exports": {
     ".": "./src/index.ts",
+    "./s3": "./src/s3.ts",
+    "./r2": "./src/r2.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

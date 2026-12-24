@@ -413,13 +413,15 @@ export function createConsole(inst: Instance): Hono<ConsoleEnv> {
   app.post("/datasets/:slug/ai-draft", async (c) => {
     const row = await load(c);
     requireUploads(inst, row.owner);
-    const { aiKey } = inst.settings;
-    if (!aiKey) throw new ApiError(404, "NoDrafts", "AI drafts are not set up on this instance");
+    const { askModel } = inst;
+    if (!askModel) throw new ApiError(404, "NoDrafts", "AI drafts are not set up on this instance");
     const pending = (await draftFiles(inst.db, row.owner, row.slug)).filter(
       (f) => f.status === "ready",
     );
     const files = pending.length > 0 ? pending.map(fileToManifest) : await versionFiles(row);
-    return c.json({ draft: await draftDocs(aiKey, { slug: row.slug, meta: rowMeta(row), files }) });
+    return c.json({
+      draft: await draftDocs(askModel, { slug: row.slug, meta: rowMeta(row), files }),
+    });
   });
 
   /** What is in the owner's bucket, to pick files from. Igloo's own files are left out. */

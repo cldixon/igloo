@@ -8,12 +8,11 @@ import {
   ReadOnlyError,
   StorageError,
   createStorage,
-  fromEnv,
   selfTest,
   staticConnections,
-  staticCredentials,
   type ObjectStore,
 } from "./index.ts";
+import { fromEnv, s3Opener, staticCredentials } from "./s3.ts";
 import { startS3Server, type TestBucket, type TestS3Server } from "./testing.ts";
 
 const ALICE = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
@@ -345,7 +344,7 @@ describe("owners", () => {
         { ...alice.connection, id: "a" },
         { ...bob.connection, id: "b" },
       ]),
-      staticCredentials({ a: alice.credentials, b: bob.credentials }),
+      s3Opener(staticCredentials({ a: alice.credentials, b: bob.credentials })),
     );
     await (await both.forOwner(ALICE))!.put("whose", "alice");
     await (await both.forOwner(BOB))!.put("whose", "bob");
@@ -360,7 +359,7 @@ describe("owners", () => {
   test("a resolver that answers with someone else's connection is refused", async () => {
     const confused = createStorage(
       { forOwner: async () => alice.connection, get: async () => alice.connection },
-      staticCredentials({ default: alice.credentials }),
+      s3Opener(staticCredentials({ default: alice.credentials })),
     );
     await expect(confused.forOwner(BOB)).rejects.toThrow("another owner");
     await expect(confused.readers.forOwner(BOB)).rejects.toThrow("another owner");
@@ -369,7 +368,7 @@ describe("owners", () => {
   test("a connection never borrows another's credentials", async () => {
     const storage = createStorage(
       staticConnections([alice.connection]),
-      staticCredentials({ other: bob.credentials }),
+      s3Opener(staticCredentials({ other: bob.credentials })),
     );
     await expect(storage.forOwner(ALICE)).rejects.toThrow("No credentials");
   });

@@ -2,12 +2,17 @@
  * AI drafts of a dataset's prose: a README (with a column table), a short
  * description and tags. The facts (file names, sizes, row counts, column types)
  * are measured; the model only writes words around them, and the owner reviews
- * everything before saving. Nothing here is saved. Needs IGLOO_AI_KEY.
+ * everything before saving. Nothing here is saved.
  */
 import type { DatasetMeta, ManifestFile } from "@igloo/lexicon";
 import { ApiError } from "../errors.ts";
 
 export const DRAFT_MODEL = "claude-haiku-5-5";
+/** For an instance on Cloudflare, which needs no key for it. */
+export const WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+/** Sends a prompt to a model and answers with its reply. Throws an ApiError when there is none. */
+export type AskModel = (prompt: string) => Promise<string>;
 
 /** The model needs examples of the files, not all 100,000. */
 const MAX_FILES = 50;
@@ -83,52 +88,79 @@ export function parseDraft(reply: string): Draft {
   };
 }
 
-/** Ask the model. `fetch` is there for tests. */
-export async function draftDocs(
-  key: string,
-  facts: DraftFacts,
-  doFetch: (url: string, init: RequestInit) => Promise<Response> = fetch,
-): Promise<Draft> {
-  const failed = (why: string) =>
-    new ApiError(
-      502,
-      "DraftFailed",
-      `Couldn't get a draft: ${why}. Try again, or write it yourself.`,
-    );
-  let res: Response;
+const failed = (why: string) =>
+  new ApiError(
+    502,
+    "DraftFailed",
+    `Couldn't get a draft: ${why}. Try again, or write it yourself.`,
+  );
+
+export async function draftDocs(ask: AskModel, facts: DraftFacts): Promise<Draft> {
+  const reply = await ask(draftPrompt(facts));
   try {
-    res = await doFetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: DRAFT_MODEL,
-        max_tokens: 16_000,
-        output_config: { effort: "low" },
-        messages: [{ role: "user", content: draftPrompt(facts) }],
-      }),
-      signal: AbortSignal.timeout(120_000),
-    });
-  } catch {
-    throw failed("the AI service didn't answer");
-  }
-  if (!res.ok) {
-    await res.body?.cancel();
-    throw failed(
-      res.status === 401 ? "IGLOO_AI_KEY was refused" : `the AI service answered ${res.status}`,
-    );
-  }
-  const { stop_reason, content } = (await res.json()) as {
-    stop_reason: string;
-    content: { type: string; text?: string }[];
-  };
-  if (stop_reason !== "end_turn") throw failed(`the model stopped early (${stop_reason})`);
-  try {
-    return parseDraft(content.flatMap((b) => (b.type === "text" ? [b.text ?? ""] : [])).join(""));
+    return parseDraft(reply);
   } catch {
     throw failed("the model's answer wasn't a draft");
   }
+}
+
+/** Claude, with the owner's own key (IGLOO_AI_KEY). `fetch` is there for tests. */
+export function claudeModel(
+  key: string,
+  doFetch: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
+): AskModel {
+  return async (prompt) => {
+    let res: Response;
+    try {
+      res = await doFetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: DRAFT_MODEL,
+          max_tokens: 16_000,
+          output_config: { effort: "low" },
+          messages: [{ role: "user", content: prompt }],
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch {
+      throw failed("the AI service didn't answer");
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw failed(
+        res.status === 401 ? "IGLOO_AI_KEY was refused" : `the AI service answered ${res.status}`,
+      );
+    }
+    const { stop_reason, content } = (await res.json()) as {
+      stop_reason: string;
+      content: { type: string; text?: string }[];
+    };
+    if (stop_reason !== "end_turn") throw failed(`the model stopped early (${stop_reason})`);
+    return content.flatMap((b) => (b.type === "text" ? [b.text ?? ""] : [])).join("");
+  };
+}
+
+/** Workers AI, through the binding an instance on Cloudflare has. */
+export function workersAiModel(ai: {
+  run(model: string, input: unknown): Promise<unknown>;
+}): AskModel {
+  return async (prompt) => {
+    let result: unknown;
+    try {
+      result = await ai.run(WORKERS_AI_MODEL, {
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 4096,
+      });
+    } catch {
+      throw failed("the AI service didn't answer");
+    }
+    // Workers AI parses a reply that is JSON by itself.
+    const { response } = (result ?? {}) as { response?: unknown };
+    return typeof response === "string" ? response : JSON.stringify(response ?? "");
+  };
 }

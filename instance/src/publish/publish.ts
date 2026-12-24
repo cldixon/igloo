@@ -78,6 +78,7 @@ async function publish(inst: Instance, owner: string, input: PublishInput): Prom
 
   const reader = await inst.storage.readers.forOwner(owner);
   if (!reader) throw new ApiError(409, "NoStorage", "This account has no storage here");
+  checkManifestSize(inst, input.manifest);
   const manifest = await loadManifest(reader, input.manifest);
   if (manifest.owner !== owner || manifest.dataset !== slug) {
     throw new ApiError(
@@ -210,6 +211,17 @@ export function refusePublicBucket(inst: Instance, owner: string): void {
     409,
     "PublicBucket",
     "This instance's bucket is public (IGLOO_S3_PUBLIC_URL), so nothing in it can be private. Use an instance with a private bucket.",
+  );
+}
+
+/** Reading a manifest takes several times its size in memory, which some hosts have little of. */
+export function checkManifestSize(inst: Instance, { size }: ManifestRef): void {
+  const { maxManifestBytes } = inst.settings;
+  if (size <= maxManifestBytes) return;
+  throw new ApiError(
+    413,
+    "TooManyFiles",
+    `This version's file list is ${size} bytes, and this instance can take ${maxManifestBytes}. Use fewer, larger files.`,
   );
 }
 

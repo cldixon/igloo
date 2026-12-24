@@ -5,7 +5,7 @@
 import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import type { SqlDatabase, SqlResult, SqlStatement } from "./sql.ts";
+import { toBinding, type SqlDatabase, type SqlResult, type SqlStatement } from "./sql.ts";
 
 export interface SqliteDatabase extends SqlDatabase {
   readonly path: string;
@@ -166,16 +166,6 @@ class BunStatement implements SqlStatement {
 
 function result<T>(results: T[], changes: number, last_row_id: number): SqlResult<T> {
   return { results, success: true, meta: { changes, last_row_id } };
-}
-
-/** An undefined value is nearly always a bug, and SQLite would store it as NULL. */
-function toBinding(value: unknown, index: number): SQLQueryBindings {
-  if (value === null || typeof value === "string" || typeof value === "number") return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (typeof value === "bigint" && BigInt.asIntN(64, value) === value) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (ArrayBuffer.isView(value)) return value as Uint8Array;
-  throw new TypeError(`Can't bind value ${index + 1}: unsupported type ${typeof value}`);
 }
 
 /** SQLite compiles only the first statement of a string and ignores the rest. Refuse instead. */

@@ -44,6 +44,7 @@ export type VersionRow = {
 };
 
 export type DraftFileRow = {
+  attempts: number;
   owner: string;
   slug: string;
   path: string;

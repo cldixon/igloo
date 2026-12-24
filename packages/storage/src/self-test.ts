@@ -1,5 +1,5 @@
 import { ReadOnlyError, StorageError } from "./errors.ts";
-import type { ObjectStore } from "./store.ts";
+import type { ObjectStore } from "./objects.ts";
 
 export type SelfTestCheck = {
   name:

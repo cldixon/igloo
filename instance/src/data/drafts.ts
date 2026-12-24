@@ -14,6 +14,7 @@ import {
   type Column,
 } from "@igloo/lexicon";
 import { NotFoundError, type ObjectStore } from "@igloo/storage";
+import { createHash } from "node:crypto";
 import { blake3 } from "@noble/hashes/blake3.js";
 import {
   deleteDraft,
@@ -35,20 +36,21 @@ import { ApiError, invalid, notFound } from "../errors.ts";
 import { readManifest } from "../gate/manifests.ts";
 import type { Instance } from "../instance.ts";
 import { release, requireUploads, reserve, writableStore } from "../limits.ts";
-import { publishVersion } from "../publish/publish.ts";
+import { checkManifestSize, publishVersion } from "../publish/publish.ts";
 import type { DraftFile, Published, UploadInstruction } from "../shared/types.ts";
-import { describe, mapLimit, some } from "../util.ts";
+import { describe, mapLimit, sleep, some } from "../util.ts";
 import { formatOf, profileFile } from "./profile.ts";
 import { completeUpload, forgetUpload, isThere, uploadLinks } from "./uploads.ts";
 
 const STAGING = "igloo/v1/uploads/";
-/** Copying within a bucket is one request, which S3 limits to 5 GB. Larger files go here and stay. */
-const MAX_COPY_BYTES = 5 * 1000 ** 3;
+/** Files too large to copy to their content address go here and stay. */
 const LARGE = "igloo/v1/files/";
 /** BLAKE3 is optional and slow in JavaScript, so only for files where that isn't felt. */
 const MAX_BLAKE3_BYTES = 64 * 1024 * 1024;
 /** How long an answer waits for hashing before it says "processing". */
 const PATIENCE_MS = 5000;
+/** Starts at checking one file, over restarts too. */
+const MAX_ATTEMPTS = 3;
 
 const uploaded = (file: DraftFileRow) => file.key.startsWith("igloo/v1/");
 
@@ -99,7 +101,7 @@ export async function uploadFiles(
     const direct = exists || (file.sha256 && file.size <= MAX_BLAKE3_BYTES);
     const key = direct
       ? blobKey(file.sha256!)
-      : `${file.size > MAX_COPY_BYTES ? LARGE : STAGING}${id}`;
+      : `${file.size > store.maxCopyBytes ? LARGE : STAGING}${id}`;
     return { ...file, id, exists, key };
   });
   await reserve(
@@ -301,6 +303,7 @@ export async function publishDraft(
       files: files.map(fileToManifest),
     });
     const manifest = { sha256: await manifestSha256(bytes), size: bytes.length };
+    checkManifestSize(inst, manifest);
     const key = manifestKey(manifest.sha256);
     await reserve(inst, store, [{ key, size: bytes.length }]);
     await store.put(key, bytes, { contentType: "application/json" });
@@ -323,23 +326,35 @@ export async function publishDraft(
 
 // --- Hashing and measuring ---
 
-/** Pick up what was being processed when the server last stopped. */
+/** Pick up what was being processed when the server last stopped. Ends when all of it is done. */
 export async function resumeProcessing(inst: Instance): Promise<void> {
   const { results } = await inst.db
     .prepare("SELECT id FROM draft_files WHERE status = 'processing'")
     .all<{ id: string }>();
-  for (const { id } of results) void processFile(inst, id);
+  await Promise.all(results.map(({ id }) => processFile(inst, id)));
 }
 
 /** Never rejects: a failure is noted on the file. */
 function processFile(inst: Instance, id: string, { trusted = false } = {}): Promise<void> {
-  return inst.jobs.add(async () => {
+  const running = inst.processing.get(id);
+  if (running) return running;
+  const job = inst.jobs.add(async () => {
+    // Counted first: a file that brings the server down mustn't do it forever.
     const row = await inst.db
-      .prepare("SELECT * FROM draft_files WHERE id = ? AND status = 'processing'")
+      .prepare(
+        "UPDATE draft_files SET attempts = attempts + 1 WHERE id = ? AND status = 'processing' RETURNING *",
+      )
       .bind(id)
       .first<DraftFileRow>();
     if (!row) return;
     try {
+      if (row.attempts > MAX_ATTEMPTS) {
+        throw new ApiError(
+          413,
+          "TooLargeToCheck",
+          "The server couldn't finish checking this file. If it is very large, publish it with the igloo command line, which checks it on your computer.",
+        );
+      }
       await measure(inst, row, trusted);
     } catch (error) {
       console.warn(`Couldn't process a file of ${row.slug}: ${describe(error)}`);
@@ -356,6 +371,9 @@ function processFile(inst: Instance, id: string, { trusted = false } = {}): Prom
         .run();
     }
   });
+  const done = job.finally(() => inst.processing.delete(id));
+  inst.processing.set(id, done);
+  return done;
 }
 
 async function measure(inst: Instance, row: DraftFileRow, trusted: boolean): Promise<void> {
@@ -405,7 +423,7 @@ async function hashObject(
   object: { body: ReadableStream<Uint8Array> },
   size: number,
 ): Promise<{ sha256: string; blake3: string | null }> {
-  const sha = new Bun.CryptoHasher("sha256");
+  const sha = createHash("sha256");
   const root = size <= MAX_BLAKE3_BYTES ? blake3.create() : null;
   let seen = 0;
   for await (const chunk of object.body as unknown as AsyncIterable<Uint8Array>) {
@@ -500,7 +518,7 @@ function dropUpload(inst: Instance, file: DraftFileRow): void {
 }
 
 function patiently(work: Promise<unknown>): Promise<unknown> {
-  return Promise.race([work, Bun.sleep(PATIENCE_MS)]);
+  return Promise.race([work, sleep(PATIENCE_MS)]);
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

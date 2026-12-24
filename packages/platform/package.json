@@ -6,6 +6,8 @@
   "private": true,
   "exports": {
     ".": "./src/index.ts",
+    "./durable": "./src/durable.ts",
+    "./workers-request": "./src/workers-request.ts",
     "./sqlite": "./src/sqlite.ts",
     "./web-sessions": "./src/web-sessions.ts",
     "./testing": "./src/testing.ts"

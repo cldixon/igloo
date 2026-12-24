@@ -1,8 +1,7 @@
 import {
   createStorage,
-  defaultCredentials,
   type Connection,
-  type CredentialSource,
+  type ConnectionOpener,
   type Storage,
 } from "@igloo/storage";
 import type { Settings } from "./settings.ts";
@@ -34,12 +33,9 @@ export function connectionFor(settings: Settings, owner: string): Connection {
 /** `isOwner` says whether a DID has an account here; nobody else has a connection. */
 export function instanceStorage(
   settings: Settings,
+  opener: ConnectionOpener,
   isOwner: (did: string) => Promise<boolean>,
 ): Storage {
-  const { credentials } = settings;
-  const source: CredentialSource = credentials
-    ? { forConnection: async () => async () => credentials }
-    : defaultCredentials();
   return createStorage(
     {
       forOwner: async (did) => ((await isOwner(did)) ? connectionFor(settings, did) : null),
@@ -49,6 +45,6 @@ export function instanceStorage(
         return did && (await isOwner(did)) ? connectionFor(settings, did) : null;
       },
     },
-    source,
+    opener,
   );
 }

@@ -12,8 +12,9 @@ import { join } from "node:path";
 import { CreateBucketCommand, S3Client } from "@aws-sdk/client-s3";
 import type { Connection } from "./connections.ts";
 import type { Credentials } from "./credentials.ts";
-import { fromEnv, SINGLE_CONNECTION_ID, type Storage } from "./storage.ts";
-import type { ObjectStore } from "./store.ts";
+import type { ObjectStore } from "./objects.ts";
+import { fromEnv } from "./s3.ts";
+import { SINGLE_CONNECTION_ID, type Storage } from "./storage.ts";
 
 const INSTALL = "go install github.com/versity/versitygw/cmd/versitygw@latest";
 

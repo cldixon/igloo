@@ -20,3 +20,11 @@ __pycache__/
 .pytest_cache/
 crates/igloo-python/python/igloo/*.so
 crates/igloo-python/python/igloo/*.pyd
+
+# Cloudflare: build output, generated types and local state
+.cloudflare/
+.wrangler/
+instance/dist/
+# Each owner's settings, written by `igloo setup`
+instance/*.config.json
+!instance/igloo.config.example.json

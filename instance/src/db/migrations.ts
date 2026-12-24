@@ -150,6 +150,10 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE versions ADD COLUMN terms_version TEXT`,
     ],
   },
+  {
+    name: "instance_0003",
+    statements: [`ALTER TABLE draft_files ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`],
+  },
 ];
 
 export const migrated = migratedDb(MIGRATIONS);

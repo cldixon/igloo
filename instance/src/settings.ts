@@ -6,7 +6,8 @@
  */
 import { isDid } from "@igloo/lexicon";
 import { isLoopback } from "@igloo/platform";
-import { fromEnv, SINGLE_CONNECTION_ID, type Connection, type Credentials } from "@igloo/storage";
+import { MAX_MANIFEST_BYTES } from "@igloo/lexicon";
+import type { Connection } from "@igloo/storage";
 
 export type Env = Record<string, string | undefined>;
 
@@ -24,15 +25,14 @@ export type Settings = {
   /** Limits for accounts that aren't admins, in multi mode. */
   quotaBytes: number;
   maxFileBytes: number;
+  /** The largest manifest this server has the memory for. */
+  maxManifestBytes: number;
   /** The bucket. In multi mode each account gets a folder inside this root. */
   bucket: Omit<Connection, "id" | "owner">;
-  /** Absent: the AWS default credential chain. */
-  credentials?: Credentials;
   linkSeconds: number;
   stream: boolean;
   /** Absent: don't notify a main site. */
   mainSite?: string;
-  aiKey?: string;
   /** For test networks: where DIDs and handles are looked up. */
   plcUrl?: string;
   handleResolver?: string;
@@ -50,10 +50,11 @@ export class SettingsError extends Error {
 }
 
 const GIB = 1024 ** 3;
-/** Any valid DID: fromEnv wants one, but the real owner isn't known until the claim. */
-const NOBODY = `did:plc:${"a".repeat(24)}`;
 
-export async function readSettings(env: Env): Promise<Settings> {
+/** Where the bucket is. Throws, naming the setting, when that can't be told. */
+export type BucketReader = (env: Env) => Promise<Settings["bucket"]>;
+
+export async function readSettings(env: Env, readBucket: BucketReader): Promise<Settings> {
   const problems: string[] = [];
   const text = (name: string) => env[name]?.trim() || undefined;
   /** Run a check, noting its problem instead of stopping at the first one. */
@@ -128,16 +129,10 @@ export async function readSettings(env: Env): Promise<Settings> {
 
   let bucket: Settings["bucket"] = { bucket: "", region: "", readOnly: false };
   try {
-    // @igloo/storage reads and checks its own IGLOO_S3_* variables.
-    const connection = await fromEnv(env, NOBODY).connections.get(SINGLE_CONNECTION_ID);
-    const { id: _id, owner: _owner, ...rest } = connection!;
-    bucket = rest;
+    bucket = await readBucket(env);
   } catch (error) {
     problems.push((error as Error).message);
   }
-
-  const accessKeyId = text("IGLOO_S3_ACCESS_KEY_ID");
-  const secretAccessKey = text("IGLOO_S3_SECRET_ACCESS_KEY");
 
   const settings: Settings = {
     publicUrl,
@@ -153,7 +148,7 @@ export async function readSettings(env: Env): Promise<Settings> {
       integer("IGLOO_MAX_FILE_BYTES", 5 * GIB, 0, Number.MAX_SAFE_INTEGER),
     ),
     bucket,
-    credentials: accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey } : undefined,
+    maxManifestBytes: MAX_MANIFEST_BYTES,
     linkSeconds: check(300, () => integer("IGLOO_LINK_SECONDS", 300, 1, 3600)),
     stream: check(false, () => flag("IGLOO_STREAM")),
     // Unset means the default; set but empty turns notifying off.
@@ -162,7 +157,6 @@ export async function readSettings(env: Env): Promise<Settings> {
         ? "https://igloo.cldixon.dev"
         : origin("IGLOO_MAIN_SITE", text("IGLOO_MAIN_SITE")),
     ),
-    aiKey: text("IGLOO_AI_KEY"),
     plcUrl: check(undefined, () => origin("IGLOO_PLC_URL", text("IGLOO_PLC_URL"))),
     handleResolver: check(undefined, () =>
       origin("IGLOO_HANDLE_RESOLVER", text("IGLOO_HANDLE_RESOLVER")),

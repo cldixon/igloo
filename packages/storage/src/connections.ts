@@ -7,6 +7,8 @@ export interface Connection {
   /** The DID whose files these are. Everything reached through it is theirs. */
   owner: string;
   bucket: string;
+  /** How it is reached: S3's API unless this says it is a Worker's own R2 binding. */
+  provider?: "r2";
   /** Folder inside the bucket that is the location root. Nothing outside it can be addressed. */
   prefix?: string;
   /** The provider's S3 endpoint; omit for AWS. */

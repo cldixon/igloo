@@ -6,7 +6,6 @@ import { createTools, TOOL_ROUTES } from "./api/tools.ts";
 import { clientOf, type Client } from "./client.ts";
 import { tooMany } from "./gate/index.ts";
 import type { Instance } from "./instance.ts";
-import { staticFiles } from "./static.ts";
 
 /** What the server knows about a request besides the request. */
 export type Incoming = { /** The socket's other end. */ address?: string };
@@ -15,11 +14,13 @@ export type Incoming = { /** The socket's other end. */ address?: string };
  * All of an instance's routes. The gate, the tool API and the console API are
  * separate apps, so none of them shares middleware or error answers with another.
  */
-export function createApp(inst: Instance, webDirectory: string): Hono<{ Bindings: Incoming }> {
+export function createApp(
+  inst: Instance,
+  pages: (pathname: string) => Response | Promise<Response>,
+): Hono<{ Bindings: Incoming }> {
   const app = new Hono<{ Bindings: Incoming; Variables: { client: Client } }>();
   const tools = createTools(inst);
   const consoleApi = createConsole(inst);
-  const pages = staticFiles(webDirectory, inst.settings);
   const { publicUrl, clientIpHeader } = inst.settings;
 
   app.onError(onError);

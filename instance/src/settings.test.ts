@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { s3Bucket } from "./s3.ts";
 import { readSettings, SettingsError, type Env } from "./settings.ts";
 
 const good: Env = {
@@ -11,14 +12,14 @@ const good: Env = {
 };
 
 const problems = async (change: Env): Promise<string[]> =>
-  readSettings({ ...good, ...change }).then(
+  readSettings({ ...good, ...change }, s3Bucket).then(
     () => [],
     (error) => (error as SettingsError).problems,
   );
 
 describe("readSettings", () => {
   test("the defaults", async () => {
-    const settings = await readSettings(good);
+    const settings = await readSettings(good, s3Bucket);
     expect(settings).toMatchObject({
       publicUrl: "https://data.example.com",
       dataDir: "/data",
@@ -33,13 +34,15 @@ describe("readSettings", () => {
   });
 
   test("in multi mode uploads are off unless turned on", async () => {
-    expect((await readSettings({ ...good, IGLOO_MODE: "multi" })).uploads).toBe(false);
+    expect((await readSettings({ ...good, IGLOO_MODE: "multi" }, s3Bucket)).uploads).toBe(false);
     const on = { ...good, IGLOO_MODE: "multi", IGLOO_UPLOADS: "on" };
-    expect((await readSettings(on)).uploads).toBe(true);
+    expect((await readSettings(on, s3Bucket)).uploads).toBe(true);
   });
 
   test("an empty main site turns notifying off", async () => {
-    expect((await readSettings({ ...good, IGLOO_MAIN_SITE: "" })).mainSite).toBeUndefined();
+    expect(
+      (await readSettings({ ...good, IGLOO_MAIN_SITE: "" }, s3Bucket)).mainSite,
+    ).toBeUndefined();
   });
 
   test.each([

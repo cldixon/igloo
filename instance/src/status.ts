@@ -16,6 +16,7 @@ import type {
   Warning,
 } from "./shared/types.ts";
 import { connectionFor, mayUpload } from "./storage.ts";
+import { sleep } from "./util.ts";
 
 export async function getStatus(inst: Instance, signedIn: string | null): Promise<Status> {
   const { settings, db } = inst;
@@ -44,7 +45,7 @@ export async function getStatus(inst: Instance, signedIn: string | null): Promis
         admin: settings.mode === "single" || settings.adminDids.has(account.did),
         uploads: mayUpload(settings, account.did),
         readOnly: settings.bucket.readOnly,
-        ai: !!settings.aiKey && mayUpload(settings, account.did),
+        ai: !!inst.askModel && mayUpload(settings, account.did),
         termsNeeded: settings.mode === "multi" && !acceptedTerms(account),
       },
     }),
@@ -64,12 +65,16 @@ export async function getProfile(inst: Instance, owner: string): Promise<Instanc
 
 export async function getInstanceDetail(inst: Instance, owner: string): Promise<InstanceDetail> {
   const { settings } = inst;
-  const { endpoint, region, bucket, prefix, publicUrl, readOnly } = connectionFor(settings, owner);
+  const { provider, endpoint, region, bucket, prefix, publicUrl, readOnly } = connectionFor(
+    settings,
+    owner,
+  );
   const rebuild = inst.rebuilds.get(owner)?.result;
   return {
     software: SOFTWARE,
     profile: await getProfile(inst, owner),
     storage: {
+      ...(provider && { provider }),
       ...(endpoint && { endpoint }),
       region,
       bucket,
@@ -107,7 +112,7 @@ export async function staleLocations(inst: Instance, owner: string): Promise<str
 
 async function warnings(inst: Instance, owner: string): Promise<Warning[]> {
   const { settings } = inst;
-  const { endpoint, publicUrl } = connectionFor(settings, owner);
+  const { provider, endpoint, publicUrl } = connectionFor(settings, owner);
   const list: Warning[] = [];
   const oauth = await inst.oauth();
   if (
@@ -122,7 +127,7 @@ async function warnings(inst: Instance, owner: string): Promise<Warning[]> {
         "The instance can no longer write to your account, so nothing can be published. Sign out and in again.",
     });
   }
-  if (isAmazon(endpoint) && !publicUrl) {
+  if (!provider && isAmazon(endpoint) && !publicUrl) {
     list.push({
       code: "s3-egress",
       message:
@@ -267,7 +272,7 @@ async function checkBrowserUploads(inst: Instance, owner: string): Promise<Check
   // A bucket with no rule of its own gets ours, so that the owner needn't know what CORS is.
   if (await store.allowBrowser(inst.settings.publicUrl)) {
     for (const wait of [0, 1000, 3000]) {
-      await Bun.sleep(wait);
+      await sleep(wait);
       if (await allowed()) return { name, status: "pass" };
     }
   }

@@ -98,6 +98,8 @@ export type InstanceDetail = {
   software: string;
   profile: InstanceProfile;
   storage: {
+    /** The Cloudflare bucket this instance is bound to. Absent for a bucket reached through S3's API. */
+    provider?: "r2";
     /** Absent for AWS itself. */
     endpoint?: string;
     region: string;

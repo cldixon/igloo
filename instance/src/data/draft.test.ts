@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { draftDocs, draftPrompt, parseDraft, type DraftFacts } from "./draft.ts";
+import {
+  claudeModel,
+  draftDocs,
+  draftPrompt,
+  parseDraft,
+  workersAiModel,
+  type DraftFacts,
+} from "./draft.ts";
 
 const facts: DraftFacts = {
   slug: "usbr-flows",
@@ -54,15 +61,15 @@ describe("draftDocs", () => {
 
   test("asks the Messages API and reads the answer", async () => {
     let seen: { url: string; init: RequestInit } | undefined;
-    const draft = await draftDocs(
-      "test-key",
-      { ...facts, meta: { ...facts.meta, readme: "# old readme" } },
-      async (url, init) => {
-        seen = { url, init };
-        const text = '{"description":"d","tags":["a"],"readme":"# r"}';
-        return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text }] });
-      },
-    );
+    const model = claudeModel("test-key", async (url, init) => {
+      seen = { url, init };
+      const text = '{"description":"d","tags":["a"],"readme":"# r"}';
+      return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text }] });
+    });
+    const draft = await draftDocs(model, {
+      ...facts,
+      meta: { ...facts.meta, readme: "# old readme" },
+    });
     expect(draft).toEqual({ description: "d", tags: ["a"], readme: "# r" });
     expect(seen?.url).toBe("https://api.anthropic.com/v1/messages");
     expect((seen?.init.headers as Record<string, string>)["x-api-key"]).toBe("test-key");
@@ -72,10 +79,23 @@ describe("draftDocs", () => {
   });
 
   test("a refusal, a bad key and an unfinished answer are errors that say so", async () => {
-    await expect(draftDocs("k", facts, reply({}, 401))).rejects.toThrow("IGLOO_AI_KEY");
+    await expect(draftDocs(claudeModel("k", reply({}, 401)), facts)).rejects.toThrow(
+      "IGLOO_AI_KEY",
+    );
     const refused = reply({ stop_reason: "refusal", content: [] });
-    await expect(draftDocs("k", facts, refused)).rejects.toThrow("refusal");
+    await expect(draftDocs(claudeModel("k", refused), facts)).rejects.toThrow("refusal");
     const chatter = reply({ stop_reason: "end_turn", content: [{ type: "text", text: "Hi" }] });
-    await expect(draftDocs("k", facts, chatter)).rejects.toThrow("wasn't a draft");
+    await expect(draftDocs(claudeModel("k", chatter), facts)).rejects.toThrow("wasn't a draft");
+  });
+
+  test("Workers AI may answer with text or with JSON it parsed itself", async () => {
+    const draft = { description: "d", tags: ["a"], readme: "# r" };
+    for (const response of [draft, JSON.stringify(draft)]) {
+      expect(await draftDocs(workersAiModel({ run: async () => ({ response }) }), facts)).toEqual(
+        draft,
+      );
+    }
+    const down = workersAiModel({ run: () => Promise.reject(new Error("no")) });
+    await expect(draftDocs(down, facts)).rejects.toThrow("didn't answer");
   });
 });

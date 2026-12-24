@@ -1,14 +1,21 @@
 /** Everything the routes work with, made once at start. */
-import { isLoopback, safeFetch, sealer, type FetchLike, type OAuthClient } from "@igloo/platform";
-import type { SqliteDatabase } from "@igloo/platform/sqlite";
+import {
+  isLoopback,
+  safeFetch,
+  sealer,
+  type FetchLike,
+  type OAuthClient,
+  type SqlDatabase,
+} from "@igloo/platform";
 import { checkDelegation } from "@igloo/spaces";
-import type { Storage } from "@igloo/storage";
+import type { ConnectionOpener, Storage } from "@igloo/storage";
 import pkg from "../package.json";
 import { getAccount, getOwner } from "./auth/accounts.ts";
 import { oauthClient } from "./auth/oauth.ts";
 import { SetupCode } from "./auth/setup-code.ts";
 import { Background, Queue } from "./background.ts";
 import { createLimits, type Limits } from "./client.ts";
+import type { AskModel } from "./data/draft.ts";
 import { findPublished } from "./db/datasets.ts";
 import { migrated } from "./db/migrations.ts";
 import { GateLog } from "./gate-log.ts";
@@ -23,7 +30,8 @@ export const SOFTWARE: string = pkg.version;
 
 export type Instance = {
   settings: Settings;
-  db: SqliteDatabase;
+  db: SqlDatabase;
+  askModel?: AskModel;
   storage: Storage;
   identity: Identity;
   /** For addresses that people other than the operator choose, such as a PDS. */
@@ -38,7 +46,19 @@ export type Instance = {
   background: Background;
   /** Hashing and measuring files. */
   jobs: Queue;
+  /** The files those jobs are on, by id. */
+  processing: Map<string, Promise<void>>;
   rebuilds: Map<string, { result: RebuildResult; done: Promise<RebuildResult> }>;
+};
+
+/** What differs between the places an instance can run. */
+export type Host = {
+  /** Reaches the bucket. */
+  opener: ConnectionOpener;
+  /** Asks an AI model to draft a dataset's prose. Absent: no drafts. */
+  askModel?: AskModel;
+  /** Verified manifests kept in memory. */
+  cacheBytes?: number;
 };
 
 export type Overrides = {
@@ -48,13 +68,14 @@ export type Overrides = {
 
 export async function createInstance(
   settings: Settings,
-  database: SqliteDatabase,
+  database: SqlDatabase,
+  host: Host,
   { wrapStorage = (s) => s }: Overrides = {},
 ): Promise<Instance> {
   const db = await migrated(database);
   sealer(settings.secret); // Refuses a secret that is too short.
   const storage = wrapStorage(
-    instanceStorage(settings, async (did) =>
+    instanceStorage(settings, host.opener, async (did) =>
       settings.mode === "single"
         ? did === (await getOwner(db))
         : (await getAccount(db, did)) !== null,
@@ -91,10 +112,12 @@ export async function createInstance(
     log: (decision) => gateLog.add(decision),
     linkSeconds: settings.linkSeconds,
     stream: settings.stream,
+    cacheBytes: host.cacheBytes,
   });
   return {
     settings,
     db,
+    askModel: host.askModel,
     storage,
     identity,
     fetch,
@@ -106,6 +129,7 @@ export async function createInstance(
     locks: new Mutex(),
     background: new Background(),
     jobs: new Queue(2),
+    processing: new Map(),
     rebuilds: new Map(),
   };
 }

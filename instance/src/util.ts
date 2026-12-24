@@ -19,6 +19,8 @@ export async function mapLimit<T, R>(
   return results;
 }
 
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** Runs work with the same key one at a time, in order. */
 export class Mutex {
   private readonly tails = new Map<string, Promise<unknown>>();

@@ -6,7 +6,10 @@ import { createApp } from "./app.ts";
 import { getOwner } from "./auth/accounts.ts";
 import { resumeProcessing, sweepUploads } from "./data/drafts.ts";
 import { createInstance, SOFTWARE, type Instance, type Overrides } from "./instance.ts";
+import { claudeModel } from "./data/draft.ts";
+import { s3Bucket, s3FromEnv } from "./s3.ts";
 import { readSettings, SettingsError, type Env } from "./settings.ts";
+import { staticFiles } from "./static.ts";
 
 const WEB = fileURLToPath(new URL("../web/build", import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -19,13 +22,19 @@ export type RunningServer = {
 };
 
 export async function startServer(env: Env, overrides?: Overrides): Promise<RunningServer> {
-  const settings = await readSettings(env);
+  const settings = await readSettings(env, s3Bucket);
+  const aiKey = env.IGLOO_AI_KEY?.trim();
   const db = openDatabase(join(settings.dataDir, "igloo.sqlite"));
   let instance: Instance;
   let server: ReturnType<typeof Bun.serve>;
   try {
-    instance = await createInstance(settings, db, overrides);
-    const app = createApp(instance, WEB);
+    instance = await createInstance(
+      settings,
+      db,
+      { opener: s3FromEnv(env), askModel: aiKey ? claudeModel(aiKey) : undefined },
+      overrides,
+    );
+    const app = createApp(instance, staticFiles(WEB, settings));
     server = Bun.serve({
       port: settings.port,
       fetch: (request, server) =>
