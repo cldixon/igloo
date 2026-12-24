@@ -72,6 +72,28 @@ export class Buckets {
       await this.save(MANAGED, connection, { delivery: "redirect", managed: true });
     }
     await setSetting(this.db, "env_bucket", mark).run();
+    // Another place, not just another key: nobody chose to show these files to anyone.
+    const place = input
+      ? hashToken(JSON.stringify([input.endpoint, input.bucket, input.prefix]))
+      : null;
+    const before = await getSetting(this.db, "env_place");
+    if (place && before && place !== before) {
+      const { results } = await this.db
+        .prepare("UPDATE datasets SET public = 0 WHERE bucket = ? AND public = 1 RETURNING slug")
+        .bind(MANAGED)
+        .all<{ slug: string }>();
+      await this.db
+        .prepare(
+          "DELETE FROM shares WHERE dataset_id IN (SELECT id FROM datasets WHERE bucket = ?)",
+        )
+        .bind(MANAGED)
+        .run();
+      const slugs = results.map(({ slug }) => slug).join(", ");
+      console.warn(
+        `IGLOO_S3_* names another bucket now, so its share links ended${slugs && ` and these datasets are private: ${slugs}`}.`,
+      );
+    }
+    if (place) await setSetting(this.db, "env_place", place).run();
     if (input) void this.settle(input, publicUrl).catch((e) => console.error(describe(e)));
   }
 

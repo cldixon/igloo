@@ -10,7 +10,11 @@ import type { ParquetTable } from "./parquet.ts";
 
 /** Everything one preview may download. */
 const MAX_BYTES = 96 * 1024 * 1024;
-const LIMITS = { memory: 768 * 1024 * 1024, ms: 30_000 };
+/** At most half of what a small container has. */
+const LIMITS = {
+  memory: Math.min(768 * 1024 * 1024, process.constrainedMemory() / 2 || Infinity),
+  ms: 30_000,
+};
 const CHILD = fileURLToPath(new URL("./parquet-child.ts", import.meta.url));
 
 export type ToChild =

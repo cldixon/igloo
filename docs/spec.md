@@ -200,8 +200,9 @@ its own). `read` is skipped for an empty bucket. Every problem has a `code`: `Un
 `NoReadPermission`, `NoWritePermission`, `ClockSkew`, `Other`.
 
 **From the environment.** `IGLOO_S3_*` describes one bucket, named `default`, that the platform
-manages: it can't be edited in the console (so no other bucket may be called `default`), and it is how
-the Railway button connects the bucket it creates. It is checked in the background at each start.
+manages: it can't be edited in the console, and it is how a Railway template can connect a bucket it
+creates. If the variables later name another bucket or folder, its datasets become private and their
+share links end, since nobody chose to show those files.
 
 `delivery` is `redirect`, or `stream` for storage that readers can't reach themselves. It starts as
 `stream` when the endpoint is `localhost`, a private address or a name without a dot.
