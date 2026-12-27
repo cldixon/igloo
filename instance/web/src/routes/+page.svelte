@@ -97,8 +97,8 @@
         </EmptyState>
       {:else}
         <EmptyState title="Nothing public yet">
-          The owner of this instance hasn't made any datasets public. If this is yours, sign in to
-          see the private ones.
+          The owner of this igloo hasn't made any datasets public. If this is yours, sign in to see
+          the private ones.
           {#snippet action()}<Button href="/login">Sign in</Button>{/snippet}
         </EmptyState>
       {/if}

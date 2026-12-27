@@ -9,7 +9,8 @@
     "dev": "bun scripts/dev.ts",
     "build": "cd web && bun --bun vite build",
     "typecheck": "tsc --noEmit",
-    "check": "cd web && bun run check"
+    "check": "cd web && bun run check",
+    "pack": "bun scripts/pack.ts"
   },
   "dependencies": {
     "@igloo/api": "workspace:*",

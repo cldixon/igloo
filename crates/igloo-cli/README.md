@@ -1,7 +1,7 @@
 # igloo
 
 The command line for [Igloo](https://github.com/cldixon/igloo), a layer over your own object storage:
-browse, query, download and share the datasets of an instance.
+browse, query, download and share the datasets of an igloo.
 
 ```sh
 igloo login data.example.com               # opens the browser; --token reads one from stdin
@@ -15,7 +15,7 @@ igloo share flows may.csv --days 7         # a link that expires; --list, --revo
 igloo                                      # browse in the terminal
 ```
 
-For an instance's owner:
+For an igloo's owner:
 
 ```sh
 igloo bucket add                           # asks for what it needs, and checks it
@@ -25,7 +25,7 @@ igloo edit flows --title "River flows" --public
 igloo forget flows                         # its files stay in the bucket
 ```
 
-`igloo help <command>` has the rest. Every command takes `--json`. With several instances, give the
+`igloo help <command>` has the rest. Every command takes `--json`. With several igloos, give the
 address too, as in `data.example.com/flows`, or use `--instance`. Share links work as names.
 
 ## SQL
@@ -57,7 +57,7 @@ rows are marked as untrusted data.
 | `IGLOO_DOWNLOAD_DIR`            | the same as `igloo mcp --download-dir`                       |
 | `IGLOO_S3_SECRET_ACCESS_KEY`    | the secret for `igloo bucket add`, instead of a prompt       |
 
-A token is only ever sent to the instance it was made for, never to a bucket. Secrets are taken from a
+A token is only ever sent to the igloo it was made for, never to a bucket. Secrets are taken from a
 prompt, stdin or the environment.
 
 ## Working on it

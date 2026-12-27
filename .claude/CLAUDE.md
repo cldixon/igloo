@@ -19,8 +19,7 @@ private dataset and a missing one answer the same.
 
 ## History
 
-1. A Railway MVP, then a Cloudflare Worker over one R2 bucket (still what `main` holds until this
-   branch is merged).
+1. A Railway MVP, then a Cloudflare Worker over one R2 bucket. Release 0.1.0 on npm.
 2. A network joined by AT Protocol: records, versions, a main site, private sharing by identity. It
    is complete on the branch `claude/project-thread-jhz3zc` (commit `3221230`). Don't delete it: the
    social layer returns later, on top of what is here.
@@ -28,8 +27,11 @@ private dataset and a missing one answer the same.
 
 ## Layout
 
+People call one self-hosted instance "an igloo"; text they read says that. Code says `instance`.
+
 - `instance/`: the server (Bun, Hono, one SQLite file). `instance/web/`: its pages, a SvelteKit SPA
-  served as static files.
+  served as static files. `instance/scripts/pack.ts` makes the npm packages: `@igloo-data/instance` and
+  `create-igloo` (`instance/create-igloo/`).
 - `packages/`: `api` (shapes), `storage` (S3), `platform` (SQLite, migrations, secrets, rate limits),
   `ui` (design system), `query` (DuckDB in the browser).
 - `crates/`: `igloo-core` (client library), `igloo-cli` (the `igloo` program, with MCP in it),

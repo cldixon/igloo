@@ -76,7 +76,7 @@
 
 <PageHeader
   title="Access tokens"
-  description="A token lets a script, a server or an AI tool use this instance as you. On your own computer you don't need one: sign in with the igloo command line."
+  description="A token lets a script, a server or an AI tool use this igloo as you. On your own computer you don't need one: sign in with the igloo command line."
 />
 
 <div class="grid max-w-reading gap-10">

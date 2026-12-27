@@ -21,6 +21,12 @@ The template behind the Deploy on Railway button has the same settings, and make
 set `IGLOO_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` from its
 variables.
 
+## From a repository of your own
+
+`bun create igloo my-igloo` makes a folder that runs the npm package `@igloo-data/instance`. Push it to
+GitHub and make a Railway service from it, with a volume at `/data` and a domain. Its `igloo.yaml` can
+declare buckets, and `bun update @igloo-data/instance` updates it.
+
 ## Your own machine
 
 [compose.yml](compose.yml) runs it behind Caddy, which gets the certificate.

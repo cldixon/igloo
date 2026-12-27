@@ -11,7 +11,7 @@ export const SCOPES: { id: Scope; label: string; text: string }[] = [
   {
     id: "admin",
     label: "Everything",
-    text: "Also connect and forget buckets, and rename this instance.",
+    text: "Also connect and forget buckets, and rename this igloo.",
   },
 ];
 export const scopeLabel = (id: Scope) => SCOPES.find((s) => s.id === id)?.label ?? id;

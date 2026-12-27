@@ -1,4 +1,4 @@
-/** Code that uses a dataset from other tools, with this instance's real address in it. */
+/** Code that uses a dataset from other tools, with this igloo's real address in it. */
 import type { FileEntry } from "@igloo/api";
 import { queryable, reader } from "@igloo/query";
 import { encodePath } from "./text.ts";

@@ -66,9 +66,10 @@ export async function startServer(env: Env, webDirectory = WEB): Promise<Running
 /** Give up on requests that won't end, before the platform kills the process anyway. */
 const GRACE_MS = 8_000;
 
-if (import.meta.main) {
+/** Run until the platform says stop. */
+export async function main(env: Env): Promise<void> {
   try {
-    const running = await startServer(process.env);
+    const running = await startServer(env);
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
       process.on(signal, () => {
         setTimeout(() => process.exit(0), GRACE_MS).unref();
@@ -80,3 +81,5 @@ if (import.meta.main) {
     process.exit(1);
   }
 }
+
+if (import.meta.main) await main(process.env);

@@ -29,7 +29,7 @@
       ],
     },
     {
-      label: "Instance",
+      label: "Your igloo",
       items: [
         { label: "Access tokens", href: "/admin/tokens", current: under("/admin/tokens") },
         { label: "Settings", href: "/admin/settings", current: under("/admin/settings") },

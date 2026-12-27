@@ -31,18 +31,18 @@
 </script>
 
 {#if !data.auth.setup && !busy}
-  <AuthPage title="This instance is already set up">
+  <AuthPage title="This igloo is already set up">
     <div><Button href="/login" variant="primary">Sign in</Button></div>
   </AuthPage>
 {:else}
   <AuthPage
     title="Set up your Igloo"
-    intro="Choose the password you will sign in with. The setup code shows that this instance is yours."
+    intro="Choose the password you will sign in with. The setup code shows that this igloo is yours."
   >
     <form class="grid gap-5" onsubmit={submit} novalidate>
       <Field
         label="Setup code"
-        hint="It is in the log this instance printed when it started, unless you chose one yourself with IGLOO_SETUP_CODE."
+        hint="It is in the log this igloo printed when it started, unless you chose one yourself with IGLOO_SETUP_CODE."
         error={tried && !code.trim() ? "Enter the setup code." : null}
       >
         <!-- svelte-ignore a11y_autofocus -->

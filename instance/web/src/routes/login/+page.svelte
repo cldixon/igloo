@@ -38,14 +38,14 @@
 <AuthPage
   title="Sign in"
   intro={next.startsWith("/connect")
-    ? "A command line asked to connect to this instance. Sign in first, then you can decide."
-    : "This is for the owner of this instance."}
+    ? "A command line asked to connect to this igloo. Sign in first, then you can decide."
+    : "This is for the owner of this igloo."}
 >
   <form class="grid gap-5" onsubmit={submit}>
     <Field
       label="Password"
       hint={data.auth.passwordFrom === "env"
-        ? "It is the one set as IGLOO_PASSWORD where this instance runs."
+        ? "It is the one set as IGLOO_PASSWORD where this igloo runs."
         : undefined}
     >
       <!-- svelte-ignore a11y_autofocus -->

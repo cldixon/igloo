@@ -15,7 +15,10 @@ const LIMITS = {
   memory: Math.min(768 * 1024 * 1024, process.constrainedMemory() / 2 || Infinity),
   ms: 30_000,
 };
-const CHILD = fileURLToPath(new URL("./parquet-child.ts", import.meta.url));
+/** Beside this file: in the source, and as JavaScript in the npm package. */
+const CHILD = fileURLToPath(
+  new URL(`./parquet-child.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url),
+);
 
 export type ToChild =
   { size: number; rows: number } | { id: number; bytes: Uint8Array<ArrayBuffer> };
