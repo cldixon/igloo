@@ -1,0 +1,14 @@
+{
+  "path": "big.parquet",
+  "id": "upload-1",
+  "parts": [
+    {
+      "n": 1,
+      "etag": "\"a\""
+    },
+    {
+      "n": 2,
+      "etag": "\"b\""
+    }
+  ]
+}

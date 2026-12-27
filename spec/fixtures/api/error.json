@@ -1,0 +1,5 @@
+{
+  "error": "NotAllowed",
+  "message": "This token can only read.",
+  "hint": "Make one with the write scope."
+}

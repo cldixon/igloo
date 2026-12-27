@@ -1,91 +1,138 @@
-import { generateToken, resolveDid, type IdentityOptions } from "@igloo/platform";
-import { getSetting, initSetting, setSetting } from "@igloo/platform";
+/** The owner's password, the setup code that lets someone choose it, and browser sessions. */
+import type { AuthState } from "@igloo/api";
+import { generateToken, hashToken, sameText, type SqlDatabase } from "@igloo/platform";
+import { createHmac } from "node:crypto";
+import { getSetting, setSetting } from "../db.ts";
+import { ApiError, tooMany } from "../errors.ts";
+import { Mutex } from "../util.ts";
+import { Attempts, type Client } from "./attempts.ts";
 
-/**
- * Ownership of the instance.
- *
- * A fresh instance has no owner. The first sign-in must present the setup
- * code; that account's DID becomes the owner, and the code stops working.
- * After that only the owner can sign in.
- */
+export const SESSION_SECONDS = 30 * 24 * 60 * 60;
 
-export const OWNER_DID = "owner_did";
-const SETUP_CODE = "setup_code";
+export class Owner {
+  private readonly attempts = new Attempts();
+  /** Checking a password takes a lot of memory on purpose, so one at a time. */
+  private readonly one = new Mutex();
+  private readonly code: string;
 
-export async function getOwner(db: D1Database): Promise<string | null> {
-  return getSetting(db, OWNER_DID);
-}
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly options: { password?: string; setupCode?: string; secret: string },
+  ) {
+    this.code = options.setupCode ?? generateToken(12);
+  }
 
-/**
- * The setup code: the SETUP_CODE secret when set, otherwise one generated on
- * first use and written to the Worker's logs (visible only in the owner's
- * Cloudflare account).
- */
-export async function getSetupCode(db: D1Database, secret: string | undefined): Promise<string> {
-  if (secret) return secret;
-  const generated = generateToken(12);
-  const code = await initSetting(db, SETUP_CODE, generated);
-  return code;
-}
+  /** If IGLOO_PASSWORD was set, changed or taken away, whoever was signed in no longer is. */
+  async start(): Promise<void> {
+    const { password, secret } = this.options;
+    const mark = password ? createHmac("sha256", secret).update(password).digest("base64url") : "";
+    if (((await getSetting(this.db, "env_password")) ?? "") === mark) return;
+    await this.db.batch([
+      this.db.prepare("DELETE FROM sessions"),
+      setSetting(this.db, "env_password", mark || null),
+    ]);
+  }
 
-export async function logSetupCodeIfUnclaimed(
-  db: D1Database,
-  secret: string | undefined,
-): Promise<void> {
-  if (secret || (await getOwner(db))) return;
-  const code = await getSetupCode(db, secret);
-  console.log(`igloo: this instance is unclaimed. Setup code: ${code}`);
-}
+  async passwordFrom(): Promise<AuthState["passwordFrom"]> {
+    if (this.options.password) return "env";
+    return (await getSetting(this.db, "password")) ? "stored" : null;
+  }
 
-/** Constant-time comparison, so the code can't be guessed a character at a time. */
-export async function checkSetupCode(
-  db: D1Database,
-  secret: string | undefined,
-  attempt: string,
-): Promise<boolean> {
-  const expected = new TextEncoder().encode(await getSetupCode(db, secret));
-  const given = new TextEncoder().encode(attempt.trim());
-  if (expected.length !== given.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) diff |= expected[i]! ^ given[i]!;
-  return diff === 0;
-}
+  /** What to print at start when nobody has chosen a password. Undefined: it was set from outside. */
+  get madeCode(): string | undefined {
+    return this.options.setupCode ? undefined : this.code;
+  }
 
-/**
- * Make `did` the owner if there is none yet. Returns the owner afterwards,
- * which is someone else if another claim won a race.
- */
-export async function claimOwnership(db: D1Database, did: string): Promise<string> {
-  return initSetting(db, OWNER_DID, did);
-}
+  async setUp(code: string, password: string, client: Client): Promise<string> {
+    const from = await this.passwordFrom();
+    if (from === "env") throw setOutside();
+    if (from) throw alreadySetUp();
+    await this.attempt(client, async () => {
+      if (sameText(code.trim(), this.code)) return;
+      throw new ApiError(401, "WrongCode", "That isn't the setup code.", {
+        hint: this.madeCode
+          ? "It is printed in Igloo's log when it starts."
+          : "It is the value of IGLOO_SETUP_CODE.",
+      });
+    });
+    const { meta } = await this.db
+      .prepare("INSERT INTO settings (key, value) VALUES ('password', ?) ON CONFLICT DO NOTHING")
+      .bind(await hashPassword(password))
+      .run();
+    if (meta.changes === 0) throw alreadySetUp();
+    return this.startSession();
+  }
 
-const OWNER_HANDLE = "owner_handle";
-const OWNER_HANDLE_CHECKED = "owner_handle_checked_at";
-const HANDLE_TTL_MS = 24 * 60 * 60 * 1000;
+  async signIn(password: string, client: Client): Promise<string> {
+    await this.verify(password, client);
+    return this.startSession();
+  }
 
-/**
- * The owner's handle, for display (the site's title). Read from the owner's
- * DID document and cached for a day, since handles rarely change. Unverified:
- * it's the owner's own claim, shown on the owner's own instance. Falls back to
- * the cached value, or null, if the DID can't be resolved.
- */
-export async function getOwnerHandle(
-  db: D1Database,
-  options: IdentityOptions = {},
-): Promise<string | null> {
-  const did = await getOwner(db);
-  if (!did) return null;
-  const [cached, checkedAt] = await Promise.all([
-    getSetting(db, OWNER_HANDLE),
-    getSetting(db, OWNER_HANDLE_CHECKED),
-  ]);
-  if (cached && checkedAt && Date.now() - Date.parse(checkedAt) < HANDLE_TTL_MS) return cached;
-  try {
-    const { handle } = await resolveDid(did, { timeoutMs: 3000, ...options });
-    await setSetting(db, OWNER_HANDLE_CHECKED, new Date().toISOString());
-    if (handle) await setSetting(db, OWNER_HANDLE, handle);
-    return handle ?? cached;
-  } catch {
-    return cached;
+  /** Ends every session but the one that asked. */
+  async changePassword(current: string, password: string, client: Client, session: string) {
+    if (this.options.password) throw setOutside();
+    await this.verify(current, client);
+    const hash = await hashPassword(password);
+    await this.db.batch([
+      setSetting(this.db, "password", hash),
+      this.db.prepare("DELETE FROM sessions WHERE hash <> ?").bind(session),
+    ]);
+  }
+
+  private verify(password: string, client: Client): Promise<void> {
+    return this.attempt(client, async () => {
+      const right = this.options.password
+        ? sameText(password, this.options.password)
+        : await this.one.run("password", async () => {
+            const hash = await getSetting(this.db, "password");
+            return hash !== null && Bun.password.verify(password, hash);
+          });
+      if (!right) throw new ApiError(401, "WrongPassword", "That isn't the password.");
+    });
+  }
+
+  private async attempt(client: Client, check: () => Promise<void>): Promise<void> {
+    const wait = this.attempts.take(client);
+    if (wait) throw tooMany(wait);
+    await check();
+    this.attempts.forgive(client);
+  }
+
+  // --- Sessions: a random cookie, of which only the hash is kept ---
+
+  private async startSession(): Promise<string> {
+    const token = generateToken();
+    const now = Date.now();
+    await this.db.batch([
+      this.db
+        .prepare("DELETE FROM sessions WHERE expires_at < ?")
+        .bind(new Date(now).toISOString()),
+      this.db
+        .prepare("INSERT INTO sessions (hash, expires_at) VALUES (?, ?)")
+        .bind(hashToken(token), new Date(now + SESSION_SECONDS * 1000).toISOString()),
+    ]);
+    return token;
+  }
+
+  /** The session's hash, if the cookie is good. */
+  session(cookie: string): Promise<string | null> {
+    return this.db
+      .prepare("SELECT hash FROM sessions WHERE hash = ? AND expires_at > ?")
+      .bind(hashToken(cookie), new Date().toISOString())
+      .first<string>("hash");
+  }
+
+  async signOut(session: string): Promise<void> {
+    await this.db.prepare("DELETE FROM sessions WHERE hash = ?").bind(session).run();
   }
 }
+
+const hashPassword = (password: string) => Bun.password.hash(password, "argon2id");
+const alreadySetUp = () =>
+  new ApiError(409, "AlreadySetUp", "This Igloo already has a password.", {
+    hint: "Sign in with it.",
+  });
+const setOutside = () =>
+  new ApiError(409, "SetByEnvironment", "The password is set with IGLOO_PASSWORD.", {
+    hint: "Change that variable and restart Igloo.",
+  });

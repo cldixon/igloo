@@ -1,0 +1,19 @@
+{
+  "path": "gauges.csv",
+  "format": "csv",
+  "columns": [
+    {
+      "name": "site",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "flow",
+      "type": "DOUBLE"
+    }
+  ],
+  "rows": [
+    ["a", 1.5],
+    ["b", null]
+  ],
+  "sampled": true
+}

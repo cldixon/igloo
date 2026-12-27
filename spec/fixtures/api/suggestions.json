@@ -1,0 +1,22 @@
+{
+  "suggestions": [
+    {
+      "prefix": "flows/",
+      "slug": "flows",
+      "files": 2,
+      "bytes": 617043,
+      "formats": ["csv", "parquet"],
+      "partial": false,
+      "dataset": "flows"
+    },
+    {
+      "prefix": "Old Data/",
+      "slug": "old-data",
+      "files": 1000,
+      "bytes": 5,
+      "formats": ["csv"],
+      "partial": true
+    }
+  ],
+  "partial": false
+}

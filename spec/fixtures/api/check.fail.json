@@ -1,0 +1,36 @@
+{
+  "ok": false,
+  "steps": [
+    {
+      "step": "reach",
+      "status": "pass"
+    },
+    {
+      "step": "key",
+      "status": "pass"
+    },
+    {
+      "step": "bucket",
+      "status": "fail",
+      "problem": {
+        "code": "NoSuchBucket",
+        "message": "There is no bucket called dta-repo.",
+        "hint": "Choose one of the buckets this key can see."
+      }
+    },
+    {
+      "step": "list",
+      "status": "skip"
+    },
+    {
+      "step": "read",
+      "status": "skip"
+    }
+  ],
+  "use": {
+    "endpoint": "https://abc.r2.cloudflarestorage.com",
+    "region": "auto",
+    "delivery": "redirect"
+  },
+  "buckets": ["data-repo"]
+}

@@ -1,0 +1,35 @@
+# Igloo on your own machine, with an https address.
+#
+#   IGLOO_DOMAIN=data.example.com docker compose up -d
+#   docker compose logs igloo        shows the setup code
+#
+# The name must point to this machine, with ports 80 and 443 open to it. Already have a web server?
+# Drop caddy, and pass requests on to port 8080 with the X-Forwarded-Proto and
+# X-Forwarded-For headers.
+name: igloo
+
+services:
+  igloo:
+    image: ghcr.io/cldixon/igloo:latest
+    restart: unless-stopped
+    environment:
+      IGLOO_PUBLIC_URL: https://${IGLOO_DOMAIN:?set it to your domain name}
+      # Set by caddy, so that a stranger guessing passwords only locks themselves out.
+      IGLOO_CLIENT_IP_HEADER: x-forwarded-for
+    volumes:
+      - data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${IGLOO_DOMAIN} --to igloo:8080
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+    depends_on: [igloo]
+
+volumes:
+  # Names, descriptions, tokens and bucket connections. Back it up. Your files aren't in it.
+  data:
+  # Certificates.
+  caddy:

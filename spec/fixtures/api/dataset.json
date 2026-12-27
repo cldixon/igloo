@@ -1,0 +1,20 @@
+{
+  "slug": "flows",
+  "title": "River flows",
+  "description": "Daily flow at two gauges.",
+  "license": "CC-BY-4.0",
+  "tags": ["water"],
+  "public": true,
+  "createdAt": "2026-12-24T05:00:00.000Z",
+  "updatedAt": "2026-12-24T05:00:00.000Z",
+  "stats": {
+    "files": 2,
+    "bytes": 617043,
+    "formats": ["csv", "parquet"],
+    "partial": false,
+    "lastModified": "2026-12-24T05:00:00.000Z",
+    "countedAt": "2026-12-24T05:00:00.000Z"
+  },
+  "readme": "# Flows\n\nIn cubic feet per second.\n",
+  "readmeFrom": "bucket"
+}

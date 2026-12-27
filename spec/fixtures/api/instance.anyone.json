@@ -1,0 +1,9 @@
+{
+  "igloo": 1,
+  "version": "0.3.0",
+  "name": "Maya's data",
+  "description": "Rivers, mostly.",
+  "you": {
+    "kind": "anyone"
+  }
+}

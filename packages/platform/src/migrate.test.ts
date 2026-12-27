@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createTestD1 } from "./testing.ts";
+import type { SqlDatabase } from "./sql.ts";
+import { createTestDb } from "./testing.ts";
 import { migrate, type Migration } from "./migrate.ts";
 
 const MIGRATIONS: Migration[] = [
@@ -7,17 +8,15 @@ const MIGRATIONS: Migration[] = [
   { name: "0002_b", statements: ["CREATE TABLE b (id INTEGER)"] },
 ];
 
-let db: D1Database;
+let db: SqlDatabase;
 let dispose: () => Promise<void>;
 
-beforeEach(async () => ({ db, dispose } = await createTestD1()));
+beforeEach(async () => ({ db, dispose } = await createTestDb()));
 afterEach(() => dispose());
 
 async function tables(): Promise<string[]> {
   const { results } = await db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name",
-    )
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all<{ name: string }>();
   return results.map((r) => r.name).filter((n) => !n.startsWith("sqlite_"));
 }

@@ -1,102 +1,112 @@
-import { generateToken, hashToken } from "@igloo/platform";
-
-/**
- * API tokens: let scripts and agents use the admin API (upload, edit,
- * publish) without a browser session. Each token is shown once, stored only
- * as its sha256, and always expires. Tokens can't create or revoke tokens.
- */
-
-export type ApiToken = {
-  id: string;
-  name: string;
-  /** The first characters, to tell tokens apart in a list. */
-  prefix: string;
-  createdAt: string;
-  expiresAt: string;
-  lastUsedAt: string | null;
-};
-
-export const TOKEN_PREFIX = "igloo_";
-export const MAX_TOKEN_DAYS = 365;
+/** Tokens for tools: shown once, and kept only as a hash. */
+import type { CreatedToken, createToken, Scope, Token } from "@igloo/api";
+import { generateToken, hashToken, type SqlDatabase } from "@igloo/platform";
+import type { z } from "zod";
+import { invalid } from "../errors.ts";
+import { present, some } from "../util.ts";
 
 type Row = {
   id: string;
+  hash: string;
+  hint: string;
   name: string;
-  prefix: string;
+  scope: Scope;
+  all_datasets: number;
   created_at: string;
-  expires_at: string;
+  expires_at: string | null;
   last_used_at: string | null;
+  /** The slugs of a limited token's datasets, as a JSON list. */
+  slugs: string;
 };
 
-const toToken = (r: Row): ApiToken => ({
-  id: r.id,
-  name: r.name,
-  prefix: r.prefix,
-  createdAt: r.created_at,
-  expiresAt: r.expires_at,
-  lastUsedAt: r.last_used_at,
-});
+const SELECT = `SELECT t.*, (
+    SELECT json_group_array(d.slug) FROM token_datasets td JOIN datasets d ON d.id = td.dataset_id
+    WHERE td.token_id = t.id
+  ) AS slugs FROM tokens t`;
 
-export class TokenError extends Error {}
+const toToken = (row: Row): Token =>
+  present({
+    id: row.id,
+    name: row.name,
+    hint: row.hint,
+    scope: row.scope,
+    datasets: row.all_datasets ? ["*"] : (JSON.parse(row.slugs) as string[]).sort(),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+  }) as Token;
 
-export async function createApiToken(
-  db: D1Database,
-  name: string,
-  days: number,
-): Promise<{ token: string; apiToken: ApiToken }> {
-  const label = name.trim();
-  if (!label || label.length > 100)
-    throw new TokenError("Give the token a name (up to 100 characters)");
-  if (!Number.isInteger(days) || days < 1 || days > MAX_TOKEN_DAYS) {
-    throw new TokenError(`Tokens last 1–${MAX_TOKEN_DAYS} days`);
+export async function makeToken(
+  db: SqlDatabase,
+  { name, scope, datasets, expiresAt }: z.output<typeof createToken>,
+): Promise<CreatedToken> {
+  if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
+    throw invalid("expiresAt: That time has passed.");
   }
-  const token = `${TOKEN_PREFIX}${generateToken(32)}`;
-  const now = new Date();
-  const row: Row = {
-    id: crypto.randomUUID(),
-    name: label,
-    prefix: token.slice(0, TOKEN_PREFIX.length + 6),
-    created_at: now.toISOString(),
-    expires_at: new Date(now.getTime() + days * 86_400_000).toISOString(),
-    last_used_at: null,
-  };
-  await db
-    .prepare(
-      `INSERT INTO api_tokens (id, name, token_hash, prefix, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(row.id, row.name, await hashToken(token), row.prefix, row.created_at, row.expires_at)
-    .run();
-  return { token, apiToken: toToken(row) };
+  const all = datasets[0] === "*";
+  const wanted = all ? [] : [...new Set(datasets)];
+  const { results } = await db
+    .prepare("SELECT id, slug FROM datasets WHERE slug IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(wanted))
+    .all<{ id: number; slug: string }>();
+  const missing = wanted.filter((slug) => !results.some((d) => d.slug === slug));
+  if (missing.length > 0) throw invalid(`datasets: There is no ${some(missing)}.`);
+
+  const secret = `igloo_${generateToken()}`;
+  const id = `tok_${generateToken(9)}`;
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO tokens (id, hash, hint, name, scope, all_datasets, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        hashToken(secret),
+        secret.slice(0, 12),
+        name,
+        scope,
+        all,
+        new Date().toISOString(),
+        expiresAt ? new Date(expiresAt).toISOString() : null,
+      ),
+    ...results.map((d) =>
+      db.prepare("INSERT INTO token_datasets (token_id, dataset_id) VALUES (?, ?)").bind(id, d.id),
+    ),
+  ]);
+  const row = await db.prepare(`${SELECT} WHERE t.id = ?`).bind(id).first<Row>();
+  return { token: toToken(row!), secret };
 }
 
-export async function listApiTokens(db: D1Database): Promise<ApiToken[]> {
-  const { results } = await db
-    .prepare(
-      "SELECT id, name, prefix, created_at, expires_at, last_used_at FROM api_tokens ORDER BY created_at DESC",
-    )
-    .all<Row>();
+export async function listTokens(db: SqlDatabase): Promise<Token[]> {
+  const { results } = await db.prepare(`${SELECT} ORDER BY t.created_at DESC, t.id`).all<Row>();
   return results.map(toToken);
 }
 
-export async function revokeApiToken(db: D1Database, id: string): Promise<boolean> {
-  const result = await db.prepare("DELETE FROM api_tokens WHERE id = ?").bind(id).run();
-  return result.meta.changes > 0;
+export async function revokeToken(db: SqlDatabase, id: string): Promise<boolean> {
+  const { meta } = await db.prepare("DELETE FROM tokens WHERE id = ?").bind(id).run();
+  return meta.changes > 0;
 }
 
-/** True when `token` is a live API token; records its use. */
-export async function verifyApiToken(db: D1Database, token: string | undefined): Promise<boolean> {
-  if (!token?.startsWith(TOKEN_PREFIX)) return false;
+/** The token a secret belongs to, while it is good. */
+export async function verifyToken(db: SqlDatabase, secret: string): Promise<Token | null> {
   const now = new Date().toISOString();
-  const result = await db
-    .prepare("UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ? AND expires_at > ?")
-    .bind(now, await hashToken(token), now)
-    .run();
-  return result.meta.changes > 0;
+  const row = await db
+    .prepare(`${SELECT} WHERE t.hash = ? AND (t.expires_at IS NULL OR t.expires_at > ?)`)
+    .bind(hashToken(secret), now)
+    .first<Row>();
+  if (!row) return null;
+  await touch(db, "tokens", row, now);
+  return toToken(row);
 }
 
-/** The token from an `Authorization: Bearer …` header, if any. */
-export function bearerToken(header: string | undefined): string | undefined {
-  const match = header ? /^Bearer\s+(\S+)$/i.exec(header) : null;
-  return match?.[1];
+/** Note that something was used. To the minute is enough, and spares a write on every request. */
+export async function touch(
+  db: SqlDatabase,
+  table: "tokens" | "shares",
+  row: { id: string; last_used_at: string | null },
+  now: string,
+): Promise<void> {
+  if (row.last_used_at && Date.parse(now) - Date.parse(row.last_used_at) < 60_000) return;
+  await db.prepare(`UPDATE ${table} SET last_used_at = ? WHERE id = ?`).bind(now, row.id).run();
 }

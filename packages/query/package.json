@@ -1,14 +1,11 @@
 {
   "name": "@igloo/query",
   "version": "0.1.0",
-  "description": "In-browser SQL over data dir files with DuckDB-WASM, shared by the AppView and instances",
+  "description": "SQL in the browser over a dataset's files, with DuckDB-WASM",
   "type": "module",
   "private": true,
   "exports": {
-    ".": {
-      "types": "./types.d.ts",
-      "default": "./src/index.ts"
-    }
+    ".": "./src/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

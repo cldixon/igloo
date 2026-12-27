@@ -1,0 +1,17 @@
+{
+  "path": "2026/may.parquet",
+  "format": "parquet",
+  "columns": [
+    {
+      "name": "at",
+      "type": "TIMESTAMP"
+    },
+    {
+      "name": "id",
+      "type": "BIGINT"
+    }
+  ],
+  "rows": [["2026-05-01T00:00:00.000Z", "9007199254740993"]],
+  "rowCount": 120000,
+  "sampled": false
+}

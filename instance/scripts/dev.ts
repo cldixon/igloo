@@ -1,44 +1,78 @@
-#!/usr/bin/env bun
 /**
- * Runs the two halves of local development:
- *   - `cf dev` on :8787   — the Worker, holding the real R2 binding
- *   - `vite dev` on :5173 — the SPA with HMR, proxying /api to the Worker
+ * An instance to work on: a bucket of sample data on this machine, the server
+ * and its pages, both restarting as you edit.
  *
- * Defaults to the real bucket. Pass --local to evaluate cloudflare.config.ts in
- * mode "local", which uses a simulated R2 (empty unless you seed it).
+ *   bun run dev              password: "local password"
+ *   bun run dev --no-web     the server alone
+ *   bun run dev --fresh      nobody has set it up, and no bucket is connected
+ *
+ * Needs versitygw (see packages/storage/README.md). Nothing it makes outlives
+ * it. Open the address it prints (Vite's): the server takes that for its own
+ * address, and Vite passes the server's paths on to it.
  */
-import { spawn } from "child_process";
+import { startS3Server } from "@igloo/storage/testing";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sampleFiles } from "../test/sample.ts";
 
-const local = process.argv.includes("--local");
+const web = !process.argv.includes("--no-web");
+const fresh = process.argv.includes("--fresh");
+const root = join(import.meta.dir, "..");
+const port = process.env.PORT ?? "8787";
+const address = `http://127.0.0.1:${web ? "5173" : port}`;
 
-const cfArgs = ["cf", "dev", "--port", "8787"];
-if (local) cfArgs.push("--mode", "local");
+const s3 = await startS3Server({ corsAllowOrigin: address });
+const bucket = await s3.createBucket("sample");
+await bucket.put(sampleFiles());
+const dataDir = await mkdtemp(join(tmpdir(), "igloo-dev-"));
 
-console.log(`igloo dev — Worker on :8787 (${local ? "local" : "remote"} R2), UI on :5173`);
+const env = {
+  ...process.env,
+  PORT: port,
+  IGLOO_PUBLIC_URL: address,
+  IGLOO_DATA_DIR: dataDir,
+  ...(fresh
+    ? { IGLOO_SETUP_CODE: "local-setup-code" }
+    : { IGLOO_PASSWORD: "local password", ...bucket.env, IGLOO_S3_ACCESS: "write" }),
+};
+console.log(`
+  Address      ${address}
+  ${fresh ? "Setup code   local-setup-code" : "Password     local password"}
 
-const worker = spawn("bunx", cfArgs, { stdio: "inherit" });
-const web = spawn("bun", ["--bun", "vite", "dev"], {
-  stdio: "inherit",
-  cwd: "web",
-});
+  To connect the sample bucket by hand:
+  AWS_ENDPOINT_URL=${s3.endpoint}
+  AWS_REGION=${s3.region}
+  AWS_S3_BUCKET=${bucket.bucket}
+  AWS_ACCESS_KEY_ID=${bucket.connection.accessKeyId}
+  AWS_SECRET_ACCESS_KEY=${bucket.connection.secretAccessKey}
+`);
 
-function cleanup() {
-  worker.kill();
-  web.kill();
-  process.exit();
+const stdio: ["inherit", "inherit", "inherit"] = ["inherit", "inherit", "inherit"];
+const children = [
+  Bun.spawn([process.execPath, "--watch", "src/server.ts"], { cwd: root, env, stdio }),
+  ...(web
+    ? [
+        Bun.spawn([process.execPath, "--bun", "vite", "--port", "5173", "--strictPort"], {
+          cwd: join(root, "web"),
+          env: { ...process.env, IGLOO_DEV_SERVER: `http://127.0.0.1:${port}` },
+          stdio,
+        }),
+      ]
+    : []),
+];
+
+let stopping = false;
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) child.kill();
+  await Promise.all(children.map((child) => child.exited));
+  await Promise.all([s3.stop(), rm(dataDir, { recursive: true, force: true })]);
+  process.exit(0);
 }
-
-process.on("SIGINT", cleanup);
-process.on("SIGTERM", cleanup);
-
-for (const [name, proc] of [
-  ["worker", worker],
-  ["web", web],
-] as const) {
-  proc.on("exit", (code) => {
-    if (code !== null && code !== 0) {
-      console.error(`${name} exited with code ${code}`);
-      cleanup();
-    }
-  });
-}
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+// One without the other is no use.
+await Promise.race(children.map((child) => child.exited));
+await stop();

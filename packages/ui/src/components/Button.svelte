@@ -23,16 +23,18 @@
   }: Props = $props();
 
   const base =
-    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control no-underline disabled:cursor-not-allowed disabled:opacity-50";
+    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium no-underline transition-colors disabled:cursor-not-allowed disabled:opacity-50";
   let classes = $derived(
     [
       base,
-      size === "sm" ? "px-2 py-0.5 text-meta" : "px-3 py-1.5",
+      size === "sm"
+        ? "px-3.5 py-1 text-[0.8125rem] leading-5"
+        : "px-5 py-2 text-[0.9375rem] leading-6",
       variant === "primary"
-        ? "border border-primary bg-primary text-primary-fg"
+        ? "border border-primary bg-primary text-primary-fg not-disabled:hover:bg-[color-mix(in_srgb,var(--primary)_88%,var(--fg))]"
         : variant === "quiet"
-          ? "border border-transparent underline underline-offset-2"
-          : "border border-line bg-surface text-fg",
+          ? "border border-transparent link"
+          : "border border-edge/60 bg-surface text-fg not-disabled:hover:bg-sunken",
       extra,
     ].join(" "),
   );

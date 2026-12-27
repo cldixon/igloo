@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** A quiet loading line. Announced politely; no spinner yet. */
+  /** A quiet loading line. Announced politely. */
   let { label = "Loading…" }: { label?: string } = $props();
 </script>
 

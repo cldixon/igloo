@@ -1,0 +1,26 @@
+{
+  "uploads": [
+    {
+      "path": "2026/june.csv",
+      "url": "https://bucket.example.com/flows/2026/june.csv?X-Amz-Signature=1"
+    },
+    {
+      "path": "big.parquet",
+      "multipart": {
+        "id": "upload-1",
+        "partSize": 67108864,
+        "parts": [
+          {
+            "n": 1,
+            "url": "https://bucket.example.com/p1"
+          },
+          {
+            "n": 2,
+            "url": "https://bucket.example.com/p2"
+          }
+        ]
+      }
+    }
+  ],
+  "expiresAt": "2026-12-24T05:00:00.000Z"
+}

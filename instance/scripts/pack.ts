@@ -1,124 +1,124 @@
-#!/usr/bin/env bun
 /**
- * Build the publishable @igloo-data/instance package into dist/package and
- * pack it into dist/. It holds the prebuilt Worker bundle, the built web UI,
- * the defineIgloo config helper and the igloo CLI, so owners deploy without
- * building igloo's source.
+ * Makes the npm packages, in dist/:
+ *
+ *   @igloo-data/instance   the server and its pages, bundled, with no dependencies
+ *   create-igloo           `bun create igloo`: a folder that runs that package
+ *
+ *   bun run pack           make them
+ *   bun run pack --check   and create a folder with them, and start it
  */
 import { $ } from "bun";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { join } from "path";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import own from "../package.json" with { type: "json" };
 
-const root = join(import.meta.dirname, "..");
-const out = join(root, "dist", "package");
-const own = JSON.parse(readFileSync(join(root, "package.json"), "utf-8"));
+const root = join(import.meta.dir, "..");
+const dist = join(root, "dist");
+const { version } = own;
+const engines = { bun: ">=1.3.0" };
 
-rmSync(join(root, "dist"), { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+rmSync(dist, { recursive: true, force: true });
 
-// The web UI, then the Worker bundle. The bundle doesn't depend on any owner's
-// settings, so the example config stands in for one.
-await $`bun run build`.cwd(root);
-await $`bunx cf build`.cwd(root).env({ ...process.env, IGLOO_CONFIG: "igloo.config.example.json" });
-const built = join(root, ".cloudflare", "output", "v0", "workers", "default");
-cpSync(join(built, "bundle"), join(out, "worker"), { recursive: true });
-cpSync(join(root, "web", "build"), join(out, "web"), { recursive: true });
-
-// The config helper and the CLI. cf and wrangler come from the owner's folder.
-const external = ["cf", "cf/*", "wrangler", "wrangler/*"];
-for (const [entry, target] of [
-  ["config.ts", "node"],
-  ["cli/igloo.ts", "bun"],
-] as const) {
-  const result = await Bun.build({
-    entrypoints: [join(root, entry)],
-    outdir: out,
-    target,
-    format: "esm",
-    external,
-    naming: entry === "config.ts" ? "config.js" : "cli.js",
-  });
-  if (!result.success) throw new AggregateError(result.logs, `Couldn't bundle ${entry}`);
+async function bundle(entry: string, outdir: string, define: Record<string, string> = {}) {
+  await Bun.build({ entrypoints: [join(root, entry)], outdir, target: "bun", define });
 }
-cpSync(join(root, "package"), out, { recursive: true });
-
-const cf = own.devDependencies.cf;
-const wrangler = own.devDependencies.wrangler;
-writeFileSync(
-  join(out, "package.json"),
-  JSON.stringify(
-    {
-      name: "@igloo-data/instance",
-      version: own.version,
-      description:
-        "An igloo instance: a self-hosted data space on Cloudflare, joined by AT Protocol",
-      type: "module",
-      license: "MIT",
-      repository: {
-        type: "git",
-        url: "git+https://github.com/cldixon/igloo.git",
-        directory: "instance",
-      },
-      bin: { igloo: "cli.js" },
-      exports: {
-        "./config": { types: "./config.d.ts", default: "./config.js" },
-        "./wrangler": "./wrangler.js",
-      },
-      files: ["cli.js", "config.js", "config.d.ts", "wrangler.js", "worker", "web", "README.md"],
-      peerDependencies: { cf, wrangler },
-      engines: { bun: ">=1.2.0" },
-    },
-    null,
-    2,
-  ) + "\n",
-);
-
-await $`npm pack --pack-destination ${join(root, "dist")}`.cwd(out).quiet();
-console.log(`✓ Packed @igloo-data/instance@${own.version} into dist/`);
-
-// create-igloo, released in step with the instance, so `bun create igloo`
-// always installs the matching version.
-const create = join(root, "dist", "create-igloo");
-mkdirSync(create, { recursive: true });
-const scaffold = await Bun.build({
-  entrypoints: [join(root, "..", "packages", "create-igloo", "src", "index.ts")],
-  outdir: create,
-  target: "bun",
-  format: "esm",
-  naming: "index.js",
-  define: {
-    IGLOO_VERSION: JSON.stringify(own.version),
-    CF_VERSION: JSON.stringify(cf),
-    WRANGLER_VERSION: JSON.stringify(wrangler),
-  },
+async function pack(folder: string, manifest: object) {
+  const shared = {
+    version,
+    type: "module",
+    license: "MIT",
+    homepage: "https://github.com/cldixon/igloo#readme",
+    engines,
+  };
+  await Bun.write(
+    join(folder, "package.json"),
+    `${JSON.stringify({ ...shared, ...manifest }, null, 2)}\n`,
+  );
+  cpSync(join(root, "../LICENSE"), join(folder, "LICENSE"));
+  await $`npm pack --pack-destination ${dist}`.cwd(folder).quiet();
+}
+const repository = (directory: string) => ({
+  type: "git",
+  url: "git+https://github.com/cldixon/igloo.git",
+  directory,
 });
-if (!scaffold.success) throw new AggregateError(scaffold.logs, "Couldn't bundle create-igloo");
-writeFileSync(
-  join(create, "README.md"),
-  "# create-igloo\n\nCreate your own [igloo](https://github.com/cldixon/igloo) instance:\n\n```bash\nbun create igloo my-igloo\n```\n",
-);
-writeFileSync(
-  join(create, "package.json"),
-  JSON.stringify(
-    {
-      name: "create-igloo",
-      version: own.version,
-      description:
-        "Create your own igloo instance: a self-hosted data space on Cloudflare, joined by AT Protocol",
-      type: "module",
-      license: "MIT",
-      repository: {
-        type: "git",
-        url: "git+https://github.com/cldixon/igloo.git",
-        directory: "packages/create-igloo",
-      },
-      bin: { "create-igloo": "index.js" },
-      files: ["index.js", "README.md"],
-      engines: { bun: ">=1.2.0" },
-    },
-    null,
-    2,
-  ) + "\n",
-);
-await $`npm pack --pack-destination ${join(root, "dist")}`.cwd(create).quiet();
-console.log(`✓ Packed create-igloo@${own.version} into dist/`);
+
+await $`bun run build`.cwd(root);
+const instance = join(dist, "instance");
+// The same places as in the source, since the server finds its pages and helper from where it is.
+await bundle("src/server.ts", join(instance, "src"));
+await bundle("src/preview/parquet-child.ts", join(instance, "src"));
+cpSync(join(root, "web/build"), join(instance, "web/build"), { recursive: true });
+cpSync(join(root, "npm"), instance, { recursive: true });
+await pack(instance, {
+  name: "@igloo-data/instance",
+  description: own.description,
+  repository: repository("instance"),
+  bin: { "igloo-instance": "igloo-instance.js" },
+  files: ["igloo-instance.js", "src", "web"],
+});
+
+const create = join(dist, "create");
+mkdirSync(create, { recursive: true });
+await bundle("create-igloo/index.ts", create, {
+  IGLOO_VERSION: JSON.stringify(version),
+  BUN_VERSION: JSON.stringify(Bun.version),
+});
+cpSync(join(root, "create-igloo/README.md"), join(create, "README.md"));
+await pack(create, {
+  name: "create-igloo",
+  description: "Create your own Igloo: a clean layer over your own object storage",
+  repository: repository("instance/create-igloo"),
+  bin: { "create-igloo": "index.js" },
+  files: ["index.js"],
+});
+console.log(`Packed @igloo-data/instance and create-igloo ${version} into ${dist}`);
+
+if (process.argv.includes("--check")) await check();
+
+async function check() {
+  const home = mkdtempSync(join(tmpdir(), "igloo-pack-"));
+  const folder = join(home, "my-igloo");
+  const tarball = join(dist, `igloo-data-instance-${version}.tgz`);
+  try {
+    await $`bun ${join(create, "index.js")} ${folder} --from ${tarball}`;
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as AddressInfo;
+        probe.close(() => resolve(port));
+      });
+    });
+    const server = Bun.spawn(["bun", "run", "start"], {
+      cwd: folder,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port) },
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    try {
+      const url = `http://127.0.0.1:${port}`;
+      for (let tries = 0; ; tries++) {
+        if (
+          await fetch(`${url}/healthz`).then(
+            (r) => r.ok,
+            () => false,
+          )
+        )
+          break;
+        if (tries > 100 || server.exitCode !== null) throw new Error("The package doesn't start");
+        await Bun.sleep(100);
+      }
+      const page = await fetch(url).then((r) => r.text());
+      if (!page.includes("<html")) throw new Error("The package has no pages");
+      if (!(await Bun.file(join(folder, "data/igloo.db")).exists())) {
+        throw new Error("The database isn't in the folder's data/");
+      }
+    } finally {
+      server.kill();
+      await server.exited;
+    }
+    console.log("The packages install and start");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}

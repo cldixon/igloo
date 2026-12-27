@@ -1,0 +1,12 @@
+{
+  "folders": ["2026/"],
+  "files": [
+    {
+      "path": "gauges.csv",
+      "size": 43,
+      "format": "csv",
+      "lastModified": "2026-12-24T05:00:00.000Z",
+      "etag": "\"11aa\""
+    }
+  ]
+}

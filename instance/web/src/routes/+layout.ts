@@ -1,16 +1,14 @@
-import { fetchConfig } from "$lib/api";
-import { auth } from "$lib/admin";
+import { getAuth, getInstance } from "$lib/api";
+import { orErrorPage } from "$lib/load";
 import type { LayoutLoad } from "./$types";
 
-// A client-rendered SPA, served by Workers Static Assets.
 export const ssr = false;
 export const prerender = false;
+/** A folder's address ends in a slash and a file's doesn't, so both are kept as they are. */
+export const trailingSlash = "ignore";
 
 export const load: LayoutLoad = async ({ fetch, depends }) => {
   depends("igloo:session");
-  const [config, status] = await Promise.all([
-    fetchConfig(fetch),
-    auth.status(fetch).catch(() => null),
-  ]);
-  return { config, status };
+  const [instance, auth] = await orErrorPage(Promise.all([getInstance(fetch), getAuth(fetch)]));
+  return { instance, auth };
 };

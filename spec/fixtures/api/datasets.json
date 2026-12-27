@@ -1,0 +1,44 @@
+{
+  "datasets": [
+    {
+      "slug": "flows",
+      "title": "River flows",
+      "description": "Daily flow at two gauges.",
+      "license": "CC-BY-4.0",
+      "tags": ["water"],
+      "public": true,
+      "createdAt": "2026-12-24T05:00:00.000Z",
+      "updatedAt": "2026-12-24T05:00:00.000Z",
+      "stats": {
+        "files": 2,
+        "bytes": 617043,
+        "formats": ["csv", "parquet"],
+        "partial": false,
+        "lastModified": "2026-12-24T05:00:00.000Z",
+        "countedAt": "2026-12-24T05:00:00.000Z"
+      },
+      "source": {
+        "bucket": "main",
+        "prefix": "flows/"
+      },
+      "writable": false
+    },
+    {
+      "slug": "drafts",
+      "tags": [],
+      "public": false,
+      "createdAt": "2026-12-24T05:00:00.000Z",
+      "updatedAt": "2026-12-24T05:00:00.000Z",
+      "source": {
+        "bucket": "main",
+        "prefix": "drafts/"
+      },
+      "writable": false,
+      "problem": {
+        "code": "BadSecret",
+        "message": "The bucket no longer accepts the key.",
+        "hint": "Make a new key and enter it under Buckets."
+      }
+    }
+  ]
+}
