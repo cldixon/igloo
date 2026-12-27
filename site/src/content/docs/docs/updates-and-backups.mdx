@@ -3,8 +3,6 @@ title: Updates and backups
 description: How to move to a new version, what to back up, and how to replace a bucket key.
 ---
 
-import Pending from "../../../components/Pending.astro";
-
 ## Update
 
 The database updates itself when a new version starts. With Docker:
@@ -15,9 +13,11 @@ docker stop igloo && docker rm igloo
 ```
 
 Then use the same `docker run` command as before. Your data is in the `igloo` volume, so removing the container
-doesn't touch it. On Railway, redeploy the service.
+doesn't touch it.
 
-<Pending>There is no release to update to yet.</Pending>
+With Bun, run `bun update --latest @igloo-data/instance` in the folder and start it again.
+
+On Railway, redeploy the service. If it comes from a repository, update that and push.
 
 ## Back up
 
@@ -32,6 +32,8 @@ doesn't touch it. On Railway, redeploy the service.
      tar -czf /backup/igloo-data.tar.gz -C /data .
    docker start igloo
    ```
+
+   With Bun, stop it and copy the `data` folder.
 
 Keep that backup private. Unless you set `IGLOO_SECRET` yourself, it holds the secret that opens your bucket
 keys.

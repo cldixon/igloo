@@ -10,8 +10,7 @@ export default defineConfig({
       htmlHandling: "force-trailing-slash",
       notFoundHandling: "404-page",
     },
-    // igloo.cldixon.dev still belongs to the old Worker, igloo-appview. Moving
-    // it here is `domains: ["igloo.cldixon.dev"]`, once the release is out.
+    domains: ["igloo.cldixon.dev"],
     workersDev: true,
     previewUrls: true,
   },

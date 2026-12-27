@@ -172,10 +172,6 @@ nav {
 .button.primary:hover {
   background: color-mix(in srgb, var(--primary) 85%, var(--page));
 }
-.note {
-  margin-top: 1.5rem;
-  color: var(--muted);
-}
 
 /* --- Sections --- */
 

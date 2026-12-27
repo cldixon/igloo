@@ -8,7 +8,7 @@ import "../styles/landing.css";
 import { Image } from "astro:assets";
 import dataset from "../assets/dataset.png";
 import Mark from "../components/Mark.astro";
-import { REPO, UNRELEASED } from "../consts";
+import { REPO } from "../consts";
 import { WAYS } from "../snippets";
 
 const title = "Igloo: a front door for your bucket";
@@ -31,7 +31,6 @@ const keys = [
     <meta name="description" content={description} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="canonical" href={Astro.site} />
-    {UNRELEASED && <meta name="robots" content="noindex" />}
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Igloo" />
     <meta property="og:title" content={title} />
@@ -61,7 +60,6 @@ const keys = [
             <a class="button primary" href="/docs/get-started/">Get started</a>
             <a class="button" href="/docs/how-it-works/">How it works</a>
           </p>
-          {UNRELEASED && <p class="note">Not released yet. The downloads aren't published.</p>}
         </div>
       </section>
     </div>
@@ -151,7 +149,7 @@ const keys = [
         </div>
         <div>
           <h3>Any S3-compatible storage</h3>
-          <p>Cloudflare R2, Amazon S3, Railway, MinIO and others. The server is one Docker image.</p>
+          <p>Cloudflare R2, Amazon S3, Railway, MinIO and others. The server is one Docker image, or an npm package.</p>
         </div>
         <div>
           <h3>You decide who sees what</h3>
@@ -163,7 +161,7 @@ const keys = [
         <div class="ground start">
           <div>
             <h2>Put it in front of your data</h2>
-            <p>You need a bucket and somewhere to run one container, such as Railway.</p>
+            <p>You need a bucket, and Docker or Bun to run it with.</p>
           </div>
           <a class="button primary" href="/docs/get-started/">Get started</a>
         </div>

@@ -4,7 +4,7 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import starlightLinksValidator from "starlight-links-validator";
-import { REPO, UNRELEASED } from "./src/consts.ts";
+import { REPO } from "./src/consts.ts";
 
 // Code is on the navy ground in both modes, as everywhere else in Igloo.
 // Expressive Code needs literal colors at build time; they are tokens.css's.
@@ -31,7 +31,6 @@ export default defineConfig({
     starlight({
       title: "Igloo docs",
       description: "How to run Igloo on top of your object storage, and how to use it.",
-      head: UNRELEASED ? [{ tag: "meta", attrs: { name: "robots", content: "noindex" } }] : [],
       social: [{ icon: "github", label: "GitHub", href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
       plugins: [starlightLinksValidator({ exclude: ["/"] })],
@@ -75,6 +74,7 @@ export default defineConfig({
           items: [
             "docs/railway",
             "docs/docker",
+            "docs/bun",
             "docs/settings",
             "docs/updates-and-backups",
             "docs/security",

@@ -3,15 +3,16 @@ title: Python
 description: Load a dataset from your igloo into Arrow, pandas, Polars or DuckDB.
 ---
 
-import Pending from "../../../components/Pending.astro";
-
-<Pending>`igloo-data` isn't on PyPI yet.</Pending>
+:::note[Not on PyPI yet]
+For now, install it from the repository. That compiles it, so it takes several minutes and needs
+[Rust](https://rustup.rs).
+:::
 
 ```sh
-pip install igloo-data
+pip install "igloo-data @ git+https://github.com/cldixon/igloo#subdirectory=crates/igloo-python"
 ```
 
-pandas, Polars and DuckDB are extras: `pip install "igloo-data[pandas,polars,duckdb]"`.
+To get pandas, Polars or DuckDB with it, name them: `"igloo-data[pandas,polars,duckdb] @ git+…"`.
 
 ```python
 import igloo

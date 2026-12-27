@@ -17,13 +17,4 @@ bun run deploy    # needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, or `bu
   Starlight's colors onto them.
 - **The code on the landing page** is in `src/snippets.ts`. Keep it the same as the docs.
 
-## Before the first release
-
-`UNRELEASED` in `src/consts.ts` says so on the landing page and keeps search engines out. Docs pages mark
-steps that aren't settled with `<Pending>`. Setting `UNRELEASED` to `false` fails the build while any
-`<Pending>` is left.
-
-The site is at the Worker's `workers.dev` address until then. `igloo.cldixon.dev` still belongs to the old
-Worker, `igloo-appview`. To move it, add `domains: ["igloo.cldixon.dev"]` to `cloudflare.config.ts` and
-deploy, after removing it from `igloo-appview`. That Worker's deploy workflow on `main`
-(`deploy-appview.yml`) must be gone first, or it will take the address back.
+A push to `main` that touches the site deploys it (`.github/workflows/deploy-site.yml`).

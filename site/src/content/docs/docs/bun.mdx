@@ -1,0 +1,28 @@
+---
+title: Run it with Bun
+description: Run Igloo from a folder of your own, without Docker, and keep its settings in a repository.
+---
+
+With [Bun](https://bun.sh) 1.3 or newer, make a folder for your igloo and start it:
+
+```sh
+bun create igloo my-igloo
+cd my-igloo
+bun run start
+```
+
+It answers on `http://localhost:8080`, and prints a setup code the first time.
+
+## What is in the folder
+
+| File           | What it's for                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `package.json` | The version of Igloo, from the npm package `@igloo-data/instance`                        |
+| `igloo.yaml`   | [Your buckets](/docs/settings/#buckets), if you want to keep them here. Empty until then |
+| `.env`         | Keys and [settings](/docs/settings/). Make it when you need it. Git ignores it           |
+| `data/`        | Names, descriptions, tokens and bucket connections. Back it up. Git ignores it too       |
+
+## Put it online
+
+The folder can be a repository: it holds your settings, and no secrets. [Railway](/docs/railway/#from-a-repository)
+can run it from there, and deploys again at each push.
