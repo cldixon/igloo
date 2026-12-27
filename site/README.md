@@ -13,7 +13,7 @@ bun run deploy    # needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, or `bu
 ```
 
 - **Pages:** `src/pages/index.astro`, and `src/content/docs/docs/`.
-- **Look:** the tokens in `../packages/ui/src/tokens.css`, which the instance uses too. `docs.css` maps
+- **Look:** the tokens in `../packages/ui/src/tokens.css`, which each igloo's own pages use too. `docs.css` maps
   Starlight's colors onto them.
 - **The code on the landing page** is in `src/snippets.ts`. Keep it the same as the docs.
 

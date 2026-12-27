@@ -7,7 +7,8 @@ prev: false
 Object storage is a good place to keep data and an awkward place to use it from. To look at one table in
 a bucket, you need credentials, the right key and a tool that speaks S3.
 
-Igloo is a small server you run next to your bucket. You pick folders, and each becomes a **dataset** with
+Igloo is a small server you run next to your bucket. One running copy is **an igloo**: it has one owner, its
+own address, and as many buckets as you connect to it. You pick folders, and each becomes a **dataset** with
 a short address, such as `data.example.com/flows`. From then on you can reach it:
 
 - **In the browser**, on a page with its files, columns and first rows, where you can also query it
@@ -28,7 +29,7 @@ a short address, such as `data.example.com/flows`. From then on you can reach it
 ## Is it for you?
 
 It fits if you have Parquet, CSV or JSON files in a bucket and keep writing the same glue to list, preview
-and share them. One person runs an igloo and signs in to it. Everyone else gets a link or a token, or
+and share them. Only you sign in to your igloo. Everyone else gets a link or a token, or
 reads what is public.
 
 Next: [get started](/docs/get-started/).
