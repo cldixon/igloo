@@ -1,0 +1,32 @@
+---
+title: Run it on Railway
+description: Run Igloo on Railway, with a public address and a disk.
+---
+
+Railway is the shortest way to an igloo with a public HTTPS address.
+
+## From the image
+
+Make a service from the image `ghcr.io/cldixon/igloo`, then:
+
+| Setting      | Value                                                                         |
+| ------------ | ----------------------------------------------------------------------------- |
+| Volume       | Mounted at `/data`                                                            |
+| Networking   | Generate a domain, for port 8080                                              |
+| Health check | `/healthz`                                                                    |
+| Variables    | `IGLOO_PASSWORD`, your password. Without it, you choose one on the setup page |
+| Replicas     | 1                                                                             |
+
+Open the domain and sign in. If you left the password out, the setup code is in the service's log. Then
+[connect your bucket](/docs/connect-a-bucket/). It can be anywhere, not just on Railway.
+
+## From a repository
+
+Do this to keep your igloo's settings and bucket list in Git. [Make a folder with Bun](/docs/bun/), push it to
+GitHub, and make a Railway service from that repository. Give the service a volume and a domain as above, and put
+the keys that `igloo.yaml` names in its variables. Each push deploys.
+
+## Your own domain
+
+Add it to the service under **Networking**, and make the DNS record that Railway shows. Then set
+`IGLOO_PUBLIC_URL` to the new address, such as `https://data.example.com`, so that links use it.

@@ -1,0 +1,47 @@
+---
+title: How it works
+description: What an igloo does, where everything is kept, and how a file gets from your bucket to a reader.
+---
+
+import Diagram from "../../../components/Diagram.astro";
+
+An igloo is **one container** that you run. **Your bucket** holds the files, and the igloo holds everything
+else.
+
+<Diagram />
+
+## Datasets
+
+A dataset is a name for a folder in a bucket. Making one copies nothing: the files are whatever is in the
+folder now.
+
+To show a file's columns and first rows, Igloo reads a small part of it. Parquet files say what their
+columns are, and Igloo reads that. For CSV and JSON Lines it works out the types from the start of the file,
+and says that it did.
+
+## When someone downloads a file
+
+1. Their tool asks Igloo for the file, at its [plain address](/docs/addresses/).
+2. Igloo checks that they may have it. For a private dataset, anyone else is told that it doesn't exist.
+3. Igloo answers with a **signed link** to that one file in your bucket. It works for five minutes.
+4. The file comes straight from the bucket.
+
+So large files don't pass through the container, and a small one is enough. In three cases Igloo passes the bytes along itself:
+
+- **Scripts in a web page**, so that your bucket needs no CORS rule to be read.
+- **Requests with a token** from tools such as DuckDB and curl, which might otherwise send the token on to the bucket. Igloo's own tools don't, so they still download straight from it.
+- **Storage that readers can't reach.**
+
+## Queries
+
+The server never runs SQL. On a dataset's page the query runs in your browser; with `igloo query` or Python
+it runs on your computer. Either way, only the parts of the files that the query needs are fetched.
+
+## What is kept where
+
+| What                                                             | Where                         | If you lose it                                    |
+| ---------------------------------------------------------------- | ----------------------------- | ------------------------------------------------- |
+| Your files                                                       | Your bucket                   | They are gone, unless you have another copy       |
+| Titles, descriptions, tokens, share links and bucket connections | One small database in `/data` | You set them up again. Your files aren't affected |
+
+[Back up](/docs/updates-and-backups/) both, the bucket first.

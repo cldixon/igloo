@@ -1,0 +1,52 @@
+---
+title: Python
+description: Load a dataset from your igloo into Arrow, pandas, Polars or DuckDB.
+---
+
+:::note[Not on PyPI yet]
+For now, install it from the repository. That compiles it, so it takes several minutes and needs
+[Rust](https://rustup.rs).
+:::
+
+```sh
+pip install "igloo-data @ git+https://github.com/cldixon/igloo#subdirectory=crates/igloo-python"
+```
+
+To get pandas, Polars or DuckDB with it, name them: `"igloo-data[pandas,polars,duckdb] @ git+…"`.
+
+```python
+import igloo
+
+table = igloo.load("data.example.com/flows")    # an Arrow table
+```
+
+Load less, and it downloads less:
+
+```python
+igloo.load("data.example.com/flows", files="2026/*.parquet", columns=["date", "flow_cfs"])
+```
+
+## Look before you load
+
+```python
+igloo.datasets("data.example.com")              # what is there
+
+ds = igloo.dataset("data.example.com/flows")
+ds.title
+ds.files
+ds.to_pandas()                                  # or to_polars(), to_duckdb()
+ds.download()
+```
+
+## Query
+
+```python
+igloo.query("select station, avg(flow_cfs) from flows group by 1")
+```
+
+This runs on your computer. The short name `flows` works when you are signed in.
+
+## Sign in
+
+Python uses the [command line's sign-in](/docs/command-line/#sign-in). Where there isn't one, such as in a
+hosted notebook, set `IGLOO_INSTANCE` and `IGLOO_TOKEN`, or pass `token=`. Public datasets need neither.

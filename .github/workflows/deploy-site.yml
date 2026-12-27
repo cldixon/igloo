@@ -1,0 +1,42 @@
+name: Deploy site
+
+# Deploys site/ (the landing page and docs) to the Worker igloo-site, at
+# igloo.cldixon.dev, using the repo secret CLOUDFLARE_API_TOKEN.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      # The colors the site shares with the pages of an igloo.
+      - "packages/ui/src/tokens.css"
+      - ".github/workflows/deploy-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile
+      # Builds first, and a broken link between docs pages fails the build.
+      - run: bun run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

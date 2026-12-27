@@ -1,0 +1,183 @@
+---
+title: Connect a bucket
+description: How to make a read-only key for Cloudflare R2, Amazon S3, Railway, MinIO and others, and what to give Igloo.
+---
+
+import { Tabs, TabItem } from "@astrojs/starlight/components";
+
+In your igloo, choose **Connect a bucket**. If you already have a key, choose **Any S3-compatible storage** and
+give its endpoint, bucket and key. The same form works for every provider. If you need to make a key, pick your
+provider instead, and Igloo shows where to make one.
+
+You can connect as many buckets as you like, from different providers.
+
+Use a key that can only read, for that one bucket. Igloo can then list, preview and share what is in it,
+and no mistake or break-in on the server can change a file.
+
+## Make the key
+
+<Tabs syncKey="provider">
+<TabItem label="Cloudflare R2">
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview), open **R2**
+   and choose **Manage** next to **API Tokens**.
+2. Choose **Create Account API token**.
+3. Under **Permissions**, pick **Object Read only**.
+4. Pick **Apply to specific buckets only**, and choose your bucket.
+5. Create it, and copy the **Access Key ID** and **Secret Access Key**. The secret is shown once.
+
+|          |                                                 |
+| -------- | ----------------------------------------------- |
+| Endpoint | `https://<account id>.r2.cloudflarestorage.com` |
+| Region   | `auto`                                          |
+
+</TabItem>
+<TabItem label="Amazon S3">
+
+1. In [IAM](https://console.aws.amazon.com/iam/home#/users), create a user called `igloo`. It needs no access to the console.
+2. Open the user. Under **Permissions**, choose **Add permissions**, then **Create inline policy**. Choose **JSON** and paste this, with your bucket's name. Igloo shows it with the name filled in.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+         "Resource": "arn:aws:s3:::my-bucket"
+       },
+       {
+         "Effect": "Allow",
+         "Action": "s3:GetObject",
+         "Resource": "arn:aws:s3:::my-bucket/*"
+       }
+     ]
+   }
+   ```
+
+3. Under **Security credentials**, choose **Create access key**, then **Application running outside AWS**. Copy both
+   halves.
+
+|          |                                   |
+| -------- | --------------------------------- |
+| Endpoint | Leave it empty                    |
+| Region   | The bucket's, such as `us-east-1` |
+
+:::caution
+Amazon charges you for data that people download. If a dataset is large and public, look at the price
+first. R2 and Railway don't charge for downloads.
+:::
+
+</TabItem>
+<TabItem label="Railway">
+
+1. Open the bucket in your project and go to its **Credentials** tab.
+2. Choose **Add read-only credentials**, and copy the read-only access key ID and secret.
+3. Copy the bucket name, endpoint and region from the same tab.
+
+</TabItem>
+<TabItem label="Backblaze B2">
+
+1. In [Backblaze](https://secure.backblaze.com/app_keys.htm), under **Application Keys**, choose **Add a New Application Key**.
+2. Under **Allow access to Bucket(s)**, pick your bucket.
+3. Choose **Read Only**, and allow it to list all bucket names.
+4. Choose **Create New Key**, and copy the **keyID** and the **applicationKey**.
+
+The endpoint is shown with your bucket, on the Buckets page. It looks like `s3.us-west-004.backblazeb2.com`.
+
+</TabItem>
+<TabItem label="Tigris">
+
+1. In [Tigris](https://console.storage.dev), under **Access Keys**, choose **Create New Access Key**.
+2. Pick your bucket, and give the key the **ReadOnly** role.
+3. Create it, and copy the access key ID and the secret.
+
+</TabItem>
+<TabItem label="Spaces">
+
+1. In [DigitalOcean Spaces](https://cloud.digitalocean.com/spaces), on the **Access Keys** tab, choose **Create Access Key**.
+2. Choose **Limited access**, tick your bucket, and set its permission to **Read**.
+3. Create it, and copy the access key and the secret.
+
+The region is in the bucket's address, such as `nyc3` or `fra1`.
+
+</TabItem>
+<TabItem label="Google Cloud">
+
+1. Under IAM, make a service account called `igloo`, with no roles.
+2. Open your bucket's **Permissions**, choose **Grant access**, and give that account the **Storage Object Viewer** role.
+3. In Cloud Storage's [settings](https://console.cloud.google.com/storage/settings;tab=interoperability), on the **Interoperability** tab, create a key for that service account. Copy the access key and the secret.
+
+</TabItem>
+<TabItem label="MinIO">
+
+1. Save the policy from the Amazon S3 tab as `igloo.json`, with your bucket's name.
+2. Run this, with the name you gave your server in `mc`:
+
+   ```sh
+   mc admin accesskey create ALIAS --policy igloo.json
+   ```
+
+3. Copy the access key and the secret it prints.
+
+The endpoint is the address of the server's API, as your igloo can reach it. It isn't the console's address.
+
+</TabItem>
+<TabItem label="Another service">
+
+It has to speak the S3 protocol, which most object storage does. Make a key that can list and read one bucket, and copy the service's S3 endpoint. Leave the region empty if your provider doesn't mention one.
+
+</TabItem>
+</Tabs>
+
+## Paste it in
+
+One box takes whatever the provider gave you: lines from a `.env` file, the output of `aws configure`, or
+an endpoint URL with the bucket in it. Igloo fills in the fields it recognizes. Then it checks the
+connection:
+
+| It checks that it can | If not, look at                                                                |
+| --------------------- | ------------------------------------------------------------------------------ |
+| Reach the service     | The endpoint, or your account ID                                               |
+| Use the key           | Whether the ID and the secret were both copied whole                           |
+| Find the bucket       | Its name. Leave the name empty, and Igloo offers the buckets your key can list |
+| List its files        | Whether the key may list, not just read                                        |
+| Read part of one      | Whether the key may read, not just list                                        |
+
+A wrong region is corrected when the provider says which one is right.
+
+The key is stored encrypted, and never shown again. The connection takes the bucket's name, unless you give it
+another. Renaming it later doesn't change any dataset's address.
+
+## Pick folders
+
+Next come the bucket's folders. Tick the ones to add, and each becomes a dataset. A dataset can also be the
+whole bucket, or one file.
+
+A dataset shows whatever is in its folder now. When a pipeline adds a file tomorrow, the file is there; you
+don't have to publish anything. The counts of files and bytes catch up within about ten minutes.
+
+## If readers can't reach the storage
+
+Downloads normally go straight from the bucket. For storage on a private network, such as a MinIO at
+`http://minio:9000`, Igloo passes the files through itself instead. It chooses this by itself when the
+endpoint is `localhost`, a private address or a name without a dot, and you can change it in the bucket's
+settings.
+
+## Let Igloo add files
+
+A bucket is read-only in Igloo until you change it. You only need to if you want to upload through Igloo:
+
+1. Make a key that can also write: **Object Read & Write** on R2, or `s3:PutObject` as well on S3.
+2. Change the bucket's access to **write** in its settings, with the new key.
+
+Igloo then tests it by writing one empty file under `.igloo-check/` and removing it. Apart from that file of
+its own, Igloo never deletes anything in a bucket.
+
+To upload from the browser, the bucket also needs a CORS rule. If it has none, Igloo tries to set one, and
+otherwise it shows you what to add.
+
+## Connect it from a file
+
+You can also [declare your buckets in a file](/docs/settings/#buckets) and keep the keys in environment
+variables. Those buckets can't be changed in the browser.

@@ -1,0 +1,47 @@
+---
+title: Updates and backups
+description: How to move to a new version, what to back up, and how to replace a bucket key.
+---
+
+## Update
+
+The database updates itself when a new version starts. With Docker:
+
+```sh
+docker pull ghcr.io/cldixon/igloo
+docker stop igloo && docker rm igloo
+```
+
+Then use the same `docker run` command as before. Your data is in the `igloo` volume, so removing the container
+doesn't touch it.
+
+With Bun, run `bun update --latest @igloo-data/instance` in the folder and start it again.
+
+On Railway, redeploy the service. If it comes from a repository, update that and push.
+
+## Back up
+
+1. **The bucket, first.** It holds your files, and Igloo has no other copy. Turn on versioning if your provider
+   has it, or keep a second copy.
+2. **`/data`.** Names, descriptions, tokens and bucket connections are only there. On Railway, turn on backups
+   for the volume. With Docker:
+
+   ```sh
+   docker stop igloo
+   docker run --rm -v igloo:/data:ro -v "$PWD":/backup alpine \
+     tar -czf /backup/igloo-data.tar.gz -C /data .
+   docker start igloo
+   ```
+
+   With Bun, stop it and copy the `data` folder.
+
+Keep that backup private. Unless you set `IGLOO_SECRET` yourself, it holds the secret that opens your bucket
+keys.
+
+## Replace a bucket key
+
+Do this now and then, and at once if a key may have leaked.
+
+1. Make a second key at your provider, for the same bucket.
+2. Enter it in the bucket's settings. Igloo checks it before saving.
+3. Delete the old key at the provider. Download links made with it stop working; tools ask for new ones.

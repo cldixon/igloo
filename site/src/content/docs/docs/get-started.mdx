@@ -1,0 +1,68 @@
+---
+title: Get started
+description: Run Igloo, connect a bucket and open your first dataset.
+---
+
+import { LinkCard, CardGrid, Steps } from "@astrojs/starlight/components";
+
+You need a bucket with files in it, at any S3-compatible provider, and [Docker](https://docs.docker.com/get-started/get-docker/) or [Bun](https://bun.sh) 1.3 or newer.
+
+<Steps>
+
+1. **Start it.** On your own machine, to try it, with Docker:
+
+   ```sh
+   docker run -d --name igloo -p 8080:8080 -v igloo:/data ghcr.io/cldixon/igloo
+   docker logs igloo
+   ```
+
+   Or [with Bun](/docs/bun/):
+
+   ```sh
+   bun create igloo my-igloo
+   cd my-igloo
+   bun run start
+   ```
+
+   No settings are needed. To give it a public address, see [Railway](/docs/railway/) or
+   [Docker](/docs/docker/).
+
+2. **Choose a password.** Open `http://localhost:8080` and choose **Set it up**. It asks for a setup code, which stops
+   a stranger from claiming your igloo first. The code is in the output of the last command.
+
+3. **Connect your bucket.** Choose **Connect a bucket**. Enter a key you already have, or pick your provider and Igloo shows where to make one that can only read.
+   Paste in what the provider gives you. Igloo checks the connection step by step, and says what to change
+   if something is wrong. [More about this](/docs/connect-a-bucket/).
+
+4. **Pick folders.** You see the bucket's folders, with their sizes and formats. Tick the ones to add. Each
+   becomes a dataset that only you can see.
+
+5. **Open one.** Its page has the files, the columns and the first rows. Give it a title and a
+   description, so that people and agents can tell what it is.
+
+</Steps>
+
+## Then
+
+<CardGrid>
+  <LinkCard
+    title="Use the command line"
+    href="/docs/command-line/"
+    description="Preview, query and download from a terminal."
+  />
+  <LinkCard
+    title="Connect an agent"
+    href="/docs/mcp/"
+    description="Let Claude look through your data."
+  />
+  <LinkCard
+    title="Share a dataset"
+    href="/docs/sharing/"
+    description="With a link that expires, or with everyone."
+  />
+  <LinkCard
+    title="Keep it running"
+    href="/docs/updates-and-backups/"
+    description="Updates, and what to back up."
+  />
+</CardGrid>
