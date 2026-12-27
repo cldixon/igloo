@@ -18,6 +18,7 @@
   import { ApiError } from "$lib/errors";
   import type { Found } from "$lib/paste";
   import {
+    GENERIC,
     PROVIDERS,
     choose,
     emptyForm,
@@ -47,6 +48,8 @@
   /** The saved connection's name. From then on there are only folders to choose. */
   let saved = $state<{ name: string; bucket: string } | null>(null);
 
+  /** Without a provider's steps for making a key, the key is the second step. */
+  let keyStep = $derived(p?.steps.length ? 3 : 2);
   let offered = $derived(check && !saved ? (check.buckets ?? []) : []);
 
   function pick(id: Provider) {
@@ -60,18 +63,18 @@
   async function found(what: Found) {
     const first = !picked;
     picked = choose(picked, what);
-    Object.assign(form, toForm(what));
+    Object.assign(form, toForm(what, picked));
     changed();
     if (!first || !picked) return;
-    // The box that was pasted into has moved to step 3.
+    // The box that was pasted into has moved to the step for the key.
     await tick();
-    document.getElementById("step-3")?.focus();
+    document.getElementById(`step-${keyStep}`)?.focus();
   }
 
   async function connect(event?: SubmitEvent) {
     event?.preventDefault();
     if (!p || checking) return;
-    form = tidy(form);
+    form = tidy(form, picked);
     tried = true;
     const [first] = Object.keys(problems(p, form));
     if (first) {
@@ -96,11 +99,13 @@
       if (result.ok && connection.bucket) {
         const { endpoint, region } = result.use;
         const { buckets } = await listBuckets();
-        const name = unused(
-          toSlug(connection.bucket) || "bucket",
-          // An instance keeps "default" for a bucket set from outside.
-          ["default", ...buckets.map((b) => b.name)],
-        );
+        const name =
+          form.name.trim() ||
+          unused(
+            toSlug(connection.bucket) || "bucket",
+            // An instance keeps "default" for a bucket set from outside.
+            ["default", ...buckets.map((b) => b.name)],
+          );
         await createBucket({
           ...connection,
           ...(endpoint && { endpoint }),
@@ -111,13 +116,24 @@
         saved = { name, bucket: connection.bucket };
         form = emptyForm();
         await tick();
-        document.getElementById("step-4")?.focus();
+        document.getElementById(`step-${keyStep + 1}`)?.focus();
       }
     } catch (e) {
       if (e instanceof ApiError && e.body.check) check = e.body.check;
       else error = e;
     }
     checking = false;
+  }
+
+  async function another() {
+    picked = null;
+    saved = null;
+    said = null;
+    tried = false;
+    form = emptyForm();
+    changed();
+    await tick();
+    document.getElementById("step-1")?.focus();
   }
 
   /** The names a provider's page uses are between stars. */
@@ -135,31 +151,40 @@
     />{/snippet}
 </PageHeader>
 
+{#snippet choice(id: Provider, name: string, about?: string)}
+  <label
+    class="grid cursor-pointer content-center gap-1 rounded-panel border px-4 py-3 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--focus) {picked ===
+    id
+      ? 'border-primary bg-sunken'
+      : 'border-line-soft hover:border-edge hover:bg-sunken/50'}"
+  >
+    <input
+      type="radio"
+      name="provider"
+      class="sr-only"
+      value={id}
+      checked={picked === id}
+      onchange={() => pick(id)}
+    />
+    <span class="text-meta font-medium">{name}</span>
+    {#if about}<span class="text-meta text-muted">{about}</span>{/if}
+  </label>
+{/snippet}
+
 <div class="max-w-reading">
   <Step n={1} title="Where is it?" done={saved && p ? p.name : undefined}>
-    <div
-      role="radiogroup"
-      aria-label="Storage provider"
-      class="grid grid-cols-2 gap-2 sm:grid-cols-3"
-    >
-      {#each PROVIDERS as option (option.id)}
-        <label
-          class="flex cursor-pointer items-center rounded-panel border px-4 py-3 text-meta font-medium has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--focus) {picked ===
-          option.id
-            ? 'border-primary bg-sunken'
-            : 'border-line-soft hover:border-edge hover:bg-sunken/50'}"
-        >
-          <input
-            type="radio"
-            name="provider"
-            class="sr-only"
-            value={option.id}
-            checked={picked === option.id}
-            onchange={() => pick(option.id)}
-          />
-          {option.name}
-        </label>
-      {/each}
+    <div role="radiogroup" aria-label="Storage provider" class="grid gap-3">
+      {@render choice(
+        GENERIC,
+        "Any S3-compatible storage",
+        "You have an endpoint, a bucket and a key. This works for every provider below too.",
+      )}
+      <p class="pt-2 text-meta text-muted">Or see how to make the key at your provider:</p>
+      <div class="grid grid-cols-2 gap-2">
+        {#each PROVIDERS.filter((o) => o.id !== GENERIC) as option (option.id)}
+          {@render choice(option.id, option.name)}
+        {/each}
+      </div>
     </div>
     {#if !p}
       <p class="text-meta text-muted">
@@ -169,7 +194,7 @@
     {/if}
   </Step>
 
-  {#if p}
+  {#if p && p.steps.length > 0}
     <Step
       n={2}
       title="Make a key that can only read"
@@ -203,8 +228,18 @@
         <CodeBlock label="Policy" code={readOnlyPolicy(form.bucket.trim())} />
       {/if}
     </Step>
-
-    <Step n={3} title="Enter the key" done={saved ? `Connected to ${saved.bucket}` : undefined}>
+  {/if}
+  {#if p}
+    <Step
+      n={keyStep}
+      title={p.id === GENERIC ? "Enter the address and the key" : "Enter the key"}
+      done={saved ? `Connected to ${saved.bucket}` : undefined}
+    >
+      {#if p.id === GENERIC}
+        <p class="text-muted">
+          If your provider lets you choose, use a key that can only list and read this one bucket.
+        </p>
+      {/if}
       <PasteBox onfound={found} bind:said />
       <form
         class="grid gap-5"
@@ -297,9 +332,25 @@
             autocomplete="new-password"
           />
         </Field>
-        <details class="text-meta" open={!!form.prefix}>
-          <summary class="justify-self-start text-muted hover:text-fg">Use only one folder</summary>
-          <div class="pt-3">
+        <details class="text-meta" open={!!form.prefix || !!wrong.name || undefined}>
+          <summary class="justify-self-start text-muted hover:text-fg"
+            >Name it, or use only one folder</summary
+          >
+          <div class="grid gap-5 pt-3">
+            <Field
+              label="Name in Igloo"
+              hint="Tells your buckets apart. Leave it empty to use the bucket's own name."
+              error={wrong.name}
+            >
+              <input
+                class="input data"
+                name="name"
+                bind:value={form.name}
+                placeholder={toSlug(form.bucket.trim())}
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </Field>
             <Field
               label="Folder"
               hint="Igloo then sees nothing outside this folder. Leave it empty for the whole bucket."
@@ -350,13 +401,14 @@
 
   {#if saved}
     {#if check}<div class="pb-10 pl-11 sm:pl-13"><Checklist items={checklist(check)} /></div>{/if}
-    <Step n={4} title="Choose your datasets">
+    <Step n={keyStep + 1} title="Choose your datasets">
       <p class="text-muted">
         Each folder you tick becomes a dataset. Rename any of them first if you like.
       </p>
       <FolderPicker bucket={saved.name} />
-      <p class="text-meta">
+      <p class="flex flex-wrap items-center gap-x-6 gap-y-3 text-meta">
         <a href="/admin">Go to your datasets</a>
+        <Button size="sm" onclick={another}>Connect another bucket</Button>
       </p>
     </Step>
   {/if}

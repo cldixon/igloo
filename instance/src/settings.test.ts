@@ -21,7 +21,7 @@ const problems = (env: Env): string[] => {
 
 describe("readSettings", () => {
   test("nothing is required", () => {
-    expect(readSettings({})).toEqual({ dataDir: "/data", port: 8080 });
+    expect(readSettings({})).toEqual({ buckets: [], dataDir: "/data", port: 8080 });
   });
 
   test("Railway's own variables fill in the address and the proxy's header", () => {
@@ -35,13 +35,19 @@ describe("readSettings", () => {
   });
 
   test("a bucket is read-only unless it says write", () => {
-    expect(readSettings(s3).bucket).toMatchObject({ provider: "r2", access: "read", prefix: "" });
-    const more = { IGLOO_S3_ACCESS: "write", IGLOO_S3_PREFIX: "/data", IGLOO_S3_ENDPOINT: "" };
-    expect(readSettings({ ...s3, ...more, IGLOO_S3_REGION: "eu-west-1" }).bucket).toMatchObject({
-      provider: "s3",
-      access: "write",
-      prefix: "data/",
+    expect(readSettings(s3).buckets[0]).toMatchObject({
+      provider: "r2",
+      access: "read",
+      prefix: "",
     });
+    const more = { IGLOO_S3_ACCESS: "write", IGLOO_S3_PREFIX: "/data", IGLOO_S3_ENDPOINT: "" };
+    expect(readSettings({ ...s3, ...more, IGLOO_S3_REGION: "eu-west-1" }).buckets[0]).toMatchObject(
+      {
+        provider: "s3",
+        access: "write",
+        prefix: "data/",
+      },
+    );
   });
 
   test.each([
@@ -74,17 +80,21 @@ describe("secretOf", () => {
   afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
   test("is made once, for the owner of the file alone", () => {
-    const secret = secretOf({ dataDir, port: 0 });
+    const secret = secretOf({ buckets: [], dataDir, port: 0 });
     expect(secret.length).toBeGreaterThanOrEqual(32);
     expect(statSync(join(dataDir, "secret")).mode & 0o777).toBe(0o600);
-    expect(secretOf({ dataDir, port: 0 })).toBe(secret);
+    expect(secretOf({ buckets: [], dataDir, port: 0 })).toBe(secret);
     expect(readFileSync(join(dataDir, "secret"), "utf8").trim()).toBe(secret);
-    expect(secretOf({ dataDir, port: 0, secret: "from outside" })).toBe("from outside");
+    expect(secretOf({ buckets: [], dataDir, port: 0, secret: "from outside" })).toBe(
+      "from outside",
+    );
   });
 
   test("a damaged file or an unwritable folder stops the start", () => {
     writeFileSync(join(dataDir, "secret"), "");
-    expect(() => secretOf({ dataDir, port: 0 })).toThrow("damaged");
-    expect(() => secretOf({ dataDir: "/proc/nowhere", port: 0 })).toThrow("can't be written");
+    expect(() => secretOf({ buckets: [], dataDir, port: 0 })).toThrow("damaged");
+    expect(() => secretOf({ buckets: [], dataDir: "/proc/nowhere", port: 0 })).toThrow(
+      "can't be written",
+    );
   });
 });

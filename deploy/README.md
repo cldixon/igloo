@@ -25,6 +25,19 @@ variables.
 
 [compose.yml](compose.yml) runs it behind Caddy, which gets the certificate.
 
+## Buckets in a file
+
+Connect buckets in the console, or declare them: start from
+[igloo.example.yaml](igloo.example.yaml), which has no secrets in it and can live in a repository. Put
+the keys in variables, and set `IGLOO_CONFIG` to the file's path in the container. Where there is no
+place for a file, as on Railway, `IGLOO_CONFIG` can be the text itself. Igloo reads it when it starts.
+
+```sh
+docker run -d --name igloo -p 8080:8080 -v igloo:/data \
+  -v ./igloo.yaml:/etc/igloo.yaml:ro -e IGLOO_CONFIG=/etc/igloo.yaml --env-file .env \
+  ghcr.io/cldixon/igloo
+```
+
 ## Backing up
 
 Copy `/data` while the container is stopped, or use your host's volume backups. It has the names,

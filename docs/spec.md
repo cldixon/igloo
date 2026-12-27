@@ -175,10 +175,12 @@ of memory (`413 TooLarge`): a small file can claim to hold billions of rows.
 
 The part that must be effortless and safe. In the console:
 
-1. **Where is it?** Cloudflare R2, Amazon S3, Railway, Backblaze B2, Tigris, DigitalOcean Spaces,
-   Google Cloud Storage, MinIO, or another S3-compatible service. Each shows how to make the smallest
-   key that works (one bucket, read-only) with a link to the page where it is made, and asks only for
-   what that provider needs: an account ID for R2, a region for S3.
+1. **Where is it?** First, any S3-compatible storage: an endpoint, a bucket and a key, the same form
+   for every service. Or a provider, for someone who has no key yet: Cloudflare R2, Amazon S3, Railway,
+   Backblaze B2, Tigris, DigitalOcean Spaces, Google Cloud Storage or MinIO. Each shows how to make the
+   smallest key that works (one bucket, read-only) with a link to the page where it is made, and asks
+   only for what that provider needs: an account ID for R2, a region for S3. Both make the same
+   connection; the address says whose it is.
 2. **Paste.** One box takes whatever the provider gave you: `.env` lines, `aws configure` output, an
    R2 token page, an endpoint URL with the bucket in its path. What it recognises fills the fields.
    This happens in the browser.
@@ -188,6 +190,10 @@ The part that must be effortless and safe. In the console:
    needed. With no bucket name, the check offers the ones the key can list.
 4. **Pick folders.** Straight after saving: the bucket's folders with file counts, sizes and formats.
    Tick the ones to add. They start private, and are listed at once.
+
+An instance has as many buckets as its owner connects, at any mix of providers. Each has a name in
+Igloo, by default the bucket's own, which can be changed; datasets and their addresses don't depend on
+it.
 
 `access` is `read` by default. Choosing `write` is a separate, later act, explained where it is
 offered: it lets Igloo add files, and still never delete one. Igloo can't tell whether a key could
@@ -199,10 +205,39 @@ its own). `read` is skipped for an empty bucket. Every problem has a `code`: `Un
 `WrongEndpoint`, `BadKeyId`, `BadSecret`, `NoSuchBucket`, `WrongRegion`, `NoListPermission`,
 `NoReadPermission`, `NoWritePermission`, `ClockSkew`, `Other`.
 
-**From the environment.** `IGLOO_S3_*` describes one bucket, named `default`, that the platform
-manages: it can't be edited in the console, and it is how a Railway template can connect a bucket it
-creates. If the variables later name another bucket or folder, its datasets become private and their
-share links end, since nobody chose to show those files.
+**From a file.** `IGLOO_CONFIG` declares buckets instead of connecting them in the console. It is the
+path of a YAML or JSON file, or what would be in it, for hosts that only have variables:
+
+```yaml
+buckets:
+  research: # its name in Igloo
+    endpoint: https://<account ID>.r2.cloudflarestorage.com
+    bucket: data-repo
+    accessKeyId: ${RESEARCH_ACCESS_KEY_ID}
+    secretAccessKey: ${RESEARCH_SECRET_ACCESS_KEY}
+  archive:
+    region: us-east-1 # no endpoint: Amazon S3
+    bucket: old-files
+    prefix: public/
+    accessKeyId: ${ARCHIVE_ACCESS_KEY_ID}
+    secretAccessKey: ${ARCHIVE_SECRET_ACCESS_KEY}
+```
+
+The settings are the same for every provider: `endpoint`, `region`, `bucket`, `prefix`,
+`accessKeyId`, `secretAccessKey`, `access` (`read`, default, or `write`), `delivery`, `pathStyle`.
+`${NAME}` is that variable's value. `secretAccessKey` must be one, so that the file can be in a
+repository. A mistake in the file stops the start and names every problem, never a value; a bucket that
+can't be reached doesn't. The file is read at start.
+
+`IGLOO_S3_*` is the short form for one bucket, named `default`, and it is how a Railway template can
+connect a bucket it creates.
+
+Buckets from either can't be edited in the console, and can be beside ones that were connected there. A
+bucket in the file takes over the console's of the same name, with its datasets; the console shows any
+connection as the lines to put in the file. When a bucket leaves the file its connection is forgotten,
+and its datasets wait, with what is missing, until the name is back. If a name comes to mean another
+bucket or folder, its datasets become private and their share links end, since nobody chose to show
+those files.
 
 `delivery` is `redirect`, or `stream` for storage that readers can't reach themselves. It starts as
 `stream` when the endpoint is `localhost`, a private address or a name without a dot.
@@ -223,7 +258,8 @@ there. Files are only in the buckets.
 | `IGLOO_SETUP_CODE`                                                                | The setup page's code. Unset: made at start and printed in the log.                                           |
 | `IGLOO_PUBLIC_URL`                                                                | The address people use, for links. Unset: `https://$RAILWAY_PUBLIC_DOMAIN`, else the address of each request. |
 | `IGLOO_SECRET`                                                                    | At least 32 random characters, to encrypt bucket keys. Unset: made once and kept in `/data/secret`.           |
-| `IGLOO_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | One bucket to connect from outside.                                                                           |
+| `IGLOO_CONFIG`                                                                    | Buckets to connect from outside: a file's path, or its text. See section 5.                                   |
+| `IGLOO_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | The short form, for one bucket.                                                                               |
 | `IGLOO_S3_PREFIX`, `_FORCE_PATH_STYLE`, `_ACCESS` (`read`, default, or `write`)   | More about it.                                                                                                |
 | `IGLOO_DATA_DIR`                                                                  | Default `/data`.                                                                                              |
 | `PORT`                                                                            | Default `8080`.                                                                                               |

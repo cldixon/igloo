@@ -212,6 +212,35 @@ try {
     );
   });
 
+  await step("a second bucket connects with only an address and a key", async () => {
+    const second = await s3.createBucket("weather");
+    await second.put({ "rain/2026.csv": "day,mm\n2026-05-01,4\n" });
+    await press(page, "Connect another bucket");
+    await shot(page, "connect-choose");
+    await page.getByText("Any S3-compatible storage").click();
+    await page.locator("[name=endpoint]").fill(`${s3.endpoint}/${second.bucket}`);
+    await page.locator("[name=accessKeyId]").fill(second.connection.accessKeyId);
+    await page.locator("[name=secretAccessKey]").fill(second.connection.secretAccessKey);
+    await page.getByText("Name it, or use only one folder").click();
+    await page.locator("[name=name]").fill("rain-gauges");
+    await shot(page, "connect-generic");
+    await press(page, "Check and connect");
+    await folder(page, "rain/").waitFor();
+
+    await page.goto(`${url}/admin/buckets/rain-gauges?tab=connection`);
+    await page.getByText("secretAccessKey: ${RAIN_GAUGES_SECRET_ACCESS_KEY}").waitFor();
+    await shot(page, "bucket-connection");
+    await press(page, "Rename it");
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("[name=name]").fill("rain");
+    await dialog.getByRole("button", { name: "Rename it" }).click();
+    await page.getByRole("heading", { name: "rain", level: 1, exact: true }).waitFor();
+    await page.goto(`${url}/admin/buckets`);
+    await page.locator("[data-bucket=rain]").waitFor();
+    await page.locator("[data-bucket=field-data]").waitFor();
+    await shot(page, "buckets");
+  });
+
   await step("a dataset is private until its owner says otherwise", async () => {
     await visitor.goto(`${url}/tide-levels`);
     await visitor.getByRole("heading", { name: "Not found" }).waitFor();

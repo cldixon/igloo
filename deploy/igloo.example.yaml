@@ -1,0 +1,22 @@
+# The buckets of an Igloo instance. Set IGLOO_CONFIG to this file's path, or to its text.
+# Every S3-compatible service takes the same settings. Each ${NAME} is read from a variable.
+buckets:
+  # The name in Igloo. The bucket can be called something else.
+  research:
+    endpoint: https://<account ID>.r2.cloudflarestorage.com
+    bucket: data-repo
+    accessKeyId: ${RESEARCH_ACCESS_KEY_ID}
+    secretAccessKey: ${RESEARCH_SECRET_ACCESS_KEY}
+
+  # Amazon S3 needs a region and no endpoint.
+  archive:
+    region: us-east-1
+    bucket: old-files
+    # Igloo sees nothing outside this folder.
+    prefix: public/
+    accessKeyId: ${ARCHIVE_ACCESS_KEY_ID}
+    secretAccessKey: ${ARCHIVE_SECRET_ACCESS_KEY}
+    # Also possible:
+    # access: write       lets you upload from Igloo. Without it Igloo only reads.
+    # delivery: stream    for storage that the people who download can't reach themselves.
+    # pathStyle: true     for a service that needs the bucket's name in the path.

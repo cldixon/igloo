@@ -10,6 +10,7 @@
     CodeBlock,
     EmptyState,
     Facts,
+    Field,
     Loading,
     Notice,
     PageHeader,
@@ -26,7 +27,7 @@
   import KeyFields from "$lib/components/KeyFields.svelte";
   import Problem from "$lib/components/Problem.svelte";
   import { ApiError } from "$lib/errors";
-  import { provider } from "$lib/providers";
+  import { asConfig, provider } from "$lib/providers";
   import { checklist } from "$lib/steps";
 
   let name = $derived(page.params.name!);
@@ -73,7 +74,8 @@
     checking = false;
   }
 
-  let asking = $state<"key" | "write" | "read" | "delivery" | "forget" | null>(null);
+  let asking = $state<"name" | "key" | "write" | "read" | "delivery" | "forget" | null>(null);
+  let newName = $state("");
   let accessKeyId = $state("");
   let secretAccessKey = $state("");
   /** What the server found wrong with a change it didn't save. */
@@ -108,9 +110,9 @@
       if (!open) asking = null;
     },
   });
-  const [key, write, read, delivery, forget] = (
-    ["key", "write", "read", "delivery", "forget"] as const
-  ).map(open) as [Binding, Binding, Binding, Binding, Binding];
+  const [rename, key, write, read, delivery, forget] = (
+    ["name", "key", "write", "read", "delivery", "forget"] as const
+  ).map(open) as [Binding, Binding, Binding, Binding, Binding, Binding];
   type Binding = ReturnType<typeof open>;
 </script>
 
@@ -190,9 +192,24 @@
         </Section>
         {#if b.managed}
           <Notice title="This connection is set where Igloo runs">
-            Its settings come from the IGLOO_S3 variables, so change them there.
+            Its settings come from {b.name === "default"
+              ? "the IGLOO_S3 variables"
+              : "IGLOO_CONFIG"}, so change them there and restart Igloo.
           </Notice>
         {:else}
+          <Section title="Name">
+            <p class="max-w-reading text-muted">
+              Igloo calls it <span class="data text-fg">{b.name}</span>. Only you see this name.
+            </p>
+            <div>
+              <Button
+                onclick={() => {
+                  newName = b.name;
+                  asking = "name";
+                }}>Rename it</Button
+              >
+            </div>
+          </Section>
           <Section title="Key">
             <p class="max-w-reading text-muted">
               Igloo uses the key that starts with <span class="data text-fg">{b.keyHint}</span>. If
@@ -228,6 +245,14 @@
               >
             </div>
           </Section>
+          <Section title="Set it up from a file">
+            <p class="max-w-reading text-muted">
+              To keep this connection with the rest of your setup, put this in a file, name the file
+              in IGLOO_CONFIG, and set the two variables to the key. The next start takes it from
+              there, and your datasets stay as they are.
+            </p>
+            <CodeBlock label="igloo.yaml" code={asConfig(b)} />
+          </Section>
           <Section title="Forget this bucket">
             <p class="max-w-reading text-muted">
               Igloo forgets the connection and its key. Your files stay in the bucket.
@@ -249,6 +274,30 @@
     </div>
   {/if}
 
+  <ConfirmDialog
+    bind:open={rename.get, rename.set}
+    title="Rename {b.name}"
+    action="Rename it"
+    onconfirm={async () => {
+      const to = newName.trim();
+      if (to === name) return;
+      await updateBucket(name, { name: to });
+      await goto(`/admin/buckets/${to}?tab=connection`);
+    }}
+  >
+    <Field
+      label="Name in Igloo"
+      hint="Lowercase letters, digits, - and _. Your datasets and their addresses stay as they are."
+    >
+      <input
+        class="input data"
+        name="name"
+        bind:value={newName}
+        autocapitalize="none"
+        spellcheck="false"
+      />
+    </Field>
+  </ConfirmDialog>
   <ConfirmDialog
     bind:open={key.get, key.set}
     title="Replace the key"
