@@ -9,7 +9,7 @@
 
 <svelte:head><title>Buckets</title></svelte:head>
 
-<PageHeader title="Buckets" description="The storage this instance is connected to.">
+<PageHeader title="Buckets" description="The storage this igloo is connected to.">
   {#snippet actions()}<Button href="/admin/buckets/new" variant="primary">Connect a bucket</Button
     >{/snippet}
 </PageHeader>

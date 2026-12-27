@@ -52,7 +52,7 @@ export const canWrite = (caller: Caller, dataset: Named) =>
 
 const signInNeeded = () =>
   new ApiError(401, "SignInNeeded", "Sign in to do this.", {
-    hint: "Send a token as “authorization: Bearer igloo_…”, or sign in on the instance's page.",
+    hint: "Send a token as “authorization: Bearer igloo_…”, or sign in on the igloo's page.",
   });
 
 /** For what isn't about one dataset. A token limited to some datasets never may. */
@@ -89,7 +89,7 @@ export function requireSession(caller: Caller): string {
   if (caller.kind === "anyone") throw signInNeeded();
   if (caller.kind === "token") {
     throw new ApiError(403, "NotAllowed", "A token can't do this.", {
-      hint: "Sign in on the instance's page.",
+      hint: "Sign in on the igloo's page.",
     });
   }
   return caller.session;

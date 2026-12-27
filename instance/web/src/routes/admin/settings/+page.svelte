@@ -18,7 +18,7 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     error = null;
-    if (!name.trim()) return void (error = new Error("Give this instance a name."));
+    if (!name.trim()) return void (error = new Error("Give this igloo a name."));
     saving = true;
     try {
       await saveInstance({ name: name.trim(), description: description.trim() || null });
@@ -73,7 +73,7 @@
 <PageHeader title="Settings" />
 
 <div class="grid max-w-reading gap-10">
-  <Section title="This instance">
+  <Section title="This igloo">
     <form class="grid gap-5" onsubmit={save} oninput={() => (saved = false)} novalidate>
       <Field label="Name" hint="At the top of your public page.">
         <input class="input" name="name" bind:value={name} maxlength="100" />
@@ -95,7 +95,7 @@
   <Section title="Password">
     {#if data.auth.passwordFrom === "env"}
       <p class="text-muted">
-        Your password is set with IGLOO_PASSWORD where this instance runs. Change it there.
+        Your password is set with IGLOO_PASSWORD where this igloo runs. Change it there.
       </p>
     {:else}
       <form class="grid gap-5" onsubmit={change} novalidate>

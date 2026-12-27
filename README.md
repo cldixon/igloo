@@ -24,6 +24,10 @@ docker logs igloo      # shows the setup code
 
 Open http://localhost:8080, choose a password and connect a bucket: Cloudflare R2, Amazon S3, Railway,
 Backblaze B2, Tigris, DigitalOcean Spaces, Google Cloud Storage, MinIO, or anything else that speaks S3.
+
+Or keep it in a repository of your own, on [Bun](https://bun.sh): `bun create igloo my-igloo`, then
+`bun run start` in that folder.
+
 For a server of your own with https, there is [a Compose file](deploy/compose.yml). For Railway, see
 [deploy/README.md](deploy/README.md).
 
@@ -31,7 +35,7 @@ For a server of your own with https, there is [a Compose file](deploy/compose.ym
 
 - **Command line:** `curl -fsSL https://github.com/cldixon/igloo/releases/latest/download/install.sh | sh`,
   then `igloo login data.example.com`. [More](crates/igloo-cli/README.md)
-- **AI tools:** `claude mcp add igloo -- igloo mcp`, or the instance's own `https://data.example.com/mcp`.
+- **AI tools:** `claude mcp add igloo -- igloo mcp`, or your igloo's own `https://data.example.com/mcp`.
 - **Python:** `pip install igloo-data`, then `igloo.load("data.example.com/flows")`.
   [More](crates/igloo-python/README.md)
 - **HTTP:** `https://data.example.com/api/v1`. [All of it](docs/spec.md#4-http-api)

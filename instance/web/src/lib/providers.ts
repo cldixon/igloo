@@ -170,8 +170,7 @@ export const PROVIDERS: ProviderInfo[] = [
     ],
     policy: true,
     asks: ["endpoint"],
-    endpointHint:
-      "The address of the server's API, as this instance can reach it. Not the console's.",
+    endpointHint: "The address of the server's API, as this igloo can reach it. Not the console's.",
     endpointExample: "http://nas.local:9000",
   },
   {

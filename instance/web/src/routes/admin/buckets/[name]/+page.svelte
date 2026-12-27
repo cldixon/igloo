@@ -234,13 +234,13 @@
           <Section title="Downloads">
             <p class="max-w-reading text-muted">
               {b.delivery === "redirect"
-                ? "People download straight from your storage, through links that work for 5 minutes. If they can't reach it, files can pass through this instance instead."
-                : "Files pass through this instance on their way to people. If your storage can be reached from the internet, downloading straight from it is faster."}
+                ? "People download straight from your storage, through links that work for 5 minutes. If they can't reach it, files can pass through this igloo instead."
+                : "Files pass through this igloo on their way to people. If your storage can be reached from the internet, downloading straight from it is faster."}
             </p>
             <div>
               <Button onclick={() => (asking = "delivery")}
                 >{b.delivery === "redirect"
-                  ? "Send files through this instance"
+                  ? "Send files through this igloo"
                   : "Download straight from storage"}</Button
               >
             </div>
@@ -343,14 +343,14 @@
   <ConfirmDialog
     bind:open={delivery.get, delivery.set}
     title={b.delivery === "redirect"
-      ? "Send files through this instance?"
+      ? "Send files through this igloo?"
       : "Download straight from storage?"}
     action="Change it"
     onconfirm={() => change({ delivery: b.delivery === "redirect" ? "stream" : "redirect" })}
   >
     <p>
       {b.delivery === "redirect"
-        ? "Everything people download then counts towards this instance's traffic."
+        ? "Everything people download then counts towards this igloo's traffic."
         : "This only works if the people who use your data can reach the storage themselves."}
     </p>
   </ConfirmDialog>

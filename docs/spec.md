@@ -248,6 +248,10 @@ those files.
 docker run -d --name igloo -p 8080:8080 -v igloo:/data ghcr.io/cldixon/igloo
 ```
 
+Or from npm, on Bun: `bun create igloo my-igloo` makes a folder that depends on
+`@igloo-data/instance`, for a repository of one's own; `bun run start` runs it. There `igloo.yaml` is
+`IGLOO_CONFIG`, and `data/`, or the volume Railway attached, is `IGLOO_DATA_DIR`, unless those are set.
+
 Nothing else is required. `/data` holds one SQLite file and, unless `IGLOO_SECRET` is set, the secret
 that encrypts bucket keys. Back up `/data`: names, descriptions, tokens and connections are only
 there. Files are only in the buckets.

@@ -20,7 +20,7 @@ export function explain(error: unknown): { message: string; hint?: string } {
   if (error instanceof TypeError) {
     return {
       message: "The server didn't answer.",
-      hint: "Check your internet connection, and that this instance is running.",
+      hint: "Check your internet connection, and that this igloo is running.",
     };
   }
   return { message: error instanceof Error ? error.message : String(error) };

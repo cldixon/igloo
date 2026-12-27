@@ -97,6 +97,8 @@ jobs:
       # The tests use the built pages.
       - run: bun run build
       - run: bun run test
+      # What npm gets: packed, installed in a new folder and started.
+      - run: bun run --cwd instance pack --check
 
   rust:
     name: Rust

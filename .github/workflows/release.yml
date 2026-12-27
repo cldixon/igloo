@@ -1,7 +1,7 @@
 name: Release
 
 # Merging a new version number to main releases it: the container image, the
-# igloo command for macOS and Linux, and the Python package, then a GitHub
+# npm packages, the igloo command for macOS and Linux, and the Python package, then a GitHub
 # release with its tag. The version is in Cargo.toml and instance/package.json.
 # Any other push to main ends after the first job. A job that failed can be run
 # again by itself.
@@ -203,6 +203,43 @@ jobs:
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Igloo $VERSION" --generate-notes \
             igloo-*.tar.gz install.sh SHA256SUMS SHA256SUMS.sigstore.json
+
+  # Trusted publishing, so no token: on npmjs.com both packages trust this file.
+  npm:
+    name: Publish to npm
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd instance pack
+      # A version that is there already is skipped, so the job can be run again.
+      - env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          for name in @igloo-data/instance create-igloo; do
+            if npm view "$name@$VERSION" version 2>/dev/null | grep -q .; then
+              echo "$name@$VERSION is published already"
+            else
+              npm publish "./instance/dist/$(tr -d @ <<<"$name" | tr / -)-$VERSION.tgz" --access public
+            fi
+          done
 
   # Needs a trusted publisher on PyPI for this file and the environment `pypi`.
   # Without one it fails and holds nothing else up; run it again afterwards.

@@ -323,7 +323,7 @@
         </Field>
         <Field
           label={p.secretLabel ?? "Secret access key"}
-          hint="It is stored encrypted on this instance, and never shown again."
+          hint="It is stored encrypted on this igloo, and never shown again."
           error={wrong.secretAccessKey}
         >
           <PasswordInput

@@ -97,7 +97,7 @@
     <div class="grid gap-1">
       <p class="font-medium break-words">{asking.client}</p>
       <p class="text-meta text-muted">
-        wants to use this instance. Check that your terminal shows the same code:
+        wants to use this igloo. Check that your terminal shows the same code:
       </p>
       <p
         class="mt-2 justify-self-start rounded-input bg-sunken px-4 py-2 font-mono text-[1.75rem] leading-tight tracking-[0.08em]"
