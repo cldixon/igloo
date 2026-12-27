@@ -534,6 +534,85 @@ describe("the bucket from the environment", () => {
   });
 });
 
+describe("buckets from IGLOO_CONFIG", () => {
+  const declare = (names: string[], more: Record<string, string> = {}) => ({
+    IGLOO_CONFIG: JSON.stringify({
+      buckets: Object.fromEntries(
+        names.map((name) => [
+          name,
+          {
+            endpoint: s3.endpoint,
+            bucket: bucket.bucket,
+            accessKeyId: "${THE_KEY_ID}",
+            secretAccessKey: "${THE_SECRET}",
+            ...more,
+          },
+        ]),
+      ),
+    }),
+    THE_KEY_ID: bucket.connection.accessKeyId,
+    THE_SECRET: bucket.connection.secretAccessKey,
+  });
+  const names = async (maya: Awaited<ReturnType<typeof signIn>>) =>
+    (await maya.get<{ buckets: Bucket[] }>("/buckets")).buckets.map((b) => b.name);
+
+  test("several connect at the start, beside the console's own, and leave with the file", async () => {
+    let env = await startInstance({ ...declare(["one", "two"]), ...bucket.env });
+    let maya = await signIn(env.url);
+    await connect(maya, bucket);
+    await until(async () =>
+      (await maya.get<{ buckets: Bucket[] }>("/buckets")).buckets.every((b) => b.lastCheck?.ok),
+    );
+    expect(await names(maya)).toEqual(["default", "main", "one", "two"]);
+    expect(await refusal(maya.api("PATCH", "/buckets/one", { access: "write" }))).toBe(
+      "409 SetByEnvironment",
+    );
+    await addDataset(maya, { slug: "flows", bucket: "two", prefix: "flows/", public: true });
+
+    env = await env.restart(declare(["one"]));
+    maya = await signIn(env.url);
+    expect(await names(maya)).toEqual(["default", "main", "one"]);
+    expect((await maya.post<Dataset>("/datasets/flows/refresh")).problem!.hint).toContain(
+      "under the same name",
+    );
+    // Back again, and nothing about the dataset was lost.
+    env = await env.restart(declare(["one", "two"]));
+    maya = await signIn(env.url);
+    expect((await maya.get<Dataset>("/datasets/flows")).public).toBe(true);
+    await env.remove();
+  });
+
+  test("takes over a bucket from the console, with its datasets", async () => {
+    let env = await startInstance();
+    let maya = await signIn(env.url);
+    await connect(maya, bucket);
+    await addDataset(maya, { slug: "flows", prefix: "flows/", public: true });
+    env = await env.restart(declare(["main"]));
+    maya = await signIn(env.url);
+    expect((await maya.get<{ buckets: Bucket[] }>("/buckets")).buckets).toMatchObject([
+      { name: "main", managed: true, datasets: 1 },
+    ]);
+    expect((await maya.get<Dataset>("/datasets/flows")).public).toBe(true);
+
+    // The same name for another place shows nothing that nobody chose to show.
+    env = await env.restart(declare(["main"], { prefix: "other" }));
+    maya = await signIn(env.url);
+    expect((await maya.get<Dataset>("/datasets/flows")).public).toBe(false);
+    await env.remove();
+  });
+
+  test("a name that left the file and is used in the console for another place", async () => {
+    let env = await startInstance(declare(["main"], { prefix: "other" }));
+    let maya = await signIn(env.url);
+    await addDataset(maya, { slug: "all", prefix: "", public: true });
+    env = await env.restart({ IGLOO_CONFIG: undefined });
+    maya = await signIn(env.url);
+    await connect(maya, bucket);
+    expect((await maya.get<Dataset>("/datasets/all")).public).toBe(false);
+    await env.remove();
+  });
+});
+
 test("with another secret, the saved keys can't be opened and Igloo says so", async () => {
   let env = await startInstance();
   let maya = await signIn(env.url);

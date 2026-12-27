@@ -4,9 +4,10 @@
  * the same time by variable name. Values are never repeated: some are secrets.
  */
 import { generateToken } from "@igloo/platform";
-import { providerOf, type CheckInput } from "@igloo/storage";
+import { providerOf } from "@igloo/storage";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DEFAULT_BUCKET, folderOf, readConfig, type ManagedBucket } from "./config.ts";
 
 export type Env = Record<string, string | undefined>;
 
@@ -17,8 +18,8 @@ export type Settings = {
   secret?: string;
   password?: string;
   setupCode?: string;
-  /** The bucket called `default`. */
-  bucket?: CheckInput;
+  /** From IGLOO_CONFIG, and the one called `default` from IGLOO_S3_*. */
+  buckets: ManagedBucket[];
   dataDir: string;
   port: number;
   /** The header a trusted proxy puts the caller's address in. Absent: use the socket's. */
@@ -67,12 +68,13 @@ export function readSettings(env: Env): Settings {
     problems.push("IGLOO_CLIENT_IP_HEADER must be the name of a header");
   }
 
+  const config = text("IGLOO_CONFIG");
   const settings: Settings = {
     publicUrl,
     secret: atLeast("IGLOO_SECRET", 32, " (try: openssl rand -hex 32), or unset"),
     password: atLeast("IGLOO_PASSWORD", 10, ", or unset to choose one on the setup page"),
     setupCode: atLeast("IGLOO_SETUP_CODE", 8, ", or unset to have one made"),
-    bucket: readBucket(text, problems),
+    buckets: [...readBucket(text, problems), ...(config ? readConfig(config, env, problems) : [])],
     dataDir: text("IGLOO_DATA_DIR") ?? "/data",
     port: Number(port),
     clientIpHeader: clientIpHeader?.toLowerCase(),
@@ -84,12 +86,12 @@ export function readSettings(env: Env): Settings {
 function readBucket(
   text: (name: string) => string | undefined,
   problems: string[],
-): CheckInput | undefined {
+): ManagedBucket[] {
   const names = ["ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"] as const;
   const [endpoint, region, bucket, accessKeyId, secretAccessKey] = names.map((name) =>
     text(`IGLOO_S3_${name}`),
   );
-  if (!endpoint && !region && !bucket && !accessKeyId && !secretAccessKey) return undefined;
+  if (!endpoint && !region && !bucket && !accessKeyId && !secretAccessKey) return [];
 
   const missing = [
     !bucket && "IGLOO_S3_BUCKET",
@@ -107,19 +109,21 @@ function readBucket(
   if (style && !["1", "true", "0", "false"].includes(style)) {
     problems.push("IGLOO_S3_FORCE_PATH_STYLE must be 1 or 0");
   }
-  const prefix = text("IGLOO_S3_PREFIX")?.replace(/^\/+|\/+$/g, "");
-  return {
-    provider: providerOf(endpoint),
-    endpoint,
-    region,
-    bucket,
-    prefix: prefix ? `${prefix}/` : "",
-    accessKeyId: accessKeyId ?? "",
-    secretAccessKey: secretAccessKey ?? "",
-    access: access === "write" ? "write" : "read",
-    // 0 leaves it to the check, which tries both.
-    ...((style === "1" || style === "true") && { pathStyle: true }),
-  };
+  return [
+    {
+      name: DEFAULT_BUCKET,
+      provider: providerOf(endpoint),
+      endpoint,
+      region,
+      bucket,
+      prefix: folderOf(text("IGLOO_S3_PREFIX")),
+      accessKeyId: accessKeyId ?? "",
+      secretAccessKey: secretAccessKey ?? "",
+      access: access === "write" ? "write" : "read",
+      // 0 leaves it to the check, which tries both.
+      ...((style === "1" || style === "true") && { pathStyle: true }),
+    },
+  ];
 }
 
 /** IGLOO_SECRET, or one made on the first start and kept beside the database. */

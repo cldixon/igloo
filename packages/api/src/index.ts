@@ -218,7 +218,7 @@ export type Bucket = {
   delivery: Delivery;
   /** Enough to tell which key it is: the first characters of its ID. */
   keyHint: string;
-  /** Set with IGLOO_S3_*, so it can't be changed here. */
+  /** Set with IGLOO_S3_* or IGLOO_CONFIG, so it can't be changed here. */
   managed: boolean;
   datasets: number;
   createdAt: string;

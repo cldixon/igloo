@@ -2,6 +2,7 @@ import { connection } from "@igloo/api";
 import { expect, test } from "bun:test";
 import { readPaste } from "./paste.ts";
 import {
+  GENERIC,
   PROVIDERS,
   choose,
   describeFound,
@@ -108,4 +109,32 @@ test("what a paste filled in, in words", () => {
   expect(
     describeFound({ accessKeyId: "a", secretAccessKey: "b", region: "auto", bucket: "c" }),
   ).toBe("the key, its secret and the bucket");
+});
+
+test("the generic form stays, whatever is pasted, and knows whose address it is", () => {
+  const made = (text: string) => {
+    const found = readPaste(`${text}\nAWS_ACCESS_KEY_ID=id\nAWS_SECRET_ACCESS_KEY=secret`);
+    expect(choose(GENERIC, found)).toBe(GENERIC);
+    const form = { ...emptyForm(), ...toForm(found, GENERIC) };
+    expect(problems(provider(GENERIC), form)).toEqual({});
+    return toConnection(provider(GENERIC), form);
+  };
+  const r2 = `https://${ACCOUNT}.r2.cloudflarestorage.com`;
+  expect(made(`${r2}/data-repo`)).toMatchObject({
+    provider: "r2",
+    endpoint: r2,
+    bucket: "data-repo",
+  });
+  expect(made("https://my-data.s3.eu-west-1.amazonaws.com")).toMatchObject({
+    provider: "s3",
+    endpoint: "https://s3.eu-west-1.amazonaws.com",
+    region: "eu-west-1",
+    bucket: "my-data",
+  });
+  expect(made("S3_ENDPOINT=https://s3.example.com")).toMatchObject({
+    provider: "other",
+    endpoint: "https://s3.example.com",
+  });
+  const typed = { ...emptyForm(), ...key, endpoint: `${ACCOUNT}.r2.cloudflarestorage.com/x` };
+  expect(tidy(typed, GENERIC)).toMatchObject({ endpoint: r2, bucket: "x", account: "" });
 });

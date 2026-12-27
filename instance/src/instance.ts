@@ -33,7 +33,7 @@ export async function createInstance(settings: Settings, secret: string, db: Sql
     devices: new DeviceRequests(),
     async start(): Promise<void> {
       await owner.start();
-      await buckets.start(settings.bucket, settings.publicUrl);
+      await buckets.start(settings.buckets, settings.publicUrl);
       await counter.resume();
     },
     async stop(): Promise<void> {

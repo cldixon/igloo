@@ -3,7 +3,7 @@
  * what Igloo has to ask for. The names of buttons and permissions were checked
  * against each provider's documentation in December 2026.
  */
-import type { ConnectionInput, Provider } from "@igloo/api";
+import { bucketName, type Bucket, type ConnectionInput, type Provider } from "@igloo/api";
 import { otherAddress, readAddress, type Found } from "./paste.ts";
 
 export type Form = {
@@ -17,6 +17,8 @@ export type Form = {
   prefix: string;
   accessKeyId: string;
   secretAccessKey: string;
+  /** What Igloo calls the connection. "" is the bucket's own name. */
+  name: string;
 };
 export const emptyForm = (): Form => ({
   account: "",
@@ -27,6 +29,7 @@ export const emptyForm = (): Form => ({
   prefix: "",
   accessKeyId: "",
   secretAccessKey: "",
+  name: "",
 });
 
 export type Ask = "account" | "region" | "endpoint";
@@ -173,17 +176,16 @@ export const PROVIDERS: ProviderInfo[] = [
   },
   {
     id: "other",
-    name: "Another service",
-    steps: [
-      "It has to speak the S3 protocol. Most object storage does.",
-      "Make a key that can read and list one bucket, and nothing else.",
-      "Copy the key, its secret and the service's S3 endpoint.",
-    ],
+    name: "S3-compatible",
+    steps: [],
     asks: ["endpoint", "region"],
-    regionHint: "Leave it empty if your provider doesn't mention one.",
+    regionHint: "Leave it empty if you don't know it.",
+    endpointHint: "The service's S3 address. The bucket's name may be in it.",
     endpointExample: "https://s3.example.com",
   },
 ];
+/** The one form for every S3-compatible service, with no steps of anyone's. */
+export const GENERIC = "other" satisfies Provider;
 export const provider = (id: Provider): ProviderInfo => PROVIDERS.find((p) => p.id === id)!;
 
 /** For providers that take policies: read and list one bucket, and nothing else. */
@@ -211,23 +213,27 @@ export const readOnlyPolicy = (bucket: string) =>
 const R2_HOST = /^https:\/\/([0-9a-f]{32})\.(?:(\w+)\.)?r2\.cloudflarestorage\.com$/;
 
 /** What was pasted, as the form's fields. Fields it says nothing about are left out. */
-export function toForm(found: Found): Partial<Form> {
+export function toForm(found: Found, into?: Provider | null): Partial<Form> {
   const form: Partial<Form> = {};
   for (const key of ["region", "bucket", "prefix", "accessKeyId", "secretAccessKey"] as const) {
     if (found[key]) form[key] = found[key];
   }
   if (found.endpoint) {
     const r2 = R2_HOST.exec(found.endpoint);
-    if (r2) {
+    if (r2 && into !== GENERIC) {
       form.account = r2[1]!;
       form.jurisdiction = r2[2] ?? "";
     } else form.endpoint = found.endpoint;
+  } else if (found.provider === "s3" && into === GENERIC) {
+    form.endpoint = found.region
+      ? `https://s3.${found.region}.amazonaws.com`
+      : "https://s3.amazonaws.com";
   }
   return form;
 }
 
 /** Someone may type or paste a whole address where one part of it belongs. */
-export function tidy(form: Form): Form {
+export function tidy(form: Form, into?: Provider | null): Form {
   const next = { ...form };
   for (const key of ["account", "endpoint", "bucket"] as const) {
     const text = form[key].trim();
@@ -235,7 +241,7 @@ export function tidy(form: Form): Form {
     const address = readAddress(text) ?? otherAddress(text);
     if (!address) continue;
     if (key !== "endpoint") next[key] = "";
-    Object.assign(next, toForm(address));
+    Object.assign(next, toForm(address, into));
   }
   return next;
 }
@@ -265,6 +271,9 @@ export function problems(p: ProviderInfo, form: Form): Partial<Record<keyof Form
     if (!endpoint) out.endpoint = "Enter the address of the service.";
     else if (!otherAddress(endpoint)) out.endpoint = "This doesn't look like an address.";
   }
+  if (form.name.trim() && !bucketName.safeParse(form.name.trim()).success) {
+    out.name = "Use lowercase letters, digits, - and _.";
+  }
   if (!form.accessKeyId.trim()) out.accessKeyId = "Enter the first half of the key.";
   if (!form.secretAccessKey.trim()) out.secretAccessKey = "Enter the second half of the key.";
   return out;
@@ -288,7 +297,8 @@ export function toConnection(p: ProviderInfo, form: Form): ConnectionInput {
     p.region ?? (p.asks.includes("region") ? region : undefined) ?? inEndpoint ?? undefined;
   const folder = form.prefix.trim().replace(/^\/+|\/+$/g, "");
   return {
-    provider: p.id,
+    // Whose it is, by its address: problems are then explained in that provider's words.
+    provider: p.id === GENERIC ? (readAddress(endpoint!)?.provider ?? p.id) : p.id,
     ...(endpoint && { endpoint }),
     ...(where && { region: where }),
     ...(form.bucket.trim() && { bucket: form.bucket.trim() }),
@@ -303,8 +313,9 @@ export function toConnection(p: ProviderInfo, form: Form): ConnectionInput {
 export function choose(current: Provider | null, found: Found): Provider | null {
   if (!found.provider) return current;
   if (!current) return found.provider;
+  if (current === GENERIC) return current;
   // Railway's keys look like Tigris's, and a home server's can look like anyone's.
-  if (!found.endpoint && ["railway", "minio", "other"].includes(current)) return current;
+  if (!found.endpoint && ["railway", "minio"].includes(current)) return current;
   if (found.provider === "other" && current === "minio") return current;
   return found.provider;
 }
@@ -325,3 +336,27 @@ export function describeFound(found: Found): string {
 
 /** What the paste box says after a paste. */
 export type PasteAnswer = { found: string; temporary?: boolean } | "nothing" | null;
+
+/** A connected bucket as IGLOO_CONFIG has it. The keys stay out: only the variables' names are there. */
+export function asConfig(b: Bucket): string {
+  const variable = b.name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^(?=\d)/, "_");
+  // Quoted when YAML could take it for something else.
+  const text = (value: string) =>
+    /^[a-z][\w./:-]*$/i.test(value) && !/^(true|false|null|yes|no|on|off|y|n)$|:$/i.test(value)
+      ? value
+      : JSON.stringify(value);
+  const lines = [
+    ...(b.endpoint ? [`endpoint: ${text(b.endpoint)}`] : []),
+    `region: ${text(b.region)}`,
+    `bucket: ${text(b.bucket)}`,
+    ...(b.prefix ? [`prefix: ${text(b.prefix)}`] : []),
+    `accessKeyId: \${${variable}_ACCESS_KEY_ID}`,
+    `secretAccessKey: \${${variable}_SECRET_ACCESS_KEY}`,
+    ...(b.access === "write" ? ["access: write"] : []),
+    ...(b.delivery === "stream" ? ["delivery: stream"] : []),
+  ];
+  return [`buckets:`, `  ${text(b.name)}:`, ...lines.map((line) => `    ${line}`)].join("\n");
+}

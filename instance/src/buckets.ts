@@ -21,12 +21,13 @@ import {
   type Store,
 } from "@igloo/storage";
 import type { z } from "zod";
+import { DEFAULT_BUCKET, type ManagedBucket } from "./config.ts";
 import { getSetting, setSetting } from "./db.ts";
 import { ApiError, notFound } from "./errors.ts";
 import { describe, present } from "./util.ts";
 
-/** The bucket that IGLOO_S3_* describes. */
-export const MANAGED = "default";
+/** Where a connection that can't be changed here comes from. */
+const setBy = (name: string) => (name === DEFAULT_BUCKET ? "IGLOO_S3_*" : "IGLOO_CONFIG");
 
 export type BucketRow = {
   name: string;
@@ -58,63 +59,96 @@ export class Buckets {
   ) {}
 
   /**
-   * Take the managed bucket from the settings, or forget it when they no longer
-   * have one. Answers right away; new settings are checked and corrected after.
+   * Take the buckets that are set from outside, and forget those that no longer
+   * are. Answers right away; new settings are checked and corrected after.
    */
-  async start(input: CheckInput | undefined, publicUrl?: string): Promise<void> {
-    const mark = input ? hashToken(JSON.stringify(input)) : null;
-    const known = await this.get(MANAGED);
-    if (!input) {
-      await this.db.prepare("DELETE FROM buckets WHERE managed = 1").run();
-    } else if (!known || (await getSetting(this.db, "env_bucket")) !== mark) {
-      const { endpoint, region = "auto", bucket = "", pathStyle = false } = input;
-      const connection = { ...input, endpoint, region, bucket, pathStyle };
-      await this.save(MANAGED, connection, { delivery: "redirect", managed: true });
+  async start(inputs: ManagedBucket[], publicUrl?: string): Promise<void> {
+    const { results } = await this.db
+      .prepare("SELECT name FROM buckets WHERE managed = 1")
+      .all<{ name: string }>();
+    for (const { name } of results) {
+      if (inputs.some((input) => input.name === name)) continue;
+      await this.db.batch([
+        this.db.prepare("DELETE FROM buckets WHERE name = ?").bind(name),
+        setSetting(this.db, keyFor("env_bucket", name), null),
+      ]);
     }
-    await setSetting(this.db, "env_bucket", mark).run();
-    // Another place, not just another key: nobody chose to show these files to anyone.
-    const place = input
-      ? hashToken(JSON.stringify([input.endpoint, input.bucket, input.prefix]))
-      : null;
-    const before = await getSetting(this.db, "env_place");
-    if (place && before && place !== before) {
-      const { results } = await this.db
-        .prepare("UPDATE datasets SET public = 0 WHERE bucket = ? AND public = 1 RETURNING slug")
-        .bind(MANAGED)
-        .all<{ slug: string }>();
-      await this.db
-        .prepare(
-          "DELETE FROM shares WHERE dataset_id IN (SELECT id FROM datasets WHERE bucket = ?)",
-        )
-        .bind(MANAGED)
-        .run();
-      const slugs = results.map(({ slug }) => slug).join(", ");
-      console.warn(
-        `IGLOO_S3_* names another bucket now, so its share links ended${slugs && ` and these datasets are private: ${slugs}`}.`,
-      );
+    for (const input of inputs) {
+      const { name, endpoint, region = "auto", bucket = "", pathStyle = false } = input;
+      const mark = hashToken(JSON.stringify(input));
+      const known = await this.get(name);
+      await this.keepPrivateIfMoved(name, placeOf(input), known);
+      await setSetting(this.db, keyFor("env_place", name), placeOf(input)).run();
+      if (!known?.managed || (await getSetting(this.db, keyFor("env_bucket", name))) !== mark) {
+        const connection = { ...input, endpoint, region, bucket, pathStyle };
+        const { delivery = "redirect" } = input;
+        await this.save(name, connection, {
+          delivery,
+          managed: true,
+          createdAt: known?.created_at,
+        });
+        await setSetting(this.db, keyFor("env_bucket", name), mark).run();
+      }
+      void this.settle(input, publicUrl).catch((e) => console.error(describe(e)));
     }
-    if (place) await setSetting(this.db, "env_place", place).run();
-    if (input) void this.settle(input, publicUrl).catch((e) => console.error(describe(e)));
+  }
+
+  /**
+   * Datasets outlive a connection that is set from outside. When their bucket's
+   * name comes to mean another place, not just another key, nobody chose to show
+   * the files there to anyone.
+   */
+  private async keepPrivateIfMoved(
+    name: string,
+    place: string,
+    known: BucketRow | null,
+  ): Promise<void> {
+    const before =
+      known && !known.managed
+        ? placeOf(known)
+        : await getSetting(this.db, keyFor("env_place", name));
+    if (!before || before === place) return;
+    const { results } = await this.db
+      .prepare("UPDATE datasets SET public = 0 WHERE bucket = ? AND public = 1 RETURNING slug")
+      .bind(name)
+      .all<{ slug: string }>();
+    await this.db
+      .prepare("DELETE FROM shares WHERE dataset_id IN (SELECT id FROM datasets WHERE bucket = ?)")
+      .bind(name)
+      .run();
+    const slugs = results.map(({ slug }) => slug).join(", ");
+    console.warn(
+      `The bucket ${name} is another place now, so its share links ended${slugs && ` and these datasets are private: ${slugs}`}.`,
+    );
+  }
+
+  /** The same, for a name that is taken up in the console. The row says where it is from then on. */
+  private async takeUp(name: string, connection: Connection): Promise<void> {
+    await this.keepPrivateIfMoved(name, placeOf(connection), null);
+    await setSetting(this.db, keyFor("env_place", name), null).run();
   }
 
   stop(): void {
     this.stopped = true;
   }
 
-  private async settle(input: CheckInput, publicUrl?: string): Promise<void> {
+  private async settle(input: ManagedBucket, publicUrl?: string): Promise<void> {
+    const { name } = input;
     const checked = await checkConnection(input);
     if (this.stopped) return;
     if (checked.connection) {
-      const createdAt = (await this.get(MANAGED))?.created_at;
-      const { delivery } = checked.result.use;
+      const createdAt = (await this.get(name))?.created_at;
+      const delivery = input.delivery ?? checked.result.use.delivery;
       const connection = { ...checked.connection, provider: input.provider };
-      await this.save(MANAGED, connection, { delivery, managed: true, createdAt });
+      await this.save(name, connection, { delivery, managed: true, createdAt });
       if (publicUrl) await this.withCors(checked, publicUrl, true);
     }
-    await this.noteCheck(MANAGED, checked.result);
+    await this.noteCheck(name, checked.result);
     const failed = checked.result.steps.find((step) => step.problem)?.problem;
     if (failed) {
-      console.warn(`The bucket from IGLOO_S3_* doesn't work yet. ${failed.message} ${failed.hint}`);
+      console.warn(
+        `The bucket ${name} from ${setBy(name)} doesn't work yet. ${failed.message} ${failed.hint}`,
+      );
     }
   }
 
@@ -144,8 +178,8 @@ export class Buckets {
   }
 
   async create(input: z.output<typeof createBucket>, origin: string): Promise<Bucket> {
-    if (input.name === MANAGED) {
-      throw new ApiError(409, "NameTaken", `The name ${MANAGED} is kept for IGLOO_S3_*.`, {
+    if (input.name === DEFAULT_BUCKET) {
+      throw new ApiError(409, "NameTaken", `The name ${DEFAULT_BUCKET} is kept for IGLOO_S3_*.`, {
         hint: "Choose another name.",
       });
     }
@@ -153,6 +187,7 @@ export class Buckets {
     const checked = await checkConnection(input);
     const connection = mustWork(checked);
     const result = await this.withCors(checked, origin, true);
+    await this.takeUp(input.name, connection);
     await this.save(
       input.name,
       { ...connection, provider: input.provider },
@@ -169,7 +204,7 @@ export class Buckets {
   ): Promise<Bucket> {
     const row = await this.editable(name);
     const to = change.name ?? name;
-    if (to !== name && (to === MANAGED || (await this.get(to)))) throw nameTaken(to);
+    if (to !== name && (to === DEFAULT_BUCKET || (await this.get(to)))) throw nameTaken(to);
 
     const { accessKeyId, secretAccessKey } = change;
     const newKey = accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey } : undefined;
@@ -186,6 +221,8 @@ export class Buckets {
       );
       await this.noteCheck(name, result);
     }
+    if (to !== name)
+      await this.takeUp(to, connectionOf(row, { accessKeyId: "", secretAccessKey: "" }));
     await this.db.batch([
       this.db
         .prepare("UPDATE buckets SET name = ?, delivery = ? WHERE name = ?")
@@ -261,9 +298,9 @@ export class Buckets {
         code: "Other",
         message: `The bucket ${name} isn't connected any more.`,
         hint:
-          name === MANAGED
+          name === DEFAULT_BUCKET
             ? "Set IGLOO_S3_* again and restart Igloo, or forget the dataset."
-            : "Forget the dataset, connect the bucket and add it again.",
+            : "Connect it again under the same name, or forget the dataset.",
       };
     }
     if (code === "SealedKey") {
@@ -286,8 +323,8 @@ export class Buckets {
     const row = await this.get(name);
     if (!row) throw notFound();
     if (row.managed) {
-      throw new ApiError(409, "SetByEnvironment", "This bucket is set with IGLOO_S3_*.", {
-        hint: "Change those variables and restart Igloo.",
+      throw new ApiError(409, "SetByEnvironment", `This bucket is set with ${setBy(name)}.`, {
+        hint: "Change it there and restart Igloo.",
       });
     }
     return row;
@@ -382,6 +419,14 @@ const inputOf = (row: BucketRow, key: Key): CheckInput => {
   const { pathStyle: _, ...connection } = connectionOf(row, key);
   return { ...connection, provider: row.provider };
 };
+
+/** Settings that remember what came from outside; `default` was the only one once. */
+const keyFor = (what: "env_bucket" | "env_place", name: string) =>
+  name === DEFAULT_BUCKET ? what : `${what}:${name}`;
+
+/** Which files a connection shows, whatever key or region it uses. */
+const placeOf = (at: { endpoint?: string | null; bucket?: string; prefix?: string }) =>
+  hashToken(JSON.stringify([at.endpoint, at.bucket, at.prefix]));
 
 const nameTaken = (name: string) =>
   new ApiError(409, "NameTaken", `There already is a bucket called ${name} here.`, {
