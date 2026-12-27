@@ -18,10 +18,34 @@ from outside. **None is required.**
 
 If you set `IGLOO_SECRET`, keep a copy. Without it, the bucket keys in a backup can't be read.
 
-## A bucket
+## Buckets
 
-These connect one bucket from outside, named `default`. You can also connect buckets in the browser, and don't
-need these for that.
+You can connect buckets in the browser, and then need nothing here. To declare them in a file instead, set
+`IGLOO_CONFIG` to the path of a YAML or JSON file:
+
+```yaml
+buckets:
+  research: # its name in Igloo
+    endpoint: https://<account id>.r2.cloudflarestorage.com
+    bucket: my-bucket
+    accessKeyId: ${RESEARCH_ACCESS_KEY_ID}
+    secretAccessKey: ${RESEARCH_SECRET_ACCESS_KEY}
+  archive:
+    region: us-east-1 # no endpoint means Amazon S3
+    bucket: old-files
+    accessKeyId: ${ARCHIVE_ACCESS_KEY_ID}
+    secretAccessKey: ${ARCHIVE_SECRET_ACCESS_KEY}
+```
+
+Each `${NAME}` is read from that environment variable. The secret has to be one, so the file is safe to keep in a
+repository. On a host with no place for a file, such as Railway, set `IGLOO_CONFIG` to the text itself.
+
+Igloo reads the file when it starts. The
+[example file](https://github.com/cldixon/igloo/blob/main/deploy/igloo.example.yaml) has the other settings.
+
+### One bucket
+
+For a single bucket, these variables do the same without a file. It is named `default`.
 
 | Variable                     | Value                                                    |
 | ---------------------------- | -------------------------------------------------------- |

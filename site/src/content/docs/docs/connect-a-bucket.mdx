@@ -5,8 +5,11 @@ description: How to make a read-only key for Cloudflare R2, Amazon S3, Railway, 
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-In your igloo, choose **Connect a bucket** and pick your provider. Igloo asks only for what that provider
-needs, and shows where to make the key.
+In your igloo, choose **Connect a bucket**. If you already have a key, choose **Any S3-compatible storage** and
+give its endpoint, bucket and key. The same form works for every provider. If you need to make a key, pick your
+provider instead, and Igloo shows where to make one.
+
+You can connect as many buckets as you like, from different providers.
 
 Use a key that can only read, for that one bucket. Igloo can then list, preview and share what is in it,
 and no mistake or break-in on the server can change a file.
@@ -143,7 +146,8 @@ connection:
 
 A wrong region is corrected when the provider says which one is right.
 
-The key is stored encrypted, and never shown again.
+The key is stored encrypted, and never shown again. The connection takes the bucket's name, unless you give it
+another. Renaming it later doesn't change any dataset's address.
 
 ## Pick folders
 
@@ -173,7 +177,7 @@ its own, Igloo never deletes anything in a bucket.
 To upload from the browser, the bucket also needs a CORS rule. If it has none, Igloo tries to set one, and
 otherwise it shows you what to add.
 
-## Connect it from outside
+## Connect it from a file
 
-Hosting platforms can connect one bucket with [environment variables](/docs/settings/#a-bucket). It appears
-as `default`, and can't be changed in the browser.
+You can also [declare your buckets in a file](/docs/settings/#buckets) and keep the keys in environment
+variables. Those buckets can't be changed in the browser.
